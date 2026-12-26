@@ -1,0 +1,81 @@
+{
+ "id": "radomlje",
+ "titulo": "Radomlje - Nafta 1903 0-0 (1. polčas)",
+ "autor": "NK Nafta 1903",
+ "licencia": "CC BY 3.0",
+ "licencia_url": "https://creativecommons.org/licenses/by/3.0/",
+ "pagina": "https://commons.wikimedia.org/wiki/File:Radomlje_-_Nafta_1903_0-0_(1._polčas).webm",
+ "video": "https://upload.wikimedia.org/wikipedia/commons/transcoded/f/fa/Radomlje_-_Nafta_1903_0-0_%281._pol%C4%8Das%29.webm/Radomlje_-_Nafta_1903_0-0_%281._pol%C4%8Das%29.webm.1080p.vp9.webm",
+ "reparto": "evaluacion",
+ "camara": "grada media, hierba artificial",
+ "tamano": [
+  1920,
+  1080
+ ],
+ "equipos": {
+  "local": {
+   "nombre": "NK Nafta 1903",
+   "color": "#1f55c8"
+  },
+  "visitante": {
+   "nombre": "NK Radomlje",
+   "color": "#f0dc28"
+  }
+ },
+ "anotado_por": "Un modelo de visión mirando los fotogramas, con dos pasadas independientes. Ninguna persona lo ha revisado. Las cajas parten de candidatos de YOLOX-s, así que favorecen algo a los detectores YOLOX.",
+ "hasta_s": 120.0,
+ "contactos": [
+  {"t0": 26.95, "t1": 26.95, "equipo": "local", "tipo": "balon_parado", "portero": false, "seguro": true, "x": 1002, "y": 635},
+  {"t0": 27.23, "t1": 28.82, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 947, "y": 640},
+  {"t0": 29.8, "t1": 30.92, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1224, "y": 578},
+  {"t0": 31.41, "t1": 31.41, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1034, "y": 592},
+  {"t0": 33.15, "t1": 33.15, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1468, "y": 592},
+  {"t0": 34.34, "t1": 35.22, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1130, "y": 563},
+  {"t0": 37.57, "t1": 37.95, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1486, "y": 602},
+  {"t0": 42.2, "t1": 42.2, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1426, "y": 749},
+  {"t0": 43.3, "t1": 44.98, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1004, "y": 904},
+  {"t0": 46.42, "t1": 46.98, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1408, "y": 675},
+  {"t0": 48.24, "t1": 49.12, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1811, "y": 762},
+  {"t0": 50.47, "t1": 52.16, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1542, "y": 640},
+  {"t0": 54.06, "t1": 60.53, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1339, "y": 578},
+  {"t0": 63.05, "t1": 66.2, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1650, "y": 664},
+  {"t0": 69.03, "t1": 69.69, "equipo": "local", "tipo": "control", "portero": false, "seguro": false, "x": 1004, "y": 568},
+  {"t0": 69.73, "t1": 69.73, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 932, "y": 582},
+  {"t0": 71.9, "t1": 71.9, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1194, "y": 588},
+  {"t0": 73.14, "t1": 74.31, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1476, "y": 610},
+  {"t0": 78.09, "t1": 78.13, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 1119, "y": 559},
+  {"t0": 78.77, "t1": 78.85, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 1156, "y": 556},
+  {"t0": 89.47, "t1": 89.47, "equipo": "visitante", "tipo": "balon_parado", "portero": false, "seguro": true, "x": 1164, "y": 564},
+  {"t0": 92.22, "t1": 92.22, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1242, "y": 646}
+ ],
+ "pausas": [
+  [0, 26.9],
+  [34.53, 34.8],
+  [54.47, 55.03],
+  [79.2, 89.4],
+  [92.9, 93.4],
+  [95.95, 120]
+ ],
+ "fotogramas": [
+  {"t": 12.0, "personas": [[966, 534, 1009, 664, "local"], [1000, 527, 1037, 653, "local"], [1053, 522, 1092, 622, "local"], [1180, 519, 1224, 622, "local"], [1206, 503, 1231, 591, "local"], [1626, 582, 1699, 798, "local"], [1633, 527, 1668, 610, "local"], [1682, 515, 1711, 636, "local"], [1710, 528, 1769, 690, "local"], [104, 507, 143, 604, "visitante"], [205, 556, 260, 726, "visitante"], [271, 520, 319, 656, "visitante"], [513, 519, 542, 610, "visitante"], [627, 557, 673, 722, "arbitro"]], "no_cuentan": [[124, 502, 147, 581], [798, 514, 825, 569], [793, 574, 858, 760]], "balon": {"estado": "visto", "xy": [980, 649]}},
+  {"t": 34.2, "personas": [[137, 496, 160, 577, "local"], [170, 513, 222, 628, "local"], [334, 599, 437, 844, "local"], [1103, 495, 1139, 566, "local"], [1373, 507, 1414, 607, "local"], [1484, 493, 1518, 584, "local"], [38, 497, 78, 587, "visitante"], [238, 494, 264, 577, "visitante"], [360, 516, 402, 619, "visitante"], [670, 519, 705, 624, "visitante"], [749, 500, 776, 574, "visitante"], [1076, 501, 1113, 603, "visitante"], [543, 516, 593, 644, "arbitro"], [548, 498, 573, 591, "visitante"], [567, 511, 604, 599, "local"], [383, 499, 410, 564, "local"]], "no_cuentan": [[417, 491, 452, 555]], "balon": {"estado": "visto", "xy": [1164, 564]}},
+  {"t": 56.4, "personas": [[260, 618, 364, 895, "local"], [829, 526, 886, 664, "local"], [886, 494, 927, 574, "local"], [1355, 498, 1405, 584, "local"], [140, 498, 183, 598, "visitante"], [335, 512, 382, 611, "visitante"], [611, 499, 635, 590, "visitante"], [991, 502, 1032, 607, "visitante"], [1226, 504, 1281, 625, "visitante"], [384, 518, 429, 633, "arbitro"], [1236, 504, 1279, 619, "local"]], "no_cuentan": [[332, 506, 379, 599]], "balon": {"estado": "visto", "xy": [1364, 576]}},
+  {"t": 78.6, "personas": [[904, 506, 958, 637, "local"], [1095, 483, 1136, 555, "local"], [1393, 497, 1441, 602, "local"], [1440, 529, 1522, 705, "local"], [1886, 486, 1919, 577, "local"], [538, 512, 604, 680, "visitante"], [583, 502, 644, 643, "visitante"], [720, 479, 764, 604, "visitante"], [1124, 485, 1180, 557, "visitante"], [1194, 479, 1236, 565, "visitante"], [1261, 494, 1322, 617, "visitante"], [45, 478, 87, 589, "portero"], [1487, 498, 1526, 586, "arbitro"]], "no_cuentan": [[1513, 481, 1542, 544]], "balon": {"estado": "visto", "xy": [1149, 549]}},
+  {"t": 100.84, "personas": [[594, 527, 636, 636, "local"], [884, 525, 962, 664, "local"], [962, 525, 996, 644, "local"], [1022, 527, 1075, 655, "local"], [1093, 520, 1180, 676, "local"], [1167, 526, 1210, 633, "local"], [1293, 513, 1327, 612, "local"], [1299, 546, 1380, 714, "local"], [1367, 519, 1413, 661, "local"], [157, 534, 192, 652, "visitante"], [273, 536, 314, 687, "visitante"], [343, 524, 390, 639, "visitante"], [624, 515, 666, 631, "visitante"], [777, 521, 816, 616, "visitante"], [913, 514, 946, 595, "visitante"], [939, 531, 972, 645, "visitante"], [1247, 520, 1290, 631, "visitante"], [840, 534, 888, 664, "arbitro"]], "no_cuentan": [[811, 514, 841, 611], [891, 985, 979, 1079]], "balon": {"estado": "visto", "xy": [1297, 616]}},
+  {"t": 123.04, "personas": [[233, 523, 280, 601, "portero"], [506, 523, 541, 617, "visitante"], [546, 522, 581, 603, "visitante"], [575, 527, 602, 589, "visitante"], [902, 534, 935, 611, "visitante"], [940, 524, 979, 612, "visitante"], [1406, 549, 1446, 617, "visitante"], [1636, 534, 1690, 615, "visitante"], [593, 521, 625, 616, "local"], [728, 536, 764, 609, "local"], [884, 534, 914, 602, "local"], [976, 528, 1019, 620, "local"], [1120, 536, 1158, 635, "local"], [1470, 556, 1505, 628, "local"], [1781, 556, 1847, 666, "local"], [812, 539, 879, 644, "arbitro"], [533, 574, 602, 614, "local"], [698, 527, 738, 607, "visitante"], [846, 536, 891, 630, "visitante"]], "no_cuentan": [[1435, 529, 1451, 573], [1721, 860, 1918, 1077]], "balon": {"estado": "visto", "xy": [1030, 128]}},
+  {"t": 145.24, "personas": [[184, 570, 232, 762, "local"], [1051, 571, 1119, 726, "local"], [1300, 608, 1398, 777, "local"], [1362, 718, 1568, 989, "local"], [345, 579, 433, 717, "visitante"], [690, 533, 753, 637, "visitante"], [1575, 748, 1834, 1076, "visitante"], [1484, 517, 1536, 607, "portero"], [1303, 596, 1399, 760, "visitante"]], "no_cuentan": [], "balon": {"estado": "visto", "xy": [908, 5]}},
+  {"t": 167.44, "personas": [[18, 533, 48, 618, "local"], [194, 612, 271, 827, "local"], [538, 631, 598, 846, "local"], [628, 673, 808, 996, "local"], [920, 577, 973, 731, "local"], [1529, 595, 1595, 758, "local"], [1690, 554, 1719, 631, "local"], [0, 625, 102, 833, "visitante"], [81, 551, 124, 674, "visitante"], [373, 643, 480, 887, "visitante"], [719, 585, 786, 708, "visitante"], [864, 542, 911, 637, "visitante"], [973, 691, 1106, 1046, "visitante"], [1323, 555, 1366, 659, "visitante"], [1353, 621, 1423, 793, "visitante"], [1576, 539, 1610, 613, "visitante"], [468, 520, 497, 582, "portero"], [1696, 581, 1756, 720, "arbitro"]], "no_cuentan": [[1672, 532, 1691, 583]], "balon": {"estado": "no_se_ve", "xy": null}},
+  {"t": 189.68, "personas": [[152, 448, 205, 570, "local"], [307, 472, 372, 645, "local"], [473, 498, 568, 700, "local"], [1135, 456, 1174, 565, "local"], [1141, 486, 1211, 646, "local"], [1288, 587, 1515, 931, "local"], [1432, 537, 1552, 792, "local"], [350, 436, 387, 523, "visitante"], [366, 470, 420, 637, "visitante"], [779, 571, 914, 836, "visitante"], [1008, 483, 1100, 654, "visitante"], [1134, 619, 1346, 922, "visitante"], [1203, 448, 1254, 567, "visitante"], [1257, 486, 1306, 631, "visitante"], [1374, 437, 1409, 522, "portero"]], "no_cuentan": [], "balon": {"estado": "visto", "xy": [739, 510]}},
+  {"t": 211.88, "personas": [[402, 507, 433, 565, "local"], [799, 526, 839, 612, "local"], [949, 518, 983, 586, "local"], [1122, 495, 1138, 545, "local"], [1399, 557, 1447, 710, "local"], [1704, 525, 1725, 586, "local"], [1835, 533, 1869, 612, "local"], [450, 510, 470, 567, "visitante"], [1030, 508, 1043, 546, "visitante"], [1131, 502, 1143, 537, "visitante"], [1480, 508, 1506, 556, "visitante"], [1633, 536, 1654, 620, "visitante"], [895, 494, 916, 527, "portero"], [1172, 511, 1194, 566, "arbitro"], [702, 515, 726, 593, "visitante"], [757, 505, 776, 558, "visitante"], [1160, 514, 1180, 560, "visitante"], [1183, 529, 1209, 607, "visitante"], [1061, 514, 1085, 579, "local"]], "no_cuentan": [[1628, 517, 1638, 536], [1049, 523, 1064, 582], [1049, 513, 1084, 583]], "balon": {"estado": "visto", "xy": [428, 497]}},
+  {"t": 234.08, "personas": [[184, 480, 207, 527, "local"], [1229, 493, 1254, 555, "visitante"], [1277, 484, 1310, 559, "portero"], [1307, 488, 1332, 560, "visitante"], [1389, 504, 1431, 595, "arbitro"], [1461, 494, 1482, 559, "visitante"], [1567, 505, 1596, 588, "visitante"], [1675, 494, 1712, 588, "local"], [1703, 492, 1727, 577, "visitante"], [1874, 509, 1900, 586, "visitante"]], "no_cuentan": [[1303, 489, 1315, 549]], "balon": {"estado": "visto", "xy": [199, 501]}},
+  {"t": 256.32, "personas": [[1128, 462, 1165, 552, "local"], [1187, 459, 1216, 543, "visitante"], [1215, 461, 1237, 542, "visitante"], [1228, 470, 1267, 578, "arbitro"], [1347, 455, 1374, 551, "local"], [1366, 461, 1396, 554, "local"], [1395, 470, 1420, 544, "visitante"], [1450, 464, 1477, 555, "visitante"], [1509, 466, 1530, 545, "local"], [1523, 463, 1550, 554, "visitante"], [1555, 462, 1592, 552, "local"], [1651, 476, 1686, 565, "visitante"]], "no_cuentan": [[1235, 458, 1249, 485]], "balon": {"estado": "no_se_ve", "xy": null}},
+  {"t": 278.52, "personas": [[338, 373, 436, 529, "local"], [441, 395, 512, 564, "visitante"], [500, 368, 594, 475, "portero"], [587, 365, 633, 504, "visitante"], [661, 369, 738, 500, "visitante"], [708, 361, 761, 503, "visitante"], [742, 376, 810, 560, "visitante"], [804, 373, 840, 496, "local"], [913, 364, 964, 487, "visitante"], [955, 373, 1002, 490, "local"], [1073, 384, 1159, 557, "arbitro"], [1074, 361, 1115, 514, "visitante"], [1179, 354, 1217, 491, "local"], [1203, 376, 1257, 520, "visitante"], [1324, 364, 1381, 531, "local"], [1370, 360, 1414, 492, "visitante"], [1706, 379, 1746, 524, "local"]], "no_cuentan": [], "balon": {"estado": "visto", "xy": [439, 476]}},
+  {"t": 300.72, "personas": [[676, 503, 692, 546, "portero"], [1442, 523, 1487, 607, "visitante"], [1548, 535, 1578, 608, "local"], [1568, 520, 1595, 589, "visitante"], [1663, 550, 1706, 650, "visitante"], [1750, 529, 1776, 592, "local"], [1770, 526, 1789, 589, "visitante"], [1881, 529, 1910, 612, "visitante"]], "no_cuentan": [[1887, 519, 1903, 544]], "balon": {"estado": "visto", "xy": [689, 544]}},
+  {"t": 322.92, "personas": [[14, 509, 60, 623, "arbitro"], [66, 499, 99, 582, "local"], [100, 499, 135, 598, "visitante"], [174, 521, 219, 637, "local"], [184, 544, 268, 706, "local"], [633, 535, 701, 690, "visitante"], [695, 499, 726, 565, "local"], [714, 509, 755, 622, "local"], [867, 518, 921, 608, "visitante"], [892, 499, 947, 599, "visitante"], [1035, 499, 1073, 585, "visitante"], [1103, 479, 1156, 572, "local"], [1320, 496, 1360, 576, "local"], [1644, 502, 1718, 640, "local"], [1763, 547, 1826, 732, "local"]], "no_cuentan": [], "balon": {"estado": "visto", "xy": [856, 338]}},
+  {"t": 345.16, "personas": [[0, 495, 27, 634, "visitante"], [238, 462, 287, 554, "visitante"], [250, 555, 338, 808, "local"], [544, 464, 576, 546, "local"], [607, 462, 647, 557, "local"], [673, 480, 700, 578, "visitante"], [682, 471, 732, 592, "arbitro"], [818, 460, 850, 561, "visitante"], [898, 453, 932, 537, "local"], [935, 482, 983, 572, "local"], [954, 461, 981, 535, "visitante"], [1077, 484, 1125, 593, "visitante"], [1207, 466, 1227, 540, "local"], [1210, 474, 1255, 600, "local"], [1425, 469, 1482, 584, "visitante"], [1897, 512, 1919, 636, "local"]], "no_cuentan": [[1350, 878, 1504, 1076], [634, 451, 665, 531], [661, 469, 692, 547]], "balon": {"estado": "visto", "xy": [1190, 552]}},
+  {"t": 367.36, "personas": [[0, 477, 41, 590, "visitante"], [245, 520, 317, 661, "local"], [262, 494, 323, 614, "arbitro"], [370, 483, 406, 568, "visitante"], [505, 482, 549, 578, "local"], [623, 486, 661, 614, "local"], [641, 509, 701, 656, "visitante"], [686, 488, 708, 537, "local"], [692, 498, 747, 611, "local"], [715, 485, 742, 549, "visitante"], [775, 521, 843, 637, "local"], [804, 488, 842, 559, "visitante"], [1295, 486, 1319, 560, "local"], [1309, 491, 1348, 621, "visitante"], [1555, 505, 1618, 658, "local"]], "no_cuentan": [[659, 858, 885, 1077], [564, 476, 594, 551]], "balon": {"estado": "visto", "xy": [1238, 571]}},
+  {"t": 389.56, "personas": [[180, 478, 268, 636, "visitante"], [282, 553, 371, 691, "visitante"], [687, 474, 741, 618, "visitante"], [770, 482, 826, 625, "local"], [991, 501, 1047, 635, "local"], [1029, 497, 1088, 655, "visitante"], [1087, 475, 1136, 599, "visitante"], [1132, 517, 1224, 673, "local"], [1172, 481, 1223, 584, "visitante"], [1236, 489, 1302, 630, "visitante"], [1358, 483, 1396, 582, "local"], [1650, 484, 1705, 615, "local"], [1718, 510, 1802, 675, "arbitro"], [1726, 489, 1778, 547, "local"]], "no_cuentan": [[1205, 968, 1430, 1077], [1353, 473, 1377, 580]], "balon": {"estado": "visto", "xy": [1059, 669]}},
+  {"t": 411.76, "personas": [[154, 438, 206, 532, "visitante"], [489, 493, 534, 622, "local"], [1199, 476, 1246, 620, "local"], [1240, 493, 1302, 696, "visitante"], [1518, 447, 1579, 579, "visitante"], [1688, 506, 1784, 692, "local"], [1836, 498, 1889, 645, "visitante"]], "no_cuentan": [], "balon": {"estado": "no_se_ve", "xy": null}},
+  {"t": 434.0, "personas": [[539, 520, 653, 737, "visitante"], [627, 536, 749, 732, "local"], [799, 546, 895, 787, "local"], [1357, 517, 1409, 684, "local"], [1421, 476, 1477, 621, "visitante"], [1471, 580, 1597, 830, "visitante"], [1584, 530, 1664, 719, "visitante"], [1659, 550, 1755, 768, "local"], [1751, 460, 1786, 555, "portero"], [1824, 482, 1877, 615, "local"], [614, 515, 651, 717, "visitante"]], "no_cuentan": [], "balon": {"estado": "visto", "xy": [103, 699]}}
+ ]
+}
