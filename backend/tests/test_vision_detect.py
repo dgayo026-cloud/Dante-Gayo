@@ -239,6 +239,18 @@ def test_los_arboles_y_el_talud_de_detras_no_son_campo():
     assert (region[275:710, 10:1270] > 0).mean() > .99, "y el campo entero, dentro"
 
 
+@pytest.mark.parametrize(("width", "line"), [(1280, 10), (1920, 15)])
+def test_la_linea_de_medio_campo_no_parte_el_campo(width, line):
+    """Visto en vídeo real: con la línea de abajo arriba, se perdía a todos los jugadores de un lado."""
+    h = width * 9 // 16
+    img = np.full((h, width, 3), (205, 200, 195), np.uint8)
+    cv2.rectangle(img, (0, h // 4), (width, h), (45, 140, 80), -1)
+    cv2.line(img, (int(.52 * width), h // 4), (int(.44 * width), h), (235, 240, 238), line)
+    region = detect.find_grass(img).region
+    assert (region[int(.3 * h):-10, 10:-10] > 0).mean() > .99
+    assert not region[:int(.23 * h)].any()
+
+
 def test_sin_modelo_se_explica_y_el_basico_sigue_disponible(settings):
     with pytest.raises(AppError) as err:
         models.load_session("yolox_s", settings)

@@ -36,7 +36,7 @@ from .frames import FrameReader, source_path
 from .motion import CameraMotion, Pair
 from .track import CONFIGS, Tracker, TrackResult, track_ball
 
-VERSION = 3              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
+VERSION = 4              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
 CHUNK_S = 20.0
 WARM_UP_S = 1.0          # al reanudar, el detector y la cámara vuelven a coger el hilo antes del trozo
 _MIN_PIECE_S = .5
