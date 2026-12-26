@@ -10,7 +10,7 @@ import json
 import sqlite3
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from functools import lru_cache
+from functools import cache
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -119,7 +119,7 @@ def split_sql(sql: str) -> list[str]:
 # ── Filas ────────────────────────────────────────────────────────────────────────────────────
 
 
-@lru_cache(maxsize=None)
+@cache
 def table_columns(db_path: str, table: str) -> tuple[str, ...]:
     conn = connect(db_path)
     try:

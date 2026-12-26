@@ -1,0 +1,16 @@
+.evrow { display: flex; align-items: stretch; gap: 6px; min-height: 40px; border-bottom: 1px solid var(--line); }
+.evrow.selected { background: var(--panel-3); box-shadow: inset 2px 0 var(--accent); }
+.evrow.rejected { opacity: 0.6; }
+.evrow-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 8px; border: 0; background: transparent; text-align: left; font-size: var(--t-sm); }
+button.evrow-main { cursor: pointer; }
+.evrow:not(.selected) button.evrow-main:hover { background: var(--panel-2); }
+.evrow-clock { flex: none; min-width: 48px; font-size: var(--t-md); font-weight: 500; }
+.evrow-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.evrow-type, .evrow-player { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evrow-player { font-size: var(--t-xs); color: var(--ink-2); }
+.evrow-note { flex: none; color: var(--ink-2); }
+.evrow-mark { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--t-xs); color: var(--ink-2); }
+.evrow-mark svg { flex: none; }
+/* En columnas estrechas el estado se parte en dos líneas antes de comerse el tipo del evento. */
+.evrow { container-type: inline-size; }
+@container (max-width: 360px) { .evrow-mark { max-width: 82px; line-height: 1.2; } }

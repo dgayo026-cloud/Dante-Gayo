@@ -1,0 +1,474 @@
+"""Cálculo de métricas, exposición, mapas, comparaciones, ficha de jugador y CSV.
+
+Aquí se decide el estado de cada valor. Las fórmulas están en catalog_*.py y los minutos en scope.py.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import sqlite3
+from typing import Any
+
+from .. import db, geometry
+from ..clocks import COUNTED
+from ..errors import AppError
+from .catalog_events import is_pass, ok, receivers
+from .catalog_tracks import points_of
+from .model import AREAS, FILTER_LABELS, Metric, Result
+from .registry import REGISTRY
+from .scope import Coverage, MatchScope, Scope, load, pt_total
+
+QUERY_FILTERS = {"period_ids": "period", "phase": "phase", "score_state": "score_state", "venue": "venue", "rival_id": "rival", "role": "role", "zone": "zone", "pressure": "pressure"}
+SUBJECTS = {"player": "un jugador", "team": "un equipo", "all": "todo el partido"}
+EVOLUTION = ["pass_pct", "passes", "passes_progressive", "receptions", "losses", "recoveries", "duel_pct", "interventions"]
+
+
+def _round(x: float | None) -> float | None:
+    if x is None or isinstance(x, int):
+        return x
+    return round(float(x), 4)
+
+
+def _minutes(x: float) -> str:
+    return f"{x:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+# ── De un resultado a MetricValue ────────────────────────────────────────────────────────────
+
+
+def _not_applicable(m: Metric, s: Scope) -> str | None:
+    if s.kind not in m.subjects:
+        return f"Esta métrica es de {' o de '.join(SUBJECTS[x] for x in m.subjects)}. Cambia la selección."
+    unused = [FILTER_LABELS[f] for key, f in QUERY_FILTERS.items() if s.query.get(key) and f not in m.filters]
+    if unused:
+        return f"No se puede separar por {' ni por '.join(unused)}. Quita ese filtro para ver el valor."
+    problems = [p.filter_problem for p in s.parts]
+    if problems and all(problems):
+        return " ".join(problems)
+    if any(p.time_filtered for p in s.parts) and not s.coverage_of({}).scope_s:
+        return "No hay ningún minuto que cumpla ese filtro en lo elegido."
+    wrong = sorted({geometry.FORMATS[p.match["format"]]["label"] for p in s.parts if p.match["format"] not in m.formats})
+    return f"No está definida para {', '.join(wrong)}." if wrong else None
+
+
+def _to_review(m: Metric) -> str:
+    """Qué hay que revisar para que la métrica deje de estar pendiente."""
+    from ..domain import taxonomy
+
+    names = {f["id"]: f["label"].lower() for f in taxonomy.base()["families"]}
+    whose = {"self": "", "team": " de todo el equipo", "rival": " del rival"}
+    items = [f"{', '.join(names.get(f, 'todo') for f in families)}{whose[who]}" for who, families in m.needs]
+    return f"Etiqueta y marca como revisado: {'; '.join(items)}." if items else ""
+
+
+def _status(m: Metric, s: Scope, r: Result, cov: Coverage) -> tuple[str, float | None, str | None]:
+    """(estado, valor, motivo). Es la única regla de estados de la aplicación."""
+    seen = cov.observed_s > 0
+    pending = f"Sin etiquetar ni revisar: no es un cero. {r.doubt or _to_review(m)}".strip()
+    enough = cov.ratio is not None and cov.ratio >= s.criteria["coverage_complete"]
+    if r.missing:
+        return "unavailable", None, r.missing
+    if r.value is None:
+        if not (r.size or r.unknown or seen or r.observed):
+            return "pending", None, pending
+        if not m.denominator:
+            return "unavailable", None, "No hay ninguna acción con la que calcularla."
+        aside = f" Hay {r.unknown:g} sin resultado conocido." if r.unknown else ""
+        return "unavailable", None, f"El denominador es cero ({m.denominator[0].lower()}{m.denominator[1:]}).{aside}"
+    empty = r.value == 0 and not r.size and not r.observed
+    if empty and not seen and not r.exact and not r.unknown:
+        return "pending", None, pending
+    notes = [r.doubt] if r.doubt else []
+    if empty and r.unknown:
+        notes.append(f"Hay {r.unknown:g} sin resultado conocido: puede que no sea cero.")
+    if not r.exact and not (enough and cov.bounded):
+        if not seen:
+            notes.insert(0, "Solo cuenta lo etiquetado: ningún tramo está marcado como revisado.")
+        elif enough:
+            notes.insert(0, "Está todo lo que hay en el vídeo, pero sin partes marcadas no se sabe qué fracción del partido es.")
+        else:
+            notes.insert(0, f"{'Cero en lo observado' if empty else 'Observado'}: {_minutes(cov.observed_s / 60)} de {_minutes(cov.scope_s / 60)} min.")
+    return "partial" if notes else "zero" if empty else "ok", r.value, " ".join(notes) or None
+
+
+def _rate(m: Metric, s: Scope, r: Result, cov: Coverage, status: str) -> dict[str, Any] | None:
+    """Tasa sobre los minutos revisados. Numerador y denominador salen siempre del mismo tiempo."""
+    if not m.rate or status in ("pending", "unavailable") or cov.observed_s <= 0:
+        return None
+    standards = {geometry.FORMATS[p.match["format"]]["per"] for p in s.parts}
+    per = standards.pop() if len(standards) == 1 else 10
+    observed = cov.observed_s / 60
+    if not cov.per_minute:
+        return {"value": None, "per_min": per, "label": "Sin tasa: no consta en qué minutos estuvo en el campo. Marca sus tramos."}
+    if cov.ratio is not None and cov.ratio >= 1 - 1e-9:
+        n = r.size
+    else:
+        times = {p.id: p.reviewed(m.needs) for p in s.parts}
+        n = sum(1 for e in r.counted if s.part_of(e).in_time(e, times[e["match_id"]]))
+    if not cov.played_known:
+        label = f"por {per} min revisados ({_minutes(observed)} min; no constan los minutos jugados)"
+    elif cov.bounded and cov.ratio is not None and cov.ratio >= s.criteria["coverage_complete"]:
+        label = f"por {per} min"
+    else:
+        label = f"por {per} min del tramo observado ({_minutes(observed)} de {_minutes(cov.scope_s / 60)} min)"
+    if observed < s.criteria["small_sample_min"]:
+        label += ", muestra pequeña"
+    return {"value": _round(n / observed * per), "per_min": per, "label": label}
+
+
+def _undecided(m: Metric, s: Scope) -> str | None:
+    """Acciones de esta métrica que no se sabe si cumplen el filtro de zona, presión o rol."""
+    families = {f for _, fs in m.needs for f in fs}
+    n = sum(1 for e in s.pooled("undecided") if (m.pool(e, s.criteria) if m.pool else e["family"] in families))
+    return f"Acciones que no se sabe si cumplen el filtro: {n}." if n else None
+
+
+def _value(m: Metric, s: Scope) -> db.Row:
+    r = Result(None, missing=reason) if (reason := _not_applicable(m, s)) else m.compute(s) if s.parts else Result(None)
+    r.doubt = " ".join(x for x in (r.doubt, _undecided(m, s)) if x) or None
+    cov = r.coverage or s.coverage(m.needs)
+    status, value, why = _status(m, s, r, cov)
+    if not s.parts:
+        why = "Ningún partido cumple los filtros elegidos."
+    counted = status != "pending" and not r.missing     # con denominador cero sí se enseñan los dos términos
+    sources = dict.fromkeys(("manual", "auto", "import"), 0)
+    for e in r.events:
+        sources[e["source"]] += 1
+    proposed = None
+    if s.query.get("include_proposed") and m.select and not reason:
+        proposed = sum(1 for e in s.pooled("mine_proposed") if m.select(e, s.criteria))
+    return {
+        "id": m.id, "name": m.name, "area": m.area, "unit": m.unit,
+        "value": _round(value), "status": status, "reason": why,
+        "numerator": _round(r.numerator) if counted else None, "denominator": _round(r.denominator) if counted else None,
+        "unknown": _round(r.unknown), "n": r.size,
+        "coverage": {k: _round(v) if isinstance(v, float) else v for k, v in cov.as_dict().items()},
+        "rate": _rate(m, s, r, cov, status),
+        "sources": sources, "proposed": proposed, "event_ids": [e["id"] for e in r.events],
+        "breakdown": [{**b, "value": _round(b["value"])} for b in r.breakdown],
+        "version": m.version, "criteria_version": s.criteria["version"],
+    }
+
+
+def _chosen(query: db.Row, kind: str) -> list[Metric]:
+    ids, areas = query.get("metric_ids"), query.get("areas")
+    if ids:
+        unknown = [i for i in ids if i not in REGISTRY]
+        if unknown:
+            raise AppError("metrica_desconocida", f"No existe la métrica «{unknown[0]}».", {"ids": unknown}, status=422)
+        return [REGISTRY[i] for i in dict.fromkeys(ids)]
+    if areas and (bad := [a for a in areas if a not in AREAS]):
+        raise AppError("area_desconocida", f"No existe el área «{bad[0]}».", {"areas": bad}, status=422)
+    return [m for m in REGISTRY.values() if kind in m.subjects and (not areas or m.area in areas)]
+
+
+def _values(s: Scope) -> list[db.Row]:
+    return [_value(m, s) for m in _chosen(s.query, s.kind)]
+
+
+def compute(conn: sqlite3.Connection, query: db.Row) -> db.Row:
+    """MetricsResult."""
+    s = load(conn, query)
+    return _result(s)
+
+
+def _result(s: Scope) -> db.Row:
+    return {"query": s.query, "exposure": exposure_of(s), "metrics": _values(s),
+            "source_revisions": {p.id: p.match["revision"] for p in s.parts}, "criteria_version": s.criteria["version"], "warnings": s.warnings}
+
+
+# ── Exposición ───────────────────────────────────────────────────────────────────────────────
+
+
+def _exposure_part(p: MatchScope) -> db.Row:
+    played, source = p.played
+    seen = p.seen
+    reviewed = p.reviewed_any()
+
+    def minutes(time: Any, pid: str) -> float:
+        return pt_total({pid: time.get(pid, [])}) / 60
+
+    by_period = []
+    for period in p.periods:
+        pid = period["id"]
+        if p.stints is not None:
+            in_period: float | None = minutes(p.stints, pid)
+        elif len(p.periods) == 1 and played is not None:
+            in_period = played / 60
+        else:
+            in_period = None
+        by_period.append({"period_id": pid, "name": period["name"], "played_min": _round(in_period), "recorded_min": _round(minutes(p.recorded, pid)),
+                          "reviewed_min": _round(minutes(reviewed, pid)), "visible_min": _round(minutes(seen["visible"], pid)) if seen else None})
+    return {"played_min": None if played is None else played / 60, "played_source": source, "recorded_min": pt_total(p.recorded) / 60,
+            **{f"{k}_min": pt_total(seen[k]) / 60 if seen else None for k in ("visible", "reliable", "calibrated")},
+            "reviewed_min": pt_total(reviewed) / 60, "by_period": by_period}
+
+
+def exposure_of(s: Scope) -> db.Row:
+    """Exposure de todos los partidos de la consulta. Un sumando desconocido deja desconocida la suma."""
+    items = [p.once("exposure", _exposure_part) for p in s.parts]
+
+    def total(key: str) -> float | None:
+        values = [x[key] for x in items]
+        return None if not values or None in values else _round(sum(values))
+
+    sources = {x["played_source"] for x in items}
+    played = total("played_min")
+    several = len(s.parts) > 1
+    return {
+        "played_min": played, "played_source": "none" if played is None else "declared" if sources == {"declared"} else "stints",
+        "recorded_min": total("recorded_min") or 0.0, "visible_min": total("visible_min"), "reliable_min": total("reliable_min"),
+        "calibrated_min": total("calibrated_min"), "reviewed_min": total("reviewed_min") or 0.0,
+        "by_period": [{**b, "name": f"{p.match['title']} · {b['name']}" if several else b["name"]} for p, x in zip(s.parts, items, strict=True) for b in x["by_period"]],
+    }
+
+
+def exposure(conn: sqlite3.Connection, match_id: str, player_id: str | None = None, period_ids: list[str] | None = None, team_id: str | None = None) -> db.Row:
+    return exposure_of(load(conn, {"match_ids": [match_id], "player_id": player_id, "team_id": team_id, "period_ids": period_ids}))
+
+
+# ── Mapas ────────────────────────────────────────────────────────────────────────────────────
+
+CELL_M = 5.0
+
+
+def _reference_field(s: Scope) -> tuple[float, float, str]:
+    """Campo en el que se dibuja. Con varios partidos, el del primero: el resto se escala en proporción."""
+    for p in s.parts:
+        if p.dims:
+            return (*p.dims, p.match["format"])
+    f = geometry.FORMATS["F11"]
+    return f["length_m"], f["width_m"], s.parts[0].match["format"] if s.parts else "F11"
+
+
+def _map_events(s: Scope, query: db.Row, *, proposed: bool = False) -> list[db.Row]:
+    wanted = query.get("event_types")
+    return [e for e in s.pooled("mine_proposed" if proposed else "mine") if e["type"] in wanted] if wanted else [e for e in s.pooled("mine_proposed" if proposed else "mine") if e["family"] != "context"]
+
+
+def heatmap(conn: sqlite3.Connection, query: db.Row) -> db.Row:
+    """HeatmapResult: minutos calibrados u ocurrencias por celda, con el ataque hacia la derecha."""
+    s = load(conn, query)
+    basis = query.get("basis") or "positions"
+    length, width, _ = _reference_field(s)
+    cols, rows = max(1, round(length / CELL_M)), max(1, round(width / CELL_M))
+    grid = [[0.0] * cols for _ in range(rows)]
+    out = {"status": "pending", "reason": None, "basis": basis, "cols": cols, "rows": rows, "field_length_m": length, "field_width_m": width, "values": grid,
+           "unit": "min" if basis == "positions" else "acciones", "minutes": None, "n": 0, "source_note": ""}
+
+    def put(fx: float, fy: float, amount: float) -> None:
+        grid[min(rows - 1, max(0, int(fy * rows)))][min(cols - 1, max(0, int(fx * cols)))] += amount
+
+    if not s.parts:
+        return {**out, "reason": "Ningún partido cumple los filtros elegidos."}
+    if basis == "positions":
+        if s.kind != "player":
+            return {**out, "status": "unavailable", "reason": "El mapa de posiciones es de un jugador. Elige uno o cambia a mapa de eventos."}
+        if query.get("zone") or query.get("pressure"):
+            return {**out, "status": "unavailable", "reason": "Las posiciones no se pueden filtrar por zona ni por presión. Quita ese filtro."}
+        used, missing = points_of(s)
+        if not used:
+            return {**out, "status": "unavailable", "reason": missing}
+        for _, pts in used:
+            for fx, fy, w in zip(pts.fx, pts.fy, pts.weight_s, strict=True):
+                put(float(fx), float(fy), float(w) / 60)
+        seconds = sum(p.seconds for _, p in used)
+        cov = s.coverage_of({}).with_observed(seconds)
+        partial = missing or not cov.bounded or cov.ratio is None or cov.ratio < s.criteria["coverage_complete"]
+        reason = " ".join(x for x in (f"Posiciones de {_minutes(seconds / 60)} de {_minutes(cov.scope_s / 60)} min.", missing) if x) if partial else None
+        return {**out, "status": "partial" if partial else "ok", "reason": reason, "minutes": _round(seconds / 60), "n": sum(len(p.fx) for _, p in used),
+                "values": [[round(v, 5) for v in row] for row in grid],
+                "source_note": "Tiempo en cada zona durante los minutos calibrados. Divide entre los minutos para comparar mapas. Seguimiento automático con identidad confirmada."}
+    pool = _map_events(s, query)
+    placed = [e for e in pool if e["attack_x"] is not None]
+    for e in placed:
+        dims = s.part_of(e).dims
+        put(e["attack_x"] / dims[0], e["attack_y"] / dims[1], 1)
+    out["n"] = len(placed)
+    out["source_note"] = "Dónde se etiquetó cada acción, con el ataque hacia la derecha. No dice dónde estuvo sin balón."
+    out["minutes"] = _round(sum(pt_total(p.reviewed_any()) for p in s.parts) / 60) or None
+    if not pool:
+        return {**out, "reason": "No hay acciones etiquetadas con estos filtros."}
+    if not placed:
+        return {**out, "status": "unavailable", "reason": f"Ninguna de las {len(pool)} acciones tiene ubicación y sentido de ataque. Marca dónde ocurren y hacia dónde ataca el equipo en cada parte."}
+    families = tuple(sorted({e["family"] for e in pool}))
+    cov = s.coverage((("self", families),))
+    lost = len(pool) - len(placed)
+    complete = cov.ratio is not None and cov.ratio >= s.criteria["coverage_complete"] and not lost
+    notes = [f"{lost} de {len(pool)} acciones sin ubicación o sin sentido de ataque."] if lost else []
+    if cov.ratio is None or cov.ratio < s.criteria["coverage_complete"]:
+        notes.append(f"Revisados {_minutes(cov.observed_s / 60)} de {_minutes(cov.scope_s / 60)} min.")
+    return {**out, "status": "ok" if complete else "partial", "reason": " ".join(notes) or None}
+
+
+def connections_of(events: list[db.Row]) -> list[db.Row]:
+    """Pases completados agrupados por autor y receptor, con el sentido del pase."""
+    out: dict[tuple[str, str], db.Row] = {}
+    for e in events:
+        for p in receivers(e)[:1]:
+            if e["player_id"] and p["player_id"] != e["player_id"]:
+                row = out.setdefault((e["player_id"], p["player_id"]), {"from": e["player_id"], "to": p["player_id"], "from_name": e["player_name"] or "Sin nombre",
+                                                                       "to_name": p.get("player_name") or "Sin nombre", "n": 0, "event_ids": []})
+                row["n"] += 1
+                row["event_ids"].append(e["id"])
+    return sorted(out.values(), key=lambda c: (-c["n"], c["from_name"], c["to_name"]))
+
+
+FLAGS = ("progressive", "switch", "final_third", "into_box")
+MARKS = ("vertical", "line_break", "cross", "key", "assist", "deflected", "danger", "between_lines")
+
+
+def pitch(conn: sqlite3.Connection, query: db.Row) -> db.Row:
+    """PitchData: puntos con enlace a su evento y conexiones de pase."""
+    s = load(conn, query)
+    length, width, fmt = _reference_field(s)
+    counted = _map_events(s, query)
+    drawn = counted + (_map_events(s, query, proposed=True) if query.get("include_proposed") else [])
+    placed = [e for e in drawn if e["field_x"] is not None and s.part_of(e).dims]
+    # Si ninguna parte tiene sentido de ataque se enseña el campo como se ve; mezclar los dos engañaría.
+    normalized = any(e["attack_x"] is not None for e in placed) or not placed
+    prefix = ("attack_x", "attack_y", "attack_end_x", "attack_end_y") if normalized else ("field_x", "field_y", "field_end_x", "field_end_y")
+    points = []
+    for e in placed:
+        x, y, x2, y2 = (e[k] for k in prefix)
+        if x is None:
+            continue
+        own_length, own_width = s.part_of(e).dims
+        kx, ky = length / own_length, width / own_width
+        points.append({
+            "event_id": e["id"], "type": e["type"], "outcome": e["outcome"], "x": _round(x * kx), "y": _round(y * ky),
+            "end_x": None if x2 is None else _round(x2 * kx), "end_y": None if y2 is None else _round(y2 * ky), "label": e["type_label"], "clock": e["clock"]["label"],
+            "match_id": e["match_id"], "t": e["t"], "asset_id": e["asset_id"], "player_id": e["player_id"], "receiver_id": next((p["player_id"] for p in receivers(e)), None),
+            "flags": [k for k in FLAGS if e["derived"].get(k) is True] + [k for k in MARKS if e["attrs"].get(k) is True] + (["proposed"] if e["review_status"] not in COUNTED else []),
+        })
+    return {"field_length_m": length, "field_width_m": width, "format": fmt, "normalized": normalized, "points": points, "n_total": len(counted),
+            "n_without_location": sum(1 for e in counted if e["field_x"] is None), "n_without_direction": sum(1 for e in counted if e["field_x"] is not None and e["attack_x"] is None),
+            "connections": connections_of([e for e in s.mine if is_pass(e, s.criteria) and ok(e)])}
+
+
+# ── Comparar ─────────────────────────────────────────────────────────────────────────────────
+
+
+def _row_note(m: Metric, cells: list[db.Row], columns: list[db.Row], c: db.Row) -> tuple[bool, str | None]:
+    """¿Se pueden poner estas celdas una al lado de otra? Y por qué no, o con qué cuidado."""
+    formats, roles = {x["format"] for x in columns}, {x["role"] for x in columns}
+    empty = [x["label"] for x, cell in zip(columns, cells, strict=True) if cell["status"] in ("pending", "unavailable")]
+    if empty:
+        return False, f"Falta el dato de {', '.join(empty)}."
+    if len(formats) > 1 or None in formats:
+        return False, "Son formatos de fútbol distintos: cambian el campo, el tiempo y el número de jugadores."
+    if len({cell["criteria_version"] for cell in cells}) > 1:
+        return False, "Se calcularon con criterios distintos."
+    if len(roles - {None}) > 1:
+        return False, "Los roles son distintos: la diferencia puede deberse a la posición."
+    ratios = [cell["coverage"]["ratio"] or 0.0 for cell in cells]
+    if max(ratios) - min(ratios) > c["compare_coverage_gap"] and not (m.denominator or m.rate):
+        return False, "La cobertura es muy distinta."
+    minutes = [cell["coverage"]["observed_min"] or 0.0 for cell in cells]
+    if m.rate and max(minutes) - min(minutes) > 1:
+        if all(cell["rate"] and cell["rate"]["value"] is not None for cell in cells):
+            return True, "Minutos distintos: compara la tasa, no el total."
+        return False, "Los minutos observados son distintos y no hay tasa para todos."
+    if max(ratios) - min(ratios) > c["compare_coverage_gap"]:
+        return True, "La cobertura es muy distinta: cada valor describe solo su tramo observado."
+    return True, None
+
+
+def compare(conn: sqlite3.Connection, body: db.Row) -> db.Row:
+    """CompareResult. Las filas van en el orden del registro: nunca se ordenan por diferencia."""
+    if not body.get("columns"):
+        raise AppError("sin_columnas", "Elige qué quieres comparar.", status=422)
+    scopes = [load(conn, {**col["query"], "metric_ids": None, "areas": None}) for col in body["columns"]]
+    if len({s.parts[0].match["project_id"] for s in scopes if s.parts}) > 1:
+        raise AppError("proyectos_distintos", "Las columnas son de proyectos distintos y pueden usar criterios diferentes.", status=422)
+    columns = []
+    for i, (col, s) in enumerate(zip(body["columns"], scopes, strict=True)):
+        roles = {r for p in s.parts if (r := s.query.get("role") or p.role_of(p.player_id))} if s.kind == "player" else set()
+        formats = {p.match["format"] for p in s.parts}
+        notes = [*s.warnings, *(["Mezcla partidos en roles distintos."] if len(roles) > 1 else [])]
+        columns.append({"key": str(i), "label": col["label"], "exposure": exposure_of(s), "role": roles.pop() if len(roles) == 1 else None,
+                        "format": formats.pop() if len(formats) == 1 else None, "warnings": notes})
+    kinds = {s.kind for s in scopes}
+    ids = body.get("metric_ids")
+    metrics = _chosen({"metric_ids": ids}, "") if ids else [m for m in REGISTRY.values() if kinds <= set(m.subjects) and m.area not in ("exposure", "context")]
+    rows = []
+    for m in metrics:
+        cells = [_value(m, s) for s in scopes]
+        if not ids and all(cell["status"] in ("pending", "unavailable") for cell in cells):
+            continue
+        crit = scopes[0].criteria
+        comparable, note = _row_note(m, cells, columns, crit)
+        small = any(cell["n"] < crit["small_sample_n"] if m.needs else (cell["coverage"]["observed_min"] or 0) < crit["small_sample_min"] for cell in cells)
+        rows.append({"metric_id": m.id, "name": m.name, "unit": m.unit, "cells": cells, "comparable": comparable, "note": note, "small_sample": small})
+    warnings = []
+    if len(kinds) > 1:
+        warnings.append("Se comparan un jugador y un equipo: solo salen las métricas que valen para los dos.")
+    if len({c["role"] for c in columns} - {None}) > 1:
+        warnings.append("Los roles son distintos. Las diferencias pueden venir de la posición y no del rendimiento.")
+    elif kinds == {"player"} and any(c["role"] is None for c in columns) and len(columns) > 1:
+        warnings.append("Falta el rol en alguna columna: no se puede comprobar que jueguen en la misma posición.")
+    if any(r["small_sample"] for r in rows):
+        warnings.append("Hay métricas con muestra pequeña: una diferencia ahí no demuestra nada.")
+    return {"columns": columns, "rows": rows, "warnings": warnings}
+
+
+# ── Ficha de jugador ─────────────────────────────────────────────────────────────────────────
+
+
+def profile_scopes(conn: sqlite3.Connection, player_id: str, match_ids: list[str] | None = None) -> list[str]:
+    """Partidos del jugador, del más antiguo al más reciente."""
+    found = db.rows(conn, """SELECT m.id FROM matches m WHERE m.main_player_id=:p
+        OR EXISTS (SELECT 1 FROM participations x WHERE x.match_id=m.id AND x.player_id=:p)
+        OR EXISTS (SELECT 1 FROM events e WHERE e.match_id=m.id AND e.player_id=:p AND e.review_status<>'rejected')
+        ORDER BY m.date IS NULL, m.date, m.created_at""", {"p": player_id})
+    ids = [r["id"] for r in found]
+    return [i for i in ids if i in match_ids] if match_ids else ids
+
+
+def profile(conn: sqlite3.Connection, player_id: str, match_ids: list[str] | None = None) -> db.Row:
+    """Datos de PlayerProfile que dependen de métricas; las fichas de partido y jugador las pone la API."""
+    db.get(conn, "players", player_id)
+    ids = profile_scopes(conn, player_id, match_ids)
+    matches = []
+    for match_id in ids:
+        s = load(conn, {"match_ids": [match_id], "player_id": player_id})
+        for p in s.parts:
+            part = p.participation or {}
+            matches.append({"match_id": match_id, "role": p.role_of(player_id), "position_label": part.get("position_label") or "", "number": part.get("number"),
+                            "exposure": exposure_of(s), "metrics": _values(s)})
+    query = {"match_ids": ids, "player_id": player_id}
+    if not ids:
+        blank = Scope(conn, query, {"version": 0, "coverage_complete": 1.0}, "player", [])
+        return {"matches": [], "totals": {**_result(blank), "metrics": []}, "evolution_metrics": EVOLUTION}
+    return {"matches": matches, "totals": compute(conn, query), "evolution_metrics": EVOLUTION}
+
+
+# ── CSV ──────────────────────────────────────────────────────────────────────────────────────
+
+CSV_COLUMNS = ["id", "area", "metrica", "definicion", "unidad", "valor", "estado", "motivo", "numerador", "denominador", "sin_resultado_conocido", "muestra",
+               "minutos_observados", "minutos_del_ambito", "cobertura", "ambito", "tasa", "tasa_por_min", "tasa_descripcion", "manual", "automatico", "importado",
+               "partido", "sujeto", "partes", "version_metrica", "version_criterios", "revision_origen"]
+
+
+def _safe(value: Any) -> Any:
+    """Un texto que empieza como fórmula se neutraliza para que la hoja de cálculo no lo ejecute."""
+    return f"'{value}" if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
+
+
+def stats_csv(conn: sqlite3.Connection, match_id: str, *, player_id: str | None = None, team_id: str | None = None, period_ids: list[str] | None = None) -> str:
+    """Todas las métricas de un partido, con lo necesario para interpretarlas fuera de la aplicación."""
+    s = load(conn, {"match_ids": [match_id], "player_id": player_id, "team_id": team_id, "period_ids": period_ids})
+    match = db.get(conn, "matches", match_id)
+    subject = db.get(conn, "players", player_id)["name"] if player_id else db.get(conn, "teams", team_id)["name"] if team_id else "Todo el partido"
+    periods = " + ".join(p["name"] for part in s.parts for p in part.periods)
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(CSV_COLUMNS)
+    for v in _values(s):
+        cov, rate = v["coverage"], v["rate"] or {}
+        writer.writerow([_safe(x) for x in (
+            v["id"], AREAS[v["area"]], v["name"], REGISTRY[v["id"]].definition, v["unit"], v["value"], v["status"], v["reason"], v["numerator"], v["denominator"], v["unknown"], v["n"],
+            cov["observed_min"], cov["scope_min"], cov["ratio"], cov["basis"], rate.get("value"), rate.get("per_min"), rate.get("label"), v["sources"]["manual"], v["sources"]["auto"], v["sources"]["import"],
+            match["title"], subject, periods, v["version"], v["criteria_version"], match["revision"])])
+    return "\ufeff" + out.getvalue()

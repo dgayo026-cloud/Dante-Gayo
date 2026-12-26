@@ -1,3 +1,109 @@
-from fastapi import APIRouter
+"""Salud, espacio, formatos, equipo, trabajos y copias de seguridad."""
 
-router = APIRouter()
+from __future__ import annotations
+
+import shutil
+import sqlite3
+import time
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Query
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from .. import __version__, backup, db, geometry
+from ..domain import sharing
+from ..domain.matches import job_view
+from ..errors import NotFound
+from ..jobs import core
+from .deps import Cfg, Conn
+
+router = APIRouter(tags=["sistema"])
+WAITING_LIMIT_S = 20.0  # un proceso vivo mira la cola cada medio segundo
+
+
+@router.get("/health")
+def health(conn: Conn, cfg: Cfg) -> dict:
+    return {
+        "ok": True, "version": __version__, "schema": db.schema_version(conn), "data_dir": str(cfg.data_dir),
+        "free_gb": round(shutil.disk_usage(cfg.data_dir).free / 1024**3, 1),
+        "workers": [_worker(conn, lane, kinds) for lane, kinds in core.LANES.items()],
+    }
+
+
+def _worker(conn: sqlite3.Connection, lane: str, kinds: tuple[str, ...]) -> dict[str, Any]:
+    """Un proceso ocupado late. Uno libre no deja rastro: se da por parado solo si hay trabajo esperándole."""
+    busy = db.one(conn, "SELECT 1 AS x FROM jobs WHERE status='running' AND heartbeat_at > ? AND kind IN (SELECT value FROM json_each(?))",
+                  (time.time() - core.STALE_AFTER_S, list(kinds))) is not None
+    stuck = db.one(conn, """SELECT 1 AS x FROM jobs j LEFT JOIN jobs d ON d.id=j.depends_on WHERE j.status='queued'
+        AND j.kind IN (SELECT value FROM json_each(?)) AND (d.id IS NULL OR d.status='done')
+        AND unixepoch('now') - unixepoch(max(j.updated_at, coalesce(d.finished_at, ''))) > ?""", (list(kinds), WAITING_LIMIT_S)) is not None
+    return {"lane": lane, "alive": busy or not stuck, "busy": busy}
+
+
+@router.get("/storage")
+def storage(conn: Conn, cfg: Cfg) -> dict:
+    return sharing.storage(conn, cfg)
+
+
+@router.get("/meta/formats")
+def formats() -> list[dict]:
+    return [{"id": k, **v} for k, v in geometry.FORMATS.items()]
+
+
+@router.get("/meta/hardware")
+def hardware(conn: Conn, cfg: Cfg) -> dict:
+    from ..vision import models  # carga el motor de inferencia: solo cuando se pide
+
+    return models.hardware_info(cfg, conn)
+
+
+# ── Trabajos ─────────────────────────────────────────────────────────────────────────────────
+
+
+@router.get("/jobs")
+def list_jobs(conn: Conn, match_id: str | None = None, status: Annotated[list[str] | None, Query()] = None,
+              limit: Annotated[int, Query(ge=1, le=500)] = 100) -> list[dict]:
+    rows = db.rows(conn, """SELECT * FROM jobs WHERE (:match IS NULL OR match_id=:match)
+        AND (:status IS NULL OR status IN (SELECT value FROM json_each(:status)))
+        ORDER BY status IN ('running','queued') DESC, created_at DESC, rowid DESC LIMIT :limit""", {"match": match_id, "status": status or None, "limit": limit})
+    return [job_view(r) for r in rows]
+
+
+@router.get("/jobs/{job_id}")
+def get_job(conn: Conn, job_id: str) -> dict:
+    return job_view(db.get(conn, "jobs", job_id))
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(conn: Conn, job_id: str) -> dict:
+    return job_view(core.cancel(conn, job_id))
+
+
+@router.post("/jobs/{job_id}/retry")
+def retry_job(conn: Conn, job_id: str) -> dict:
+    return job_view(core.retry(conn, job_id))
+
+
+# ── Copias ───────────────────────────────────────────────────────────────────────────────────
+
+
+class NewBackup(BaseModel):
+    include_video: bool = True
+
+
+@router.get("/backups")
+def list_backups(cfg: Cfg) -> list[dict]:
+    return backup.listing(cfg)
+
+
+@router.post("/backups", status_code=201)
+def create_backup(cfg: Cfg, body: NewBackup) -> dict:
+    return backup.describe(backup.create(include_video=body.include_video, settings=cfg))
+
+
+@router.get("/backups/{name}")
+def download_backup(cfg: Cfg, name: str) -> FileResponse:
+    if name not in {b["name"] for b in backup.listing(cfg)}:
+        raise NotFound("la copia", name)
+    return FileResponse(cfg.backups_dir / name, media_type="application/zip", filename=name)

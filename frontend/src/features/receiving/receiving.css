@@ -1,0 +1,45 @@
+.br { display: grid; grid-template-columns: minmax(0, 1fr) 380px; height: 100%; min-height: 0; }
+.br-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.br-stage.ed-stage { flex: 1 1 auto; min-height: 220px; grid-area: auto; }
+.br-side { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+.br-side-head { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.br-side-head .seg button { flex: 1; } .br-side-head .seg { display: flex; }
+.br-filter { border: 1px solid var(--accent); background: var(--accent-soft); cursor: pointer; }
+.br-progress { align-self: center; padding-right: 12px; }
+.br-empty { max-width: 720px; margin: 0 auto; padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-4); }
+.br-who { max-width: 340px; }
+
+.br-count { padding: 2px 14px 4px; border-radius: var(--r-md); background: rgb(20 24 26 / 0.82); font-size: 1.5rem; font-weight: 600; min-width: 92px; text-align: center; }
+.br-count.now { background: var(--accent); color: var(--accent-ink); }
+.br-bar { position: relative; flex: none; height: 34px; background: var(--panel); border-top: 1px solid var(--line); cursor: pointer; touch-action: none; user-select: none; }
+.br-before { position: absolute; inset: 0 auto 0 0; background: var(--panel-3); }
+.br-bar i { position: absolute; top: 0; height: 6px; border-left: 1px solid var(--ink-3); font-style: normal; }
+.br-bar i span { position: absolute; top: 10px; left: 0; transform: translateX(-50%); font-size: 0.6875rem; color: var(--ink-2); }
+.br-line { position: absolute; top: 0; bottom: 0; border-left: 3px solid var(--accent); margin-left: -1.5px; }
+.br-line span { position: absolute; top: 7px; left: 6px; font-size: var(--t-xs); font-weight: 600; background: var(--panel); padding: 0 4px; }
+.br-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); pointer-events: none; }
+
+.br-head-row { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; background: var(--panel); border-top: 1px solid var(--line); }
+.br-head-row > strong { font-size: var(--t-lg); }
+.br-seconds.input { width: 72px; min-height: 28px; padding: 2px 6px; }
+.br-ask { flex: 0 1 auto; max-height: 42%; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 4px 12px; padding: 4px 14px 14px; background: var(--panel); align-items: start; }
+.br-question { display: flex; flex-direction: column; gap: 5px; padding: 7px 8px; border-left: 2px solid transparent; }
+.br-question > .small { color: var(--ink-2); }
+.br-question.on { border-color: var(--accent); background: var(--panel-2); } .br-question.on > .small { color: var(--ink); font-weight: 600; }
+.br-question .unseen:not(.on) { background: transparent; color: var(--ink-2); }
+
+.br-lead { font-size: var(--t-md); }
+.br-value { display: grid; grid-template-columns: 138px 1fr 64px; align-items: center; gap: 10px; width: 100%; min-height: 28px; padding: 2px 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; font-size: var(--t-sm); text-align: left; cursor: pointer; }
+.br-value:hover:not(:disabled) { background: var(--panel-2); } .br-value:disabled { cursor: default; color: var(--ink-2); }
+.br-value.on { border-color: var(--accent); background: var(--accent-soft); }
+.br-value .num { text-align: right; }
+.br-meter { height: 8px; border-radius: 0 4px 4px 0; background: var(--panel-3); overflow: hidden; } .br-meter i { display: block; height: 100%; background: var(--s1); border-radius: 0 4px 4px 0; }
+.br-rest { padding-top: 4px; border-top: 1px dashed var(--line); } .br-rest .br-meter { visibility: hidden; } .br-rest .br-value { color: var(--ink-2); }
+.br-select { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--line); }
+@media (max-width: 1080px) and (min-width: 761px) { .br { grid-template-columns: minmax(0, 1fr) 310px; } }
+@media (max-width: 760px) {
+  .br { display: flex; flex-direction: column; height: auto; }
+  .br-main { display: contents; } .br-stage.ed-stage { order: 0; } .br-bar { order: 0; } .br-head-row { order: 0; }
+  .br-ask { max-height: none; overflow: visible; grid-template-columns: minmax(0, 1fr); } .br .kbd { display: none; }
+  .br-side { border-left: 0; }
+}

@@ -7,7 +7,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
 import type { VideoAsset } from '@/api/types'
+import { t as text } from '@/i18n'
 import { frameAt, seekPoint } from '@/lib/time'
+import { Status } from '@/ui'
 
 export interface PlayerHandle {
   play(): void; pause(): void; toggle(): void
@@ -55,12 +57,14 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const live = useRef(p)
   live.current = p
   const [box, setBox] = useState<VideoBox>({ left: 0, top: 0, width: 0, height: 0 })
+  const [failed, setFailed] = useState(false)
 
   const report = useCallback((t: number) => {
-    shown.current = t
+    const v = video.current
+    // Con otro salto en curso, este fotograma ya es viejo: no debe pisar el instante pedido.
+    if (!v?.seeking) shown.current = t
     const { range, loop, onFrame, onEnded } = live.current
     onFrame?.(t)
-    const v = video.current
     if (v && range && !v.paused && t >= range.end - 1e-3) {
       if (loop) v.currentTime = range.start
       else { v.pause(); onEnded?.() }
@@ -87,14 +91,24 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     const v = video.current
     if (!v) return
     const clamped = Math.max(0, Math.min(t, (live.current.asset.usable_until_s ?? live.current.asset.duration_s ?? Infinity) - 0.001))
+    const i = frames?.length ? frameAt(frames, clamped) : -1
+    shown.current = i >= 0 ? frames![i] : clamped   // dos saltos seguidos suman aunque el primero no se haya pintado
     if (v.readyState < 1) { pending.current = clamped; return }
-    v.currentTime = frames?.length ? seekPoint(frames, frameAt(frames, clamped)) : clamped
+    v.currentTime = i >= 0 ? seekPoint(frames!, i) : clamped
   }, [frames])
 
+  const play = useCallback(() => {
+    const v = video.current, { range } = live.current
+    if (!v) return
+    // Al final de un rango, reproducir es volver a verlo: si no, se pararía en el mismo fotograma.
+    if (range && shown.current >= range.end - 0.05) seek(range.start)
+    void v.play().catch(() => undefined)
+  }, [seek])
+
   const handle = useCallback((): PlayerHandle => ({
-    play: () => void video.current?.play().catch(() => undefined),
+    play,
     pause: () => video.current?.pause(),
-    toggle: () => { const v = video.current; if (v) { if (v.paused) void v.play().catch(() => undefined); else v.pause() } },
+    toggle: () => { const v = video.current; if (v) { if (v.paused) play(); else v.pause() } },
     seek,
     step: (n) => {
       const v = video.current
@@ -110,7 +124,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     time: () => shown.current,
     playing: () => !!video.current && !video.current.paused,
     element: () => video.current,
-  }), [frames, seek])
+  }), [frames, play, seek])
   useImperativeHandle(ref, handle, [handle])
 
   useEffect(() => { if (video.current) video.current.playbackRate = p.rate ?? 1 }, [p.rate, p.asset.id])
@@ -135,8 +149,10 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     <div ref={wrap} className={p.className} style={{ position: 'relative', background: '#000', overflow: 'hidden', width: '100%', height: '100%', minHeight: 0 }}>
       <video ref={video} key={p.asset.id} src={p.asset.play_url ?? undefined} poster={p.asset.poster_url ?? undefined} preload="auto" playsInline muted={p.muted} autoPlay={p.autoPlay}
         onLoadedMetadata={() => { const v = video.current; if (v) v.playbackRate = live.current.rate ?? 1; const t = pending.current; pending.current = null; if (t !== null) seek(t) }}
-        onPlay={() => p.onPlayState?.(true)} onPause={() => p.onPlayState?.(false)} onEnded={() => p.onEnded?.()}
+        onPlay={() => p.onPlayState?.(true)} onPause={() => p.onPlayState?.(false)} onEnded={() => p.onEnded?.()} onError={() => setFailed(true)}
+        onSeeked={() => { const v = video.current; if (v) shown.current = frames?.length ? frames[frameAt(frames, v.currentTime)] : v.currentTime }}
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }} />
+      {(failed || !p.asset.play_url) && <div role="alert" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 24, background: 'var(--bg)' }}><Status tone="warn">{text(p.asset.play_url ? 'editor.video_no_carga' : 'editor.video_sin_copia')}</Status></div>}
       {p.children && box.width > 0 && <div style={{ position: 'absolute', left: box.left, top: box.top, width: box.width, height: box.height, pointerEvents: 'none' }}>{p.children(box)}</div>}
     </div>
   )

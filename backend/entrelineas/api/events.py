@@ -1,3 +1,206 @@
-from fastapi import APIRouter
+"""Eventos, enlaces, etiquetas, vocabularios propios e intercambio de archivos."""
 
-router = APIRouter()
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
+
+from .. import db
+from ..domain import events, exchange, taxonomy
+from ..domain.text import slug
+from .deps import Conn
+
+router = APIRouter(tags=["eventos"])
+Texts = Annotated[list[str] | None, Query()]
+
+
+# ── Vocabularios ─────────────────────────────────────────────────────────────────────────────
+
+
+class NewTaxonomy(BaseModel):
+    project_id: str
+    name: str
+    definition: dict[str, Any]
+
+
+class TaxonomyPatch(BaseModel):
+    name: str | None = None
+    definition: dict[str, Any] | None = None
+    archived: bool | None = None
+
+
+@router.get("/taxonomies")
+def list_taxonomies(conn: Conn, project_id: str) -> list[dict]:
+    db.get(conn, "projects", project_id)
+    return taxonomy.listing(conn, project_id)
+
+
+@router.post("/taxonomies", status_code=201)
+def create_taxonomy(conn: Conn, body: NewTaxonomy) -> dict:
+    return taxonomy.create(conn, body.project_id, body.name, body.definition)
+
+
+@router.patch("/taxonomies/{taxonomy_id}")
+def update_taxonomy(conn: Conn, taxonomy_id: str, body: TaxonomyPatch) -> dict:
+    return taxonomy.update(conn, taxonomy_id, **body.model_dump(exclude_unset=True))
+
+
+# ── Eventos ──────────────────────────────────────────────────────────────────────────────────
+
+
+def event_filters(
+    type: Texts = None, family: Texts = None, player_id: Texts = None, team_id: Texts = None,
+    period_id: Texts = None, asset_id: str | None = None, outcome: Texts = None, review_status: Texts = None,
+    source: Texts = None, tag: Texts = None, t_from: float | None = None, t_to: float | None = None, attr: Texts = None,
+    q: str | None = None, ids: Texts = None, include_rejected: bool = False,
+) -> dict[str, Any]:
+    """`EventFilters` de types.ts, salvo el partido. Los que no llegan quedan a None y no filtran."""
+    return dict(locals())
+
+
+Filters = Annotated[dict[str, Any], Depends(event_filters)]
+
+
+class EventPatch(BaseModel):
+    """`Partial<EventInput>`. Los campos calculados que mande la interfaz se ignoran."""
+
+    type: str | None = None
+    t: float | None = None
+    t_end: float | None = None
+    asset_id: str | None = None
+    clip_start: float | None = None
+    clip_end: float | None = None
+    period_id: str | None = None
+    team_id: str | None = None
+    player_id: str | None = None
+    participants: list[dict[str, Any]] | None = None
+    outcome: str | None = None
+    img_x: float | None = None
+    img_y: float | None = None
+    field_x: float | None = None
+    field_y: float | None = None
+    field_end_x: float | None = None
+    field_end_y: float | None = None
+    location_source: Literal["manual", "calibrated"] | None = None
+    attrs: dict[str, Any] | None = None
+    tags: list[str] | None = None
+    notes: str | None = None
+    source: Literal["manual", "auto", "import"] | None = None
+    confidence: float | None = None
+    review_status: str | None = None
+    evidence: dict[str, Any] | None = None
+    is_replay: bool | None = None
+    taxonomy_id: str | None = None
+
+    def given(self) -> dict[str, Any]:
+        """Solo lo que ha llegado. Un null en un campo que no puede quedar vacío se toma como «sin cambios»."""
+        required = ("type", "t", "asset_id", "participants", "attrs", "tags", "source", "review_status", "evidence", "taxonomy_id")
+        return {k: v for k, v in self.model_dump(include=self.model_fields_set).items() if v is not None or k not in required}
+
+
+class EventInput(EventPatch):
+    type: str
+    t: float
+
+
+class Bulk(BaseModel):
+    ids: list[str]
+    action: Literal["confirm", "reject", "delete", "update"]
+    patch: EventPatch | None = None
+
+
+class Merge(BaseModel):
+    keep_id: str
+    merge_ids: list[str]
+
+
+class NewLink(BaseModel):
+    from_id: str
+    to_id: str
+    kind: str
+
+
+class Import(BaseModel):
+    format: Literal["csv", "json"]
+    content: str
+    asset_id: str | None = None
+    dry_run: bool = False
+    create_players: bool = False
+
+
+@router.get("/events")
+def list_events(conn: Conn, filters: Filters, match_id: Texts = None, limit: Annotated[int | None, Query(ge=1)] = None,
+                offset: Annotated[int, Query(ge=0)] = 0) -> Response:
+    found = events.load(conn, filters={**filters, "match_id": match_id})
+    page = found[offset:] if limit is None else found[offset:offset + limit]
+    # Son datos planos: serializarlos directamente evita que FastAPI recorra miles de eventos campo a campo.
+    return JSONResponse({"total": len(found), "events": page})
+
+
+@router.get("/events/{event_id}")
+def get_event(conn: Conn, event_id: str) -> dict:
+    db.get(conn, "events", event_id)
+    return events.load(conn, ids=[event_id])[0]
+
+
+@router.post("/matches/{match_id}/events", status_code=201)
+def create_event(conn: Conn, match_id: str, body: EventInput) -> dict:
+    return events.create(conn, match_id, body.given())
+
+
+@router.patch("/events/{event_id}")
+def update_event(conn: Conn, event_id: str, body: EventPatch) -> dict:
+    return events.update(conn, event_id, body.given())
+
+
+@router.delete("/events/{event_id}", status_code=204)
+def delete_event(conn: Conn, event_id: str) -> None:
+    events.delete(conn, event_id)
+
+
+@router.post("/matches/{match_id}/events/bulk")
+def bulk_events(conn: Conn, match_id: str, body: Bulk) -> dict:
+    return {"n": events.bulk(conn, match_id, body.ids, body.action, body.patch.given() if body.patch else None)}
+
+
+@router.post("/matches/{match_id}/events/merge")
+def merge_events(conn: Conn, match_id: str, body: Merge) -> dict:
+    return events.merge(conn, match_id, body.keep_id, body.merge_ids)
+
+
+@router.post("/matches/{match_id}/links", status_code=201)
+def link_events(conn: Conn, match_id: str, body: NewLink) -> dict:
+    return {"id": events.link(conn, match_id, body.from_id, body.to_id, body.kind)}
+
+
+@router.delete("/links/{link_id}", status_code=204)
+def unlink_events(conn: Conn, link_id: str) -> None:
+    events.unlink(conn, link_id)
+
+
+@router.get("/tags")
+def list_tags(conn: Conn, project_id: str) -> list[dict]:
+    db.get(conn, "projects", project_id)
+    return events.tag_counts(conn, project_id)
+
+
+# ── Archivos ─────────────────────────────────────────────────────────────────────────────────
+
+
+@router.post("/matches/{match_id}/events/import")
+def import_events(conn: Conn, match_id: str, body: Import) -> dict:
+    return exchange.import_events(conn, match_id, fmt=body.format, content=body.content, asset_id=body.asset_id,
+                                  dry_run=body.dry_run, create_players=body.create_players)
+
+
+@router.get("/matches/{match_id}/events/export")
+def export_events(conn: Conn, match_id: str, filters: Filters, format: Literal["csv", "json"] = "csv") -> Response:
+    match = db.get(conn, "matches", match_id)
+    text = exchange.export_events(conn, match_id, format, {k: v for k, v in filters.items() if v is not False})
+    name = f"eventos-{slug(match['title']) or 'partido'}{'-' + match['date'] if match['date'] else ''}.{format}"
+    return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8" if format == "csv" else "application/json",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Cache-Control": "no-store"})

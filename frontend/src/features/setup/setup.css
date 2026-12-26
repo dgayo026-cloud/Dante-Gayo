@@ -1,0 +1,85 @@
+.cfg { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.cfg h4 { font-size: var(--t-md); } .cfg-panel .field > .seg { align-self: flex-start; max-width: 100%; }
+.cfg-steps { display: flex; flex: none; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.cfg-steps button { flex: 1 1 0; min-width: 130px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 16px; border: 0; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; text-align: left; }
+.cfg-steps button + button { border-left: 1px solid var(--line); }
+.cfg-steps button:hover { background: var(--panel-2); }
+.cfg-steps button[aria-current] { background: var(--panel-2); border-bottom-color: var(--accent); }
+.cfg-steps button:focus-visible { outline-offset: -2px; }
+.cfg-steps strong { font: 600 var(--t-md)/1.2 var(--font-narrow); }
+.cfg-steps .status { font-size: var(--t-xs); color: var(--ink-2); max-width: 100%; }
+
+.cfg-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); }
+.cfg-stage { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); min-width: 0; min-height: 0; overflow: auto; }
+.cfg-video { flex: 1 1 auto; min-height: 220px; max-height: 72vh; border-radius: var(--r-md); overflow: hidden; background: #000; }
+.cfg-novideo { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; padding: var(--sp-4); text-align: center; }
+.cfg-overlay { position: absolute; inset: 0; }
+.cfg-panel { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
+.cfg-panel-body { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-4); }
+.cfg-foot { display: flex; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); }
+
+/* ── Mandos y cronología ── */
+.cfg-transport { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--sp-3); flex: none; }
+.cfg-clock { display: flex; align-items: baseline; gap: 10px; } .cfg-clock .num { font-size: var(--t-xl); font-weight: 600; line-height: 1; }
+.cfg-goto { justify-self: end; }
+.input.cfg-time { width: 104px; min-height: 32px; text-align: right; } span.cfg-time { width: 104px; padding: 0 11px; text-align: right; color: var(--ink); line-height: 32px; font-size: var(--t-md); }
+.input.cfg-auto { width: auto; max-width: 100%; }
+.cfg-timeline { flex: none; display: flex; flex-direction: column; gap: 4px; }
+.cfg-strip { position: relative; display: flex; height: 40px; border-radius: var(--r-sm); background: var(--panel-2); cursor: pointer; touch-action: none; }
+.cfg-tile { flex: none; background-repeat: no-repeat; opacity: 0.75; } .cfg-strip { overflow: visible; clip-path: inset(-140px 0 -40px 0); }
+.cfg-playhead { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--accent); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6); }
+.cfg-hover { position: absolute; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; border-radius: var(--r-sm); background: var(--panel-3); border: 1px solid var(--line-strong); pointer-events: none; white-space: nowrap; }
+.cfg-hover .cfg-tile { opacity: 1; }
+.cfg-lane { position: relative; height: 24px; } .cfg-lane.other { height: 18px; }
+.cfg-seg { position: absolute; top: 0; bottom: 0; padding: 0 6px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--panel-3); font: 500 var(--t-xs)/1 var(--font-narrow); text-align: left; white-space: nowrap; cursor: pointer; }
+.cfg-seg.active { border-color: var(--accent); background: var(--accent-soft); }
+.cfg-seg.proposed { border-style: dashed; background: transparent; color: var(--ink-2); }
+.cfg-lane.other .cfg-seg { background: repeating-linear-gradient(135deg, var(--panel-3) 0 5px, var(--panel-2) 5px 10px); color: var(--ink-2); }
+
+/* ── Panel ── */
+.cfg-parts, .cfg-list, .cfg-ready, .cfg-explain { list-style: none; margin: 0; padding: 0; }
+.cfg-parts { display: flex; flex-direction: column; gap: var(--sp-3); }
+.cfg-part { display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 var(--sp-3) var(--sp-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); } .cfg-part.active { border-color: var(--accent); }
+.cfg-part-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin: 0 calc(-1 * var(--sp-3)); padding: 11px var(--sp-3) 0; border: 0; background: transparent; cursor: pointer; text-align: left; }
+.cfg-segment { display: flex; flex-direction: column; gap: 6px; } .cfg-segment + .cfg-segment { padding-top: var(--sp-3); border-top: 1px solid var(--line); } .cfg-segment.selected { padding-left: 10px; box-shadow: inset 2px 0 var(--accent); }
+.cfg-edge { display: grid; grid-template-columns: 58px 104px minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.cfg-link { padding: 0; border: 0; background: none; color: var(--ink); text-align: left; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; cursor: pointer; } .cfg-link:hover { text-decoration-color: var(--accent); } .cfg-link:disabled { color: var(--ink-2); cursor: default; text-decoration: none; }
+.cfg-details > summary { cursor: pointer; font-size: var(--t-sm); color: var(--ink-2); padding: 4px 0; } .cfg-details[open] { display: flex; flex-direction: column; gap: var(--sp-3); } .cfg-details::details-content { display: flex; flex-direction: column; gap: var(--sp-3); } .cfg-details:not([open])::details-content { display: none; }
+.cfg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); align-items: start; }
+.cfg-section { display: flex; flex-direction: column; gap: var(--sp-3); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.cfg-list li { display: flex; align-items: center; gap: var(--sp-2); min-height: 36px; border-bottom: 1px solid var(--line); min-width: 0; } .cfg-list .check { font-size: var(--t-xs); color: var(--ink-2); flex: none; }
+.cfg-inline { align-items: flex-end; } .cfg-inline .field { flex: 1; }
+.cfg-team { display: flex; flex-direction: column; gap: var(--sp-3); padding-bottom: var(--sp-3); }
+.cfg-direction { display: flex; flex-direction: column; gap: 6px; }
+.cfg-pitch { width: 100%; max-width: 330px; align-self: center; } .cfg-pitch .lines { fill: none; stroke: var(--line-strong); stroke-width: 1.5; } .cfg-pitch text { fill: var(--ink-2); font: 500 11px var(--font-narrow); }
+.cfg-pitch .arrow { fill: none; stroke: var(--accent); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; } .cfg-pitch .arrow.proposed { stroke-width: 3; stroke-dasharray: 2 8; }
+.cfg-short.input { width: 84px; } .cfg-name.input { flex: 1 1 130px; width: auto; } .cfg-number { width: 24px; text-align: center; color: var(--ink-2); }
+.cfg-ready { margin-top: 4px; } .cfg-ready li { display: flex; align-items: center; gap: var(--sp-3); padding: 10px 0; border-bottom: 1px solid var(--line); } .cfg-ready p { padding-left: 21px; }
+.lib-radio label.off { cursor: not-allowed; } .lib-radio label.off strong { color: var(--ink-2); }
+
+/* Los avisos no tapan «Continuar». */
+@media (min-width: 1001px) { body:has(.cfg) .toasts { bottom: 76px; } }
+
+/* ── Capas sobre el vídeo ── */
+.cfg-pick { position: absolute; inset: 0; pointer-events: auto; } .cfg-pick.draw { cursor: crosshair; touch-action: none; }
+.cfg-box { position: absolute; padding: 0; min-width: 12px; border: 2px solid #fff; border-radius: 3px; background: rgb(255 255 255 / 0.08); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.7); cursor: pointer; } .cfg-box:hover, .cfg-box:focus-visible, .cfg-box.mine { border-color: var(--accent); background: rgb(212 238 94 / 0.18); }
+.cfg-frame { position: absolute; inset: 0; pointer-events: auto; cursor: crosshair; touch-action: none; overflow: hidden; background: #000; } .cfg-frame > img, .cfg-frame > svg { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; } .cfg-frame > svg { pointer-events: none; }
+.cfg-frame polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; } .cfg-frame polyline.casing { stroke: rgb(0 0 0 / 0.6); stroke-width: 4; }
+.cfg-frame-state { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 0.6); }
+.cfg-point { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; padding: 0; border: 2px solid #fff; border-radius: 50%; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.75), inset 0 0 0 1px rgb(0 0 0 / 0.55); cursor: grab; touch-action: none; } .cfg-point::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px #000; }
+.cfg-point.check { border-style: dashed; border-radius: 5px; } .cfg-point.active { border-color: var(--accent); } .cfg-point:active { cursor: grabbing; }
+.cfg-lens { position: absolute; border: 2px solid var(--accent); border-radius: 50%; background-color: #000; background-repeat: no-repeat; pointer-events: none; } .cfg-lens::before, .cfg-lens::after { content: ''; position: absolute; background: var(--accent); } .cfg-lens::before { left: 50%; top: 30%; bottom: 30%; width: 1px; } .cfg-lens::after { top: 50%; left: 30%; right: 30%; height: 1px; }
+.cfg-how { margin: 0; padding-left: 20px; color: var(--ink-2); display: grid; gap: 3px; }
+.cfg-refs { margin: 0; } .cfg-refs svg { display: block; width: 100%; } .cfg-refs .lines { fill: none; stroke: var(--line-strong); stroke-width: 0.35; }
+.cfg-refs .ref { fill: var(--panel); stroke: var(--ink-2); stroke-width: 0.45; cursor: pointer; } .cfg-refs .ref:hover { fill: var(--panel-3); stroke: var(--ink); } .cfg-refs .ref.placed { fill: var(--ink-2); } .cfg-refs .ref.active { stroke: var(--accent); stroke-width: 0.9; }
+.cfg-cal { display: flex; flex-direction: column; gap: 6px; padding: var(--sp-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); } .cfg-explain { display: grid; gap: 5px; font-size: var(--t-sm); color: var(--ink-2); }
+
+@media (max-width: 1000px) {
+  .cfg, .cfg-body { display: block; height: auto; } .cfg-stage { display: contents; } .cfg-stage > :not(.cfg-video) { margin: var(--sp-3); }
+  .cfg-video { aspect-ratio: 16 / 9; height: auto; min-height: 0; max-height: 46vh; border-radius: 0; position: sticky; top: 0; z-index: 5; } .cfg-panel { border-left: 0; border-top: 1px solid var(--line); } .cfg-panel-body { overflow: visible; }
+  .cfg-steps button { flex: none; min-width: 118px; padding: 8px 12px; }
+}
+@media (max-width: 560px) {
+  .cfg-transport { grid-template-columns: 1fr auto; } .cfg-transport > .row { grid-row: 2; grid-column: 1 / -1; justify-content: space-between; } .cfg-transport > .cfg-goto { grid-column: 2; grid-row: 1; font-size: 0; } .cfg-goto .cfg-time { font-size: var(--t-md); }
+  .cfg-edge { grid-template-columns: 1fr auto auto; } .cfg-edge > :first-child { grid-column: 1 / -1; } .cfg-edge .cfg-time { width: 100%; text-align: left; } .cfg-lane.other { display: none; }
+}

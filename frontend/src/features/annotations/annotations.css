@@ -1,0 +1,12 @@
+.an-layer { position: absolute; inset: 0; overflow: visible; touch-action: none; }
+.an-shape { filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.7)); }
+.an-layer[style*='auto'] g { cursor: move; }
+.an-selected .an-shape { filter: drop-shadow(0 0 3px #fff); }
+.an-text { font: 600 22px var(--font-narrow); paint-order: stroke; stroke: rgb(0 0 0 / 0.75); stroke-width: 4px; }
+.an-handle { fill: var(--panel); stroke: #fff; stroke-width: 2; cursor: grab; }
+.an-bar { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; padding: 4px 8px; background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: var(--r-md); }
+.an-colors { display: inline-flex; gap: 2px; margin: 0 8px; }
+.an-color { width: 24px; height: 24px; padding: 0; border: 5px solid var(--panel-2); border-radius: 50%; cursor: pointer; }
+.an-color.on { box-shadow: 0 0 0 2px var(--ink); }
+.an-seconds.input { width: 52px; min-height: 28px; padding: 2px 6px; }
+.an-text-input.input { min-height: 28px; max-width: 200px; padding: 2px 8px; }

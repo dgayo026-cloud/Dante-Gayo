@@ -1,0 +1,129 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { describe, expect, it, vi } from 'vitest'
+import type { Exposure, MetricValue, PlayerProfile } from '@/api/types'
+import { columnParam, columnQuery, parseColumn } from './columns'
+import { evolutionOf, segmentsOf } from './evolution'
+import { EvolutionChart } from './EvolutionChart'
+import { ExposureBars, niceMax } from './ExposureBars'
+import { readFilters, toQuery } from './filters'
+import { Highlights, MetricTable } from './MetricTable'
+import { fmtCoverage, fmtRatio, withUnit } from './value'
+
+const metric = (over: Partial<MetricValue> = {}): MetricValue => ({
+  id: 'passes', name: 'Pases', area: 'passing', unit: 'pases', value: 15, status: 'ok', reason: null, numerator: null, denominator: null, unknown: null, n: 15,
+  coverage: { observed_min: 90, scope_min: 90, ratio: 1, basis: 'reviewed' }, rate: null, sources: { manual: 15, auto: 0, import: 0 }, proposed: null, event_ids: [], breakdown: [], version: '1', criteria_version: 1, ...over,
+})
+const table = (metrics: MetricValue[], onEvidence = vi.fn()) => {
+  render(<MemoryRouter><MetricTable metrics={metrics} cards={new Map()} criteria={[]} onEvidence={onEvidence} reviewTo="/revision" /></MemoryRouter>)
+  return onEvidence
+}
+
+describe('cómo se escribe un dato', () => {
+  it('lo desconocido no es cero', () => {
+    expect(withUnit(null, '%')).toBe('–')
+    expect(withUnit(0, '%')).toBe('0 %')
+    expect(fmtRatio({ numerator: null, denominator: 4 })).toBeNull()
+    expect(fmtCoverage({ observed_min: null, scope_min: 90, ratio: null, basis: '' })).toBeNull()
+  })
+  it('los recuentos llevan su denominador y los tiempos, sus minutos', () => {
+    expect(fmtRatio({ numerator: 13, denominator: 15 })).toBe('13 de 15')
+    expect(fmtRatio({ numerator: 1.24, denominator: 1.96 })).toBe('1,2 de 2 min')
+    expect(fmtCoverage({ observed_min: 31.44, scope_min: 80, ratio: 0.393, basis: '' })).toBe('31,4 de 80 min')
+  })
+})
+
+describe('estados de una métrica', () => {
+  it('un cero observado se enseña como 0 y dice que se ha mirado', () => {
+    table([metric({ id: 'recoveries', name: 'Recuperaciones', value: 0, status: 'zero', n: 0 })])
+    const row = screen.getByRole('row', { name: /Recuperaciones/ })
+    expect(within(row).getAllByText('0')).toHaveLength(2)
+    expect(within(row).getByText('Cero observado')).toBeTruthy()
+  })
+  it('un dato parcial enseña cifra, denominador y minutos, y abre exactamente sus jugadas con el motivo', async () => {
+    const open = table([metric({ id: 'pass_pct', name: 'Pases completados %', unit: '%', value: 86.7, status: 'partial', reason: 'Observado: 40 de 90 min.', numerator: 13, denominator: 15, unknown: 2, event_ids: ['a', 'b'], coverage: { observed_min: 40, scope_min: 90, ratio: 0.44, basis: 'reviewed' } })])
+    const row = screen.getByRole('row', { name: /Pases completados %/ })
+    for (const text of ['Parcial', '13 de 15', '2 sin resultado', '40 de 90 min']) expect(within(row).getByText(text, { exact: false })).toBeTruthy()
+    await userEvent.click(within(row).getByRole('button', { name: 'Pases completados %: 87 %. Ver las jugadas (2)' }))
+    expect(open).toHaveBeenCalledWith({ title: 'Pases completados %', event_ids: ['a', 'b'], note: 'Observado: 40 de 90 min.' })
+  })
+  it('lo pendiente y lo no disponible van aparte, con lo que les falta y sin ningún cero', () => {
+    table([
+      metric({ id: 'a', name: 'Duelos ganados', value: null, status: 'pending', n: 0, reason: 'Hay 3 propuestas sin confirmar.' }),
+      metric({ id: 'b', name: 'Velocidad máxima', value: null, status: 'unavailable', n: 0, reason: 'Falta medir el campo.' }),
+      metric({ id: 'c', name: 'Distancia', value: null, status: 'unavailable', n: 0, reason: 'Falta medir el campo.' }),
+    ])
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('Pendiente de revisar.').parentElement!.textContent).toContain('Hay 3 propuestas sin confirmar.')
+    // Dos métricas con la misma falta se explican una sola vez.
+    expect(screen.getAllByText('Falta medir el campo.', { exact: false })).toHaveLength(1)
+    expect(document.body.textContent).not.toMatch(/(^|\D)0(\D|$)/)
+  })
+  it('entre las cifras principales, sin dato es una raya y su motivo', () => {
+    render(<Highlights metrics={[metric({ name: 'Paradas %', unit: '%', value: null, status: 'unavailable', reason: 'No hay tiros a puerta.' })]} onEvidence={vi.fn()} />)
+    const item = screen.getByRole('listitem')
+    expect(within(item).getByText('–')).toBeTruthy()
+    expect(within(item).getByText('No hay tiros a puerta.')).toBeTruthy()
+    expect(within(item).queryByRole('button')).toBeNull()
+    expect(item.textContent).not.toContain('0')
+  })
+})
+
+describe('minutos', () => {
+  const x: Exposure = { played_min: null, played_source: 'none', recorded_min: 40, visible_min: 25, reliable_min: null, calibrated_min: null, reviewed_min: 0, by_period: [] }
+  it('null es «No disponible» y no dibuja barra; un cero sí se dice', () => {
+    const { container } = render(<ExposureBars exposure={x} player />)
+    const row = (name: string) => within(screen.getByText(name).closest('li')!)
+    expect(row('Jugados').getByText('No disponible')).toBeTruthy()
+    expect(row('Bien identificado').getByText('No disponible')).toBeTruthy()
+    expect(row('Revisados').getByText('0 min')).toBeTruthy()
+    // Eje hasta 40: grabados llena la barra y en imagen, 25/40.
+    expect([...container.querySelectorAll<HTMLElement>('.exp-track i')].map((i) => i.style.width)).toEqual(['100%', '62.5%', '0%'])
+  })
+  it('el eje acaba en un número redondo que lo cubre todo', () => expect([0, 2.7, 40, 41, 93].map(niceMax)).toEqual([1, 3, 40, 50, 100]))
+})
+
+describe('evolución entre partidos', () => {
+  const game = (id: string, date: string, m: MetricValue, format: 'F11' | 'F7' = 'F11') => ({ match: { id, title: id, date, format, created_at: date }, exposure: null, participation: null, metrics: [m] }) as unknown as PlayerProfile['matches'][number]
+  const rated = (value: number, min: number) => metric({ value, rate: { value: (value * 90) / min, per_min: 90, label: '' }, coverage: { observed_min: min, scope_min: 90, ratio: min / 90, basis: '' } })
+  it('compara recuentos por minutos, en orden de fecha y con la base a la vista', () => {
+    const e = evolutionOf([game('B', '2026-02-01', rated(20, 45)), game('A', '2026-01-01', rated(30, 90))], 'passes')!
+    expect(e.points.map((p) => [p.title, p.value, p.base])).toEqual([['A', 30, '30 en 90 min'], ['B', 40, '20 en 45 min']])
+    expect(e.unit).toBe('por 90 min revisados')
+    expect(segmentsOf(e)).toEqual([[0, 1]])
+  })
+  it('no une por encima de un hueco ni entre formatos distintos', () => {
+    const none = metric({ value: null, status: 'unavailable', reason: 'Sin revisar.' })
+    const e = evolutionOf([game('A', '2026-01-01', rated(1, 90)), game('B', '2026-01-02', rated(2, 90)), game('C', '2026-01-03', none), game('D', '2026-01-04', rated(3, 90)), game('E', '2026-01-05', rated(4, 90), 'F7')], 'passes')!
+    expect(segmentsOf(e)).toEqual([[0, 1]])
+    expect(e.points[2]).toMatchObject({ value: null, base: '', reason: 'Sin revisar.' })
+  })
+  it('sin minutos en alguno enseña totales sueltos, no una tendencia', () => {
+    const e = evolutionOf([game('A', '2026-01-01', rated(10, 90)), game('B', '2026-01-02', metric({ value: 12, rate: { value: null, per_min: 90, label: '' } }))], 'passes')!
+    expect(e.points.map((p) => p.value)).toEqual([10, 12])
+    expect(segmentsOf(e)).toEqual([])
+  })
+  it('el partido sin dato aparece como «sin dato»', () => {
+    const e = evolutionOf([game('A', '2026-01-01', rated(30, 90)), game('B', '2026-01-02', metric({ value: null, status: 'pending' }))], 'passes')!
+    render(<MemoryRouter><EvolutionChart evolution={e} onEvidence={vi.fn()} /></MemoryRouter>)
+    expect(screen.getByText('sin dato')).toBeTruthy()
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+  })
+})
+
+describe('filtros y columnas en la dirección', () => {
+  const match = { main_player_id: 'yo', own_side: 'home' as const, home_team_id: 'mio', away_team_id: 'otro', periods: [{ id: 'p1' }] } as Parameters<typeof readFilters>[1]
+  it('sin elegir nada, la persona seguida; con filtros, solo los válidos llegan al servidor', () => {
+    expect(toQuery('m', readFilters(new URLSearchParams(), match))).toEqual({ match_ids: ['m'], player_id: 'yo' })
+    expect(toQuery('m', readFilters(new URLSearchParams('quien=e:otro&parte=p1&presion=tight&fase=inventada&marcador=losing'), match))).toEqual({ match_ids: ['m'], team_id: 'otro', period_ids: ['p1'], pressure: 'tight', score_state: 'losing' })
+    expect(readFilters(new URLSearchParams('parte=de-otro-partido'), match).period).toBeNull()
+  })
+  it('una columna se guarda y se recupera igual', () => {
+    const c = { subject: { kind: 'player' as const, id: 'j1' }, match: 'm1', period: 'p2' }
+    expect(parseColumn(columnParam(c))).toEqual(c)
+    expect(columnQuery(c, ['x'])).toEqual({ match_ids: ['m1'], player_id: 'j1', period_ids: ['p2'] })
+    expect(columnQuery({ ...c, match: null, period: null }, ['x', 'y'])).toEqual({ match_ids: ['x', 'y'], player_id: 'j1' })
+    expect(parseColumn('todos~m1~')).toBeNull()
+  })
+})

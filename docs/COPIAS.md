@@ -1,0 +1,71 @@
+# Copias de seguridad y restauración
+
+Todo lo que haces está en una sola carpeta de datos (`~/EntreLineas`, o la que indique `ENTRELINEAS_DATOS`). Ajustes › Espacio en disco
+dice cuál es. El código está en `backend/entrelineas/backup.py`.
+
+## Hacer una copia
+
+Desde Ajustes › Copias de seguridad, o en un terminal, dentro de la carpeta `backend`:
+
+```sh
+uv run entrelineas copia                           # con vídeos, en la carpeta «copias» de los datos
+uv run entrelineas copia ~/Desktop                 # en otra carpeta
+uv run entrelineas copia ~/Desktop/liga.zip --sin-video
+```
+
+Se puede hacer con la aplicación abierta. Guarda el archivo **en otro disco**: una copia en el mismo ordenador no protege de perderlo.
+
+| Dentro del .zip | Con vídeos | Sin vídeos |
+| --- | --- | --- |
+| Base de datos: partidos, eventos, correcciones, historial, informes, ajustes | sí | sí |
+| Informes y tablas exportados | sí | sí |
+| Vídeos copiados dentro de la aplicación, copias de reproducción y miniaturas | sí | no |
+| Clips y montajes exportados | sí | no |
+| Vídeos **enlazados** (los que siguen en su carpeta original) | no | no |
+| Modelos descargados, temporales y otras copias | no | no |
+
+Antes de dar por buena una copia, la aplicación la vuelve a leer entera y compara cada archivo con su huella sha256. Mientras se
+escribe se llama `….zip.parcial`; si se interrumpe, ese resto se puede borrar.
+
+## Restaurar
+
+1. Cierra Entre Líneas.
+2. En un terminal, dentro de `backend`:
+
+```sh
+uv run entrelineas restaurar ~/Desktop/liga.zip
+```
+
+Si ya hay partidos en la carpeta de datos, se detiene. Para poner los de la copia en su lugar:
+
+```sh
+uv run entrelineas restaurar ~/Desktop/liga.zip --forzar
+```
+
+**Restaurar nunca borra.** Lo que había se aparta en una carpeta al lado, `EntreLineas-anterior-<fecha>`, y el comando dice cuál es.
+Bórrala cuando hayas comprobado que todo está bien. Las copias y los modelos descargados se quedan donde estaban.
+
+Antes de tocar nada se comprueba que el archivo es una copia de Entre Líneas, que sus rutas no salen de la carpeta de datos, que
+cada archivo coincide con su huella y que la base está sana. Si algo falla, los datos actuales siguen igual. Una copia hecha con una
+versión anterior se actualiza al restaurarla; una hecha con una versión más nueva se rechaza.
+
+### Después de restaurar
+
+- **Copia sin vídeos.** Los eventos, relojes, informes y tablas están; las imágenes no. Para volver a verlas, copia la carpeta
+  `media` de los datos de entonces dentro de la carpeta de datos nueva.
+- **Vídeos enlazados.** La base recuerda la ruta donde estaban. En otro ordenador, o si los has movido, no se encontrarán ahí.
+
+## Copias automáticas antes de actualizar
+
+Cuando una versión nueva cambia la estructura de la base, al arrancar se guarda primero `copias/base-antes-de-migrar-<fecha>.sqlite`.
+Es solo la base, sin archivos. Para volver a ella: cierra la aplicación, aparta `entrelineas.sqlite` (y `entrelineas.sqlite-wal` y
+`entrelineas.sqlite-shm`, si existen), copia ese archivo con el nombre `entrelineas.sqlite` y abre con la versión anterior.
+
+## Formato
+
+Un `.zip` con `manifiesto.json` y los archivos con la misma ruta que en la carpeta de datos. El manifiesto lleva `format`
+(`entrelineas-copia`), `version` (1), `app_version`, `schema` (última migración), `created_at`, `includes_video`, `files`
+(`path`, `size`, `sha256`) y `linked_videos` (`id`, `size_bytes`, `sha256`, sin rutas).
+
+La base se copia con la API de copia en línea de SQLite: es una foto coherente aunque se esté escribiendo. Los archivos se copian a
+continuación; si uno se borra justo en ese momento, la copia sigue siendo válida y ese archivo falta. Los `.zip` no van cifrados: contienen nombres y vídeo de personas, así que guárdalos como guardarías el propio vídeo.

@@ -106,6 +106,8 @@ export interface VideoAsset {
   poster_url: string | null
   sprite: { url: string; cols: number; rows: number; tile_w: number; tile_h: number; interval_s: number; count: number } | null
   frames_url: string | null        // Float64Array little-endian con el PTS (s) de cada fotograma del original
+  /** Avisos que no impiden usarlo: hdr, duplicado, fotogramas_danados, original_cambiado. */
+  notices?: { code: string; message: string }[]
 }
 export interface Period {
   id: Id; match_id: Id; kind: string; name: string; ord: number
@@ -151,6 +153,7 @@ export interface MatchEvent {
   source: 'manual' | 'auto' | 'import'; run_id: Id | null; confidence: number | null
   review_status: ReviewStatus; evidence: Record<string, unknown>; is_replay: boolean
   taxonomy_id: string | null; taxonomy_version: number | null
+  external_id?: string | null; calibration_id?: Id | null
   created_by: string; updated_by: string; created_at: Iso; updated_at: Iso
   // Calculados
   type_label: string; player_name: string | null; team_name: string | null
@@ -184,7 +187,8 @@ export interface Annotation {
   id: Id; match_id: Id; asset_id: Id; event_id: Id | null
   kind: 'arrow' | 'line' | 'circle' | 'spot' | 'cone' | 'text' | 'pause'
   t_start: number; t_end: number
-  /** arrow/line {x1,y1,x2,y2}; circle {x,y,rx,ry}; spot {x,y,r}; cone {x,y,angle,spread,length}; text {x,y}; pause {hold_s} */
+  /** arrow/line {x1,y1,x2,y2}; circle {x,y,rx,ry}; spot {x,y,r}; cone {x,y,angle,spread,length}; text {x,y}; pause {hold_s}
+   *  Unidades: x, r, rx y length en fracción del ancho; y, ry en fracción del alto. angle y spread en grados: 0 = derecha, sentido horario; spread es la apertura total. */
   geometry: Record<string, number>
   style: { color?: string; width?: number; opacity?: number; curve?: number }
   text: string
@@ -249,14 +253,17 @@ export interface PlayerPath {
   visible_s: number; reliable_s: number; calibrated_s: number
 }
 export interface FieldPosition { t: number; x: number; y: number; player_id: Id | null; team_id: Id | null; track_id: Id; interpolated: boolean }
-export interface CalibrationPoint { name: string; img: [number, number]; field: [number, number]; use: 'fit' | 'check' }
+/** `error_m`: distancia entre la posición marcada y la que da la calibración. Solo en las respuestas. */
+export interface CalibrationPoint { name: string; img: [number, number]; field: [number, number]; use: 'fit' | 'check'; error_m?: number }
 export interface Calibration {
   id: Id; match_id: Id; asset_id: Id; t_start: number; t_end: number; t_ref: number; version: number
   method: 'manual' | 'assisted'; motion: 'static' | 'compensated'; points: CalibrationPoint[]
   h: number[][] | null; field_length_m: number; field_width_m: number
   fit_rms_m: number | null; fit_max_m: number | null; check_rms_m: number | null; check_max_m: number | null; n_check: number
-  drift: { max_m: number | null; checked_at: number[]; lost_from: number | null } | null
+  drift: { max_m: number | null; checked_at: number[]; lost_from: number | null; lost_before?: number | null } | null
   status: 'draft' | 'valid' | 'low_quality' | 'invalid'; status_reason: string; notes: string
+  /** Error por zonas del campo. `check_max_m` null = ahí no hay ningún punto de comprobación. */
+  zones?: { zone: string; label: string; n: number; n_check: number; check_max_m: number | null; m_per_px: number | null }[]
   /** Líneas del campo proyectadas a la imagen en t_ref, para comprobar a ojo. Polilíneas 0..1. */
   overlay?: [number, number][][]
 }
@@ -355,6 +362,8 @@ export interface Clip {
   title: string; t_start: number; t_end: number; comment: string; favorite: boolean; tags: string[]; render: ClipRender
   created_at: Iso; updated_at: Iso
   clock: Clock; match_title: string; event?: MatchEvent | null; exports: ExportItem[]
+  /** Todos los eventos del clip: más de uno si se fusionaron. */
+  event_ids?: Id[]
 }
 export interface Collection {
   id: Id; project_id: Id; name: string; description: string; kind: string; n_items: number; duration_s: number
@@ -370,7 +379,7 @@ export interface ExportItem {
   id: Id; project_id: Id; match_id: Id | null; kind: 'clip' | 'montage' | 'events_csv' | 'events_json' | 'stats_csv' | 'report_html'
   title: string; status: 'pending' | 'done' | 'error'; job_id: Id | null; size_bytes: number | null
   params: Record<string, unknown>; source_revisions: Record<Id, number>; stale: boolean
-  result: { n_frames?: number; expected_frames?: number; first_t?: number; last_t?: number; duration_s?: number; verified?: boolean }
+  result: { n_frames?: number; expected_frames?: number; first_t?: number; last_t?: number; duration_s?: number; verified?: boolean; /** Lo que no se pudo hacer como se pedía. */ notes?: string[] }
   error: ApiErrorBody | null; url: string | null; created_at: Iso
 }
 
@@ -382,8 +391,8 @@ export interface ReportSection { id: string; title: string; kind: 'context' | 'm
 export interface Report {
   id: Id; series_id: Id; version: number; project_id: Id; kind: 'individual' | 'team' | 'rival'; title: string
   match_ids: Id[]; player_id: Id | null; team_id: Id | null; params: Record<string, unknown>
-  content: { sections: ReportSection[]; exposure: Exposure | null; generated_at: Iso; criteria_version: number }
-  /** Texto cambiado por la persona, por sección o frase: {"statement:<id>": "…", "section:<id>": "…", hidden: []} */
+  content: { sections: ReportSection[]; exposure: Exposure | null; generated_at: Iso; criteria_version: number; pitch?: PitchData | null }
+  /** Texto cambiado por la persona, por sección o frase: {"statement:<id>": "…", "section:<id>": "…", hidden: []}. params.review_edits: claves cuyo dato calculado cambió después. */
   edits: Record<string, unknown>
   source_revisions: Record<Id, number>; exported: boolean; stale: boolean; versions: { id: Id; version: number; created_at: Iso }[]
   created_at: Iso; updated_at: Iso

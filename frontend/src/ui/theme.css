@@ -99,6 +99,6 @@ dialog.modal.wide { width: min(980px, calc(100vw - 24px)); } dialog.modal::backd
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; } .rail { flex-direction: row; order: 2; justify-content: space-around; padding: 4px; border-right: 0; border-top: 1px solid var(--line); overflow-x: auto; }
   .rail .brand, .rail .desktop-only { display: none; } .rail .end { margin-top: 0; } .page { padding: var(--sp-4); } .btn { min-height: 40px; } .btn.icon { width: 40px; }
 }
-@media print { :root { color-scheme: light; } .rail, .match-bar, .no-print { display: none !important; } .main { overflow: visible; } }
+@media print { :root { color-scheme: light; } .rail, .match-bar, .no-print { display: none !important; } .main { overflow: visible; } .shell { display: block; height: auto; } }
 
 .spin { animation: spin 0.9s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }

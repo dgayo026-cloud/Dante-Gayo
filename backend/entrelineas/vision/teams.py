@@ -1,0 +1,235 @@
+"""Equipos por color de camiseta. Nunca fuerza: si dos colores se parecen, la pista se queda sin equipo.
+
+1. `torso_colors`: color Lab de la camiseta de cada detección, sin césped.
+2. `classify`: agrupa los colores de las pistas de un análisis. Los dos grupos con más gente a la vez son los equipos; los
+   sueltos son árbitro o portero según si se mueven entre los demás o en un extremo.
+3. `remap`: qué grupo es cada equipo del partido, por lo que haya dicho la persona o por el color declarado. Si no se puede
+   saber, queda pendiente: el grupo y su color se guardan en `tracks.color` y `team_id` es NULL.
+
+`tracks.team_conf`: 1 = lo dijo la persona; por debajo, seguridad de que la pista es de su grupo de color (aunque aún no se sepa
+qué equipo es ese grupo); NULL = sin grupo de equipo claro.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from typing import Any
+
+import cv2
+import numpy as np
+
+from .. import db
+from .detect import Grass
+
+# La claridad pesa menos que el tono: medio campo al sol y medio a la sombra no hacen dos equipos.
+_WEIGHTS = np.array([.6, 1.0, 1.0])
+SAME_COLOR = 18.0            # por debajo, dos camisetas no se distinguen con fiabilidad en píxeles tan pequeños
+_REACH = 26.0                # radio de un grupo
+_MIN_MARGIN = .3             # ventaja mínima sobre el segundo grupo para asignar
+_TEAM_PRESENCE = 2.0         # jugadores a la vez, de media, para que un grupo sea un equipo
+
+
+def torso_colors(img: np.ndarray, detections: np.ndarray, grass: Grass | None) -> np.ndarray:
+    """Mediana Lab de la zona de la camiseta (n, 3). NaN donde casi todo es césped o la caja es demasiado pequeña."""
+    h, w = img.shape[:2]
+    out = np.full((len(detections), 3), np.nan)
+    for i, d in enumerate(detections):
+        x0, x1 = (d["x"] + .28 * d["w"]) * w, (d["x"] + .72 * d["w"]) * w
+        y0, y1 = (d["y"] + .20 * d["h"]) * h, (d["y"] + .48 * d["h"]) * h
+        a, b, c, e = int(y0), int(np.ceil(y1)), int(x0), int(np.ceil(x1))
+        patch = img[a:b, c:e]
+        if patch.shape[0] < 2 or patch.shape[1] < 2:
+            continue
+        lab = cv2.cvtColor(patch, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
+        if grass is not None:
+            shirt = grass.mask[a:b, c:e].reshape(-1) == 0
+            if shirt.mean() < .3:
+                continue
+            lab = lab[shirt]
+        out[i] = np.median(lab, axis=0)
+    return out
+
+
+def distance(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    return np.linalg.norm((np.asarray(a, float) - np.asarray(b, float)) * _WEIGHTS, axis=-1)
+
+
+def lab_to_rgb(lab: np.ndarray) -> list[int]:
+    px = np.clip(np.round(lab), 0, 255).astype(np.uint8).reshape(1, 1, 3)
+    return [int(v) for v in cv2.cvtColor(px, cv2.COLOR_LAB2RGB)[0, 0]]
+
+
+def rgb_to_lab(rgb: list[int] | tuple[int, ...]) -> np.ndarray:
+    return cv2.cvtColor(np.array(rgb, np.uint8).reshape(1, 1, 3), cv2.COLOR_RGB2LAB)[0, 0].astype(float)
+
+
+@dataclass
+class TrackColor:
+    """Resumen de una pista para agrupar."""
+
+    color: np.ndarray | None      # Lab mediano; None si no se vio bien
+    seconds: float
+    extreme: float                # fracción del tiempo en que es quien está más a la izquierda o a la derecha
+
+
+@dataclass
+class Label:
+    cls: str                      # player|goalkeeper|referee|person
+    cluster: int | None
+    team: int | None              # 0 o 1: cuál de los dos grupos de equipo
+    conf: float | None
+
+
+def _modes(colors: np.ndarray, weight: np.ndarray) -> np.ndarray:
+    """Centros de los grupos, del más pesado al menos. Búsqueda de modas: no hay que decir cuántos hay."""
+    # Se agrupa por cubos antes: un partido entero tiene miles de pistas y pocas decenas de colores.
+    keys, inverse = np.unique(np.round(colors / 4).astype(int), axis=0, return_inverse=True)
+    w = np.bincount(inverse.ravel(), weight)
+    pts = np.stack([np.bincount(inverse.ravel(), weight * colors[:, k]) for k in range(3)], 1) / w[:, None]
+    left, centers = np.ones(len(keys), bool), []
+    while left.any() and len(centers) < 8:
+        d = distance(pts[left][:, None], pts[left][None])
+        density = (np.exp(-(d / 9) ** 2) * w[left]).sum(1)
+        center = pts[left][density.argmax()]
+        for _ in range(5):
+            near = left & (distance(pts, center) < _REACH * .6)
+            center = np.average(pts[near], axis=0, weights=w[near])
+        taken = left & (distance(pts, center) < _REACH)
+        if w[taken].sum() < .01 * w.sum():
+            break
+        centers.append(center)
+        left &= ~taken
+    return np.array(centers).reshape(-1, 3)
+
+
+def classify(tracks: list[TrackColor], analysed_s: float) -> tuple[list[Label], list[dict[str, Any]]]:
+    """Etiqueta de cada pista y descripción de los grupos: [{cluster, rgb, presence, kind}], el índice es `cluster`."""
+    seen = np.array([t.color is not None for t in tracks], bool)
+    nobody = Label("person", None, None, None)
+    if seen.sum() < 2 or analysed_s <= 0:
+        return [nobody] * len(tracks), []
+    colors = np.stack([t.color for t in tracks if t.color is not None])
+    seconds = np.array([t.seconds for t in tracks if t.color is not None])
+    extreme = np.array([t.extreme for t in tracks if t.color is not None])
+    centers = _modes(colors, np.maximum(seconds, .05))
+    d = np.stack([distance(colors, c) for c in centers], 1)
+    own = d.argmin(1)
+    presence = np.bincount(own, seconds, len(centers)) / analysed_s
+    order = np.argsort(-presence)
+    teams = [int(k) for k in order[:2] if presence[k] >= _TEAM_PRESENCE]
+    # Dos «equipos» casi del mismo color son uno mal partido, o dos que no sé separar: en ambos casos no se asigna equipo.
+    separable = len(teams) == 2 and distance(centers[teams[0]], centers[teams[1]]) >= SAME_COLOR
+
+    kinds = []
+    for k in range(len(centers)):
+        if k in teams:
+            kinds.append("team")
+        elif presence[k] <= 1.6 and (own == k).any():
+            edge = float(np.average(extreme[own == k], weights=np.maximum(seconds[own == k], .05)))
+            kinds.append("goalkeeper" if edge > .55 else "referee" if edge < .3 else "other")
+        else:
+            kinds.append("other")
+    # Árbitro y asistentes visten igual, así que solo un grupo puede serlo: el que más se ve y menos se parece a los equipos.
+    # Los demás (un portero que sale poco, una mezcla de dos cajas) se quedan en «persona» y los decide quien mira.
+    referees = [k for k, kind in enumerate(kinds) if kind == "referee"]
+    clarity = {k: presence[k] * min((float(distance(centers[k], centers[j])) for j in teams), default=1.0) for k in referees}
+    for k in referees:
+        if clarity[k] < max(clarity.values()):
+            kinds[k] = "other"
+    groups = [{"cluster": k, "rgb": lab_to_rgb(c), "presence": round(float(presence[k]), 2), "kind": kinds[k]} for k, c in enumerate(centers)]
+
+    labels, i = [], 0
+    for t in tracks:
+        if t.color is None:
+            labels.append(nobody)
+            continue
+        k, near = int(own[i]), np.sort(d[i])
+        margin = float((near[1] - near[0]) / (near[1] + near[0] + 1e-6)) if len(near) > 1 else 1.0
+        conf = round(margin * float(np.exp(-(near[0] / (1.6 * _REACH)) ** 2)), 3)
+        i += 1
+        if margin < _MIN_MARGIN or near[0] > 1.6 * _REACH:
+            labels.append(Label("person", None, None, None))
+        elif kinds[k] == "team":
+            labels.append(Label("player", k, teams.index(k) if separable else None, conf if separable else None))
+        elif kinds[k] in ("goalkeeper", "referee"):
+            labels.append(Label(kinds[k], k, None, None))
+        else:
+            labels.append(Label("person", k, None, None))
+    return labels, groups
+
+
+def _hex_to_lab(value: str | None) -> np.ndarray | None:
+    v = (value or "").lstrip("#")
+    if len(v) != 6:
+        return None
+    try:
+        return rgb_to_lab([int(v[i:i + 2], 16) for i in (0, 2, 4)])
+    except ValueError:
+        return None
+
+
+def match_teams(groups: list[dict[str, Any]], home: str | None, away: str | None) -> dict[int, str]:
+    """{cluster: 'home'|'away'} por color declarado. Vacío si falta un color o la asignación no está clara."""
+    mine = [g for g in groups if g["kind"] == "team"]
+    targets = {"home": _hex_to_lab(home), "away": _hex_to_lab(away)}
+    if len(mine) != 2 or all(v is None for v in targets.values()):
+        return {}
+    a, b = (rgb_to_lab(g["rgb"]) for g in mine)
+
+    def cost(x: np.ndarray, side: str) -> float:
+        return 40.0 if targets[side] is None else float(distance(x, targets[side]))   # sin declarar: ni a favor ni en contra
+
+    straight, crossed = cost(a, "home") + cost(b, "away"), cost(a, "away") + cost(b, "home")
+    if abs(straight - crossed) < 15 or min(straight, crossed) > 110:
+        return {}
+    sides = ("home", "away") if straight < crossed else ("away", "home")
+    return {mine[0]["cluster"]: sides[0], mine[1]["cluster"]: sides[1]}
+
+
+def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
+    """Asigna los grupos de color de un análisis a los equipos del partido y lo guarda en sus pistas.
+
+    Manda lo que haya dicho la persona (equipo puesto a mano en una pista, o jugador confirmado); si no, el color declarado.
+    Se puede repetir cuando cambie cualquiera de las dos cosas: no toca las pistas con equipo puesto a mano."""
+    run = db.get(conn, "analysis_runs", run_id)
+    match = db.get(conn, "matches", run["match_id"])
+    groups = run["stats"].get("groups") or []
+    teams = [g["cluster"] for g in groups if g["kind"] == "team"]
+    sides = {s: match[f"{s}_team_id"] for s in ("home", "away")}
+    colors = {s: (db.find(conn, "teams", tid) or {}).get("color_primary") if tid else None for s, tid in sides.items()}
+    mapping = {k: sides[s] for k, s in match_teams(groups, colors["home"], colors["away"]).items() if sides[s]}
+
+    votes: dict[int, dict[str, float]] = {}
+    for r in db.rows(conn, """SELECT t.color, t.t_end - t.t_start AS s, t.team_id, t.team_conf, coalesce(p.team_id, j.team_id) AS player_team FROM tracks t
+            LEFT JOIN identity_links l ON l.track_id=t.id AND l.status='confirmed'
+            LEFT JOIN players j ON j.id=l.player_id
+            LEFT JOIN participations p ON p.match_id=t.match_id AND p.player_id=l.player_id
+            WHERE t.asset_id=? AND t.cls='player' AND (t.team_conf=1.0 OR l.id IS NOT NULL)""", (run["asset_id"],)):
+        team = r["team_id"] if r["team_conf"] == 1.0 else r["player_team"]
+        if not r["color"] or team not in sides.values() or len(teams) != 2:
+            continue
+        # Las pistas de análisis anteriores votan por parecido de color: sus números de grupo no son los de este.
+        lab = rgb_to_lab(r["color"]["rgb"])
+        d = {g["cluster"]: float(distance(lab, rgb_to_lab(g["rgb"]))) for g in groups if g["cluster"] in teams}
+        k = min(d, key=d.get)
+        if d[k] < SAME_COLOR and max(d.values()) - d[k] > SAME_COLOR / 2:
+            votes.setdefault(k, {}).setdefault(team, 0.0)
+            votes[k][team] += r["s"]
+    for k, by_team in votes.items():
+        winner = max(by_team, key=by_team.get)
+        if by_team[winner] > 2 * (sum(by_team.values()) - by_team[winner]):
+            other_team = next((t for t in sides.values() if t != winner), None)
+            mapping[k] = winner
+            for other in teams:
+                if other != k and other not in votes and other_team:
+                    mapping[other] = other_team
+    if len(set(mapping.values())) < len(mapping):
+        mapping = {}      # las pistas dicen que los dos grupos son el mismo equipo: mejor preguntar
+
+    with db.tx(conn):
+        for r in db.rows(conn, "SELECT id, color, team_id FROM tracks WHERE run_id=? AND cls='player' AND team_conf<1.0", (run_id,)):
+            team = mapping.get(r["color"]["cluster"])
+            if team != r["team_id"]:
+                conn.execute("UPDATE tracks SET team_id=? WHERE id=?", (team, r["id"]))
+    return mapping

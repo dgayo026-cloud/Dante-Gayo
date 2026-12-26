@@ -1,1 +1,45 @@
-export function Component() { return <div className="page">Review</div> }
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { api } from '@/api/client'
+import { keys } from '@/api/queries'
+import type { MatchDetail } from '@/api/types'
+import { useTaxonomy } from '@/features/editor/taxonomy'
+import { ReviewDesk } from '@/features/review/ReviewDesk'
+import { t, tn } from '@/i18n'
+import { Button, Empty, ErrorBox, Loading } from '@/ui'
+import { useMatchContext } from './AppShell'
+import '@/features/editor/editor.css'
+
+export function Component() {
+  const match = useMatchContext()
+  const [deferred, setDeferred] = useState(false)
+  const status = deferred ? 'deferred' : 'open'
+  const itemsKey = keys.derived(match.id, 'review', status)
+  const items = useQuery({ queryKey: itemsKey, queryFn: () => api.reviewItems(match.id, { status }) })
+  const tax = useTaxonomy(match.project_id)
+  if (items.isError || tax.isError) return <div className="rv-empty"><ErrorBox error={items.error ?? tax.error} onRetry={() => { void items.refetch(); void tax.refetch() }} /></div>
+  if (!items.data || !tax.taxonomy) return <Loading height={480} />
+  if (!items.data.length || !match.assets.length) return deferred
+    ? <div className="rv-empty"><Empty title={t('editor.rv_sin_aplazados')} action={<Button onClick={() => setDeferred(false)}>{t('editor.rv_ver_pendientes')}</Button>} /></div>
+    : <NothingPending match={match} onDeferred={() => setDeferred(true)} />
+  return <ReviewDesk match={match} tax={tax.taxonomy} items={items.data} itemsKey={itemsKey} deferred={deferred} onDeferred={setDeferred} />
+}
+
+/** Bandeja vacía: puede ser que esté todo respondido o que nunca se haya analizado. No es lo mismo. */
+function NothingPending({ match, onDeferred }: { match: MatchDetail; onDeferred: () => void }) {
+  const runs = useQuery({ queryKey: keys.derived(match.id, 'runs'), queryFn: () => api.runs(match.id) })
+  const later = useQuery({ queryKey: keys.derived(match.id, 'review', 'deferred'), queryFn: () => api.reviewItems(match.id, { status: 'deferred' }) })
+  if (runs.isPending) return <Loading height={160} />
+  if (runs.isError) return <div className="rv-empty"><ErrorBox error={runs.error} onRetry={() => void runs.refetch()} /></div>
+  const analysed = runs.data.some((r) => r.status === 'done' && r.is_active)
+  return (
+    <div className="rv-empty">
+      <Empty title={t(analysed ? 'editor.rv_vacia' : 'editor.rv_sin_analisis')}
+        action={<Link className="btn primary" to={`/partido/${match.id}/editor`}>{t('editor.rv_ir_editor')}</Link>}>
+        {t(analysed ? 'editor.rv_vacia_ayuda' : 'editor.rv_sin_analisis_ayuda')}
+      </Empty>
+      {!!later.data?.length && <p className="small">{tn('editor.rv_hay_aplazados', later.data.length)} <Button size="sm" onClick={onDeferred}>{t('editor.rv_ver_aplazados')}</Button></p>}
+    </div>
+  )
+}

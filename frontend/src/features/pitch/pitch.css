@@ -1,0 +1,25 @@
+.pt { margin: 0; min-width: 0; } .pt-field { position: relative; }
+.pt svg { display: block; width: 100%; height: 100%; background: var(--panel); border-radius: var(--r-md); touch-action: manipulation; }
+.pt-attack svg { display: inline-block; width: auto; height: auto; background: none; }
+.pt-lines { fill: none; stroke: #55636b; } .pt-lines > * { vector-effect: non-scaling-stroke; stroke-width: 1.2; } .pt-lines .pt-dot { fill: #55636b; stroke: none; } .pt-lines .pt-goal { stroke-width: 1.6; }
+.pt-attack { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 6px; }
+.pt-name { fill: var(--ink); text-anchor: middle; font-family: var(--font-narrow); font-weight: 500; paint-order: stroke; stroke: var(--panel); stroke-width: 0.7px; }
+.pt-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: var(--t-sm); color: var(--ink-2); } .pt-legend li { display: inline-flex; align-items: center; gap: 7px; } .pt-legend svg { flex: none; }
+
+.pp { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(360px, 1fr); gap: var(--sp-4); align-items: start; }
+.pp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.pp-layers { display: flex; gap: 2px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.pp-layers button { border: 0; border-bottom: 2px solid transparent; background: none; padding: 9px 11px; font-size: var(--t-sm); font-weight: 500; color: var(--ink-2); cursor: pointer; white-space: nowrap; } .pp-layers button:hover { color: var(--ink); } .pp-layers button[aria-pressed='true'] { color: var(--ink); border-color: var(--accent); }
+.pp-left, .pp-right { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; } .pp-right { position: sticky; top: var(--sp-3); }
+.pp-facts { display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: var(--t-sm); color: var(--ink-2); } .pp-facts strong { color: var(--ink); font-weight: 600; }
+.pp-tip { position: absolute; z-index: 2; transform: translate(-50%, calc(-100% - 12px)); padding: 6px 10px; background: var(--panel-3); border: 1px solid var(--line-strong); border-radius: var(--r-sm); font-size: var(--t-xs); white-space: nowrap; pointer-events: none; } .pp-tip strong { display: block; font-size: var(--t-sm); } .pp-tip.low { transform: translate(-50%, 14px); } .pp-tip.start { transform: translate(-12px, calc(-100% - 12px)); } .pp-tip.end { transform: translate(calc(-100% + 12px), calc(-100% - 12px)); }
+.pp-scale { display: flex; align-items: center; gap: 8px; font-size: var(--t-xs); color: var(--ink-2); } .pp-scale span[data-ramp] { display: inline-flex; gap: 2px; } .pp-scale i { width: 26px; height: 10px; }
+.pp-video { background: #000; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; } .pp-video .pp-stage { aspect-ratio: 16 / 9; display: grid; } .pp-video .tr { flex-wrap: wrap; } .pp-video .tr-clock strong { font-size: 1.375rem; }
+.pp-list { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
+.pp-list button { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 4px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: var(--t-sm); cursor: pointer; } .pp-list li:last-child button { border-bottom: 0; }
+.pp-list button:hover { background: var(--panel-2); } .pp-list button.on { background: var(--panel-3); box-shadow: inset 3px 0 var(--accent); } .pp-list button:focus-visible { outline-offset: -2px; }
+.pp-me circle { fill: var(--accent); stroke: var(--panel); }
+@media (max-width: 1060px) { .pp { grid-template-columns: minmax(0, 1fr); } .pp-right { position: static; } }
+@media (max-width: 760px) { .pp-list button { min-height: 44px; } }
+/* Si no hay nada que dibujar, se dice encima del campo: debajo no se ve. */
+.pp-draw { position: relative; } .pp-draw > .empty { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: min(420px, 82%); padding: var(--sp-3) var(--sp-4); background: var(--panel); }
