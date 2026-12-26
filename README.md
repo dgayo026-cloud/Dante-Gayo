@@ -1,0 +1,95 @@
+# Entre Líneas
+
+Análisis de vídeo de fútbol en tu ordenador. Importas el partido que alguien grabó desde la grada, marcas tus jugadas mientras lo
+ves y sacas los clips, los datos y un informe. Cada número se abre en el vídeo del que sale.
+
+Está pensada primero para un mediocentro aficionado que quiere ver **qué hizo antes de recibir**; sirve también para compañeros,
+rivales y equipos enteros.
+
+Todo ocurre en local: los vídeos no salen de tu ordenador, no hay cuenta ni reconocimiento facial.
+
+## Instalar
+
+Hace falta [FFmpeg](https://ffmpeg.org) 6 o posterior, [uv](https://docs.astral.sh/uv/) y [Node.js](https://nodejs.org) 22. En Mac:
+
+```sh
+brew install ffmpeg uv node
+```
+
+Después, en la carpeta del proyecto:
+
+```sh
+make instalar
+```
+
+## Abrir
+
+```sh
+make abrir
+```
+
+Entra en <http://127.0.0.1:8765>. Para cerrar, `Ctrl C` en el terminal; al volver a abrir está todo como lo dejaste.
+
+**Probar sin vídeo propio.** Crea un partido sintético de tres minutos, ya etiquetado y analizado. Tarda unos cuatro minutos:
+
+```sh
+make demo
+```
+
+**Detectar jugadores mejor.** El detector básico no descarga nada, pero se pierde con facilidad. Los otros dos necesitan 55 MB:
+
+```sh
+make modelos
+```
+
+## Un partido, paso a paso
+
+1. **Importar** el vídeo (MP4, MOV o MKV; varios archivos si la grabación se cortó). Si está en `Vídeos` o `Descargas` se puede
+   enlazar sin copiarlo.
+2. **Configurar**: dónde empieza cada parte, equipos y quién eres. Todo lo demás es opcional.
+3. **Editor**: reproduce y pulsa una tecla en cada jugada (`R` recepción, `P` pase, `X` pérdida…; `?` enseña todas). Con el
+   resultado basta; los detalles se añaden después.
+4. **Antes de recibir**: ve seguidas tus recepciones y anota lo que miraste, cómo te orientaste y qué decidiste.
+5. **Datos, Clips e Informes**: cifras con sus jugadas, clips sueltos o en montaje y un informe que se abre en cualquier navegador.
+
+El análisis automático es una ayuda aparte: sigue a los jugadores y **propone** jugadas. Nada entra en tus datos hasta que lo confirmas,
+y lo que confirmas o corriges no lo cambia ningún análisis posterior.
+
+## Qué esperar y qué no
+
+- **El análisis automático no se ha medido con vídeo real de grada**, solo con vídeo sintético: figuras dibujadas de las que se conoce la
+  verdad. Eso comprueba el funcionamiento y las fórmulas; no dice cuánto acierta en tu campo. El etiquetado a mano, los clips y los
+  datos no dependen de ello.
+- Entre jugadores con la misma camiseta, el seguimiento se confunde al cruzarse. Se corrige señalando «es él solo hasta aquí».
+- Distancias y velocidades necesitan situar el campo en la imagen y las medidas reales. Son estimaciones y así aparecen.
+- «No disponible» no es cero: significa que falta algo para calcularlo, y se dice qué.
+- Los modelos funcionan en el procesador. No hace falta tarjeta gráfica, pero un partido entero con el perfil Detallado lleva horas.
+
+Resultados medidos: [`docs/BENCHMARK.md`](docs/BENCHMARK.md) · Modelos y licencias: [`docs/MODELOS.md`](docs/MODELOS.md)
+
+## Tus datos
+
+Están en una sola carpeta, `~/EntreLineas`. Para cambiarla, copia `.env.example` como `.env`. Nunca está dentro del proyecto, y
+`.gitignore` impide subir vídeos, bases de datos o pesos por error. Copias de seguridad: [`docs/COPIAS.md`](docs/COPIAS.md).
+
+La aplicación solo atiende a tu propio ordenador. No la abras a la red: no tiene usuarios ni contraseñas.
+
+## Desarrollo
+
+| Orden | Para qué |
+|---|---|
+| `make desarrollo` | API, procesos de análisis e interfaz con recarga, en <http://127.0.0.1:5173> |
+| `make prueba` | Todas las pruebas de backend e interfaz |
+| `make prueba-rapida` | Las de backend que no son lentas |
+| `make e2e-instalar` y `make e2e` | Recorrido completo en un navegador real, con la aplicación real |
+| `make bench` | Benchmark reproducible; escribe `docs/BENCHMARK.md` |
+
+```
+backend/entrelineas/   api · domain · media · metrics · reports · vision · jobs · synth · bench
+frontend/src/          pages · features · ui · i18n
+e2e/                   recorrido de punta a punta
+docs/                  contrato, métricas, eventos, modelos, copias, benchmark y registro
+```
+
+Decisiones, órdenes comprobadas y siguiente hito: [`docs/REGISTRO.md`](docs/REGISTRO.md). Cómo se define cada cifra:
+[`docs/METRICAS.md`](docs/METRICAS.md). Importar y exportar eventos: [`docs/ESQUEMA_EVENTOS.md`](docs/ESQUEMA_EVENTOS.md).

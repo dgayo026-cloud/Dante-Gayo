@@ -272,9 +272,196 @@ def test_cantidad_orden_y_minutos(ask, s):
 
 
 def test_dice_que_parte_de_la_pregunta_no_usa(ask, s):
-    a = ask("recepciones con lluvia en campo rival")
+    a = ask("recepciones con lluvia")
     assert shown(a) == ids(s, "r1", "r2", "r3", "r4", "r5")
-    assert label(a, "No lo he tenido en cuenta") == "campo rival, lluvia"
+    assert label(a, "No lo he tenido en cuenta") == "lluvia"
+    assert a["statements"][0]["text"].endswith("No sé filtrar por «lluvia»: esto es sin tenerlo en cuenta.")
+    s.revisar()
+    assert "cero observado" in text(ask("regates")) and "cero observado" not in text(ask("regates con lluvia"))     # el cero no es de lo que se preguntó
+
+
+def add(conn, s, type_, t, who, **data):
+    return events.create(conn, s.match["id"], {"type": type_, "t": t, "asset_id": s.asset["id"], "player_id": who["id"], **data})
+
+
+def said(a, id_):
+    return next((x["text"] for x in a["statements"] if x["id"] == id_), None)
+
+
+def test_lo_que_pasa_tras_perder_no_es_la_propia_perdida(ask, conn, s):
+    lost = add(conn, s, "loss", 2000, s.me)
+    cut = add(conn, s, "pass", 2000, s.me, outcome="intercepted")
+    won = add(conn, s, "recovery", 2000.5, s.rival)
+    back = add(conn, s, "recovery", 2008.5, s.mate)
+    alone = add(conn, s, "loss", 2200, s.me)
+    add(conn, s, "duel", 2200.4, s.me, outcome="fail")
+    theirs = add(conn, s, "pass", 2203, s.rival, outcome="success")
+    a = ask("¿Qué pasó tras mis pérdidas en la primera parte?")
+    assert said(a, f"after:{lost['id']}").endswith(", pérdida: recuperación del rival, 0,5 s después; recuperación de Nico Vega, 8,5 s después.")
+    assert said(a, f"after:{alone['id']}").endswith(", pérdida: pase del rival «Logrado», 3 s después.")
+    assert cut["id"] not in shown(a) and back["id"] in shown(a)
+    assert "en 1 solo consta lo que hace el rival" in a["statements"][0]["text"]
+    assert {won["id"], theirs["id"]} <= {r["id"] for x in a["statements"] for r in x["refs"]}
+    own = add(conn, s, "tackle", 2200.8, s.me, outcome="success")                         # volver a ganarlo enseguida sí es lo que pasó después
+    assert own["id"] in shown(ask("¿Qué pasó tras mis pérdidas en la primera parte?"))
+
+
+def test_cada_perdida_tras_recibir_cuenta_una_vez_y_es_del_mismo_jugador(ask, conn, s):
+    first, second = add(conn, s, "reception", 2000, s.me), add(conn, s, "reception", 2003, s.me)
+    lost = add(conn, s, "loss", 2005, s.me)
+    add(conn, s, "loss", 1502, s.mate)                                                    # la de un compañero tras r4 no es mía
+    for question in ("¿Cuántas veces perdí el balón después de recibir?", "cuantas veces perdi el balon al recibir"):
+        a = ask(question)
+        assert said(a, "after:summary") == "2 de 7 recepciones de Pablo Soler acaban en pérdida en menos de 6 s: 14:00 y 32:23."
+        assert shown(a) == [*ids(s, "r3", "l1"), second["id"], lost["id"]] and label(a, "Ventana") == "6 s después"
+    assert first["id"] not in shown(a)
+    a = ask("recuperaciones tras mis pérdidas")                                           # sin «yo»: vale la de un compañero
+    assert "2 de 4 pérdidas" in said(a, "after:summary") and set(ids(s, "rec1", "rec2")) <= set(shown(a))
+
+
+@pytest.fixture
+def variado(conn, s):
+    """Lo que hace que contar eventos por tipo no dé la cifra de Datos."""
+    for t in (2000, 2000.3):                                                              # dos etiquetas de un mismo toque
+        add(conn, s, "reception" if t == 2000 else "pass", t, s.me, **({"outcome": "success"} if t > 2000 else {}))
+    add(conn, s, "pass", 2100, s.me, outcome="success", attrs={"restart": "throw_in"})    # un saque de banda no es un pase
+    for i, (outcome, attrs) in enumerate([("success", {"key": True, "switch": True}), ("incomplete", {"key": True, "switch": True}), ("success", {"key": False, "switch": False, "cross": True})]):
+        add(conn, s, "pass", 2110 + 10 * i, s.me, outcome=outcome, attrs=attrs)
+    add(conn, s, "shot", 2200, s.me, outcome="goal")
+    add(conn, s, "shot", 2210, s.me, outcome="off_target")
+    add(conn, s, "penalty", 2220, s.me, outcome="goal")
+    add(conn, s, "penalty", 2230, s.me, outcome="saved")
+    add(conn, s, "shot", 2240, s.mate, outcome="goal", participants=[{"player_id": s.me["id"], "role": "assist"}])
+    add(conn, s, "shot", 2250, s.rival, outcome="goal")
+    add(conn, s, "shot", 2260, s.rival, outcome="saved")
+    add(conn, s, "second_ball", 2300, s.me, outcome="success")
+    add(conn, s, "set_second_play", 2310, s.me, outcome="fail")
+    add(conn, s, "box_entry", 2320, s.me)
+    add(conn, s, "carry", 2330, s.me, field_x=70.0, field_y=34.0, field_end_x=100.0, field_end_y=34.0)
+    for outcome, kind in (("success", "aerial"), ("fail", "ground"), ("fail", "aerial")):
+        add(conn, s, "duel", 2400, s.me, outcome=outcome, attrs={"duel_kind": kind})
+    return s
+
+
+def in_stats(conn, s, metric_id, question):
+    from entrelineas.metrics import engine
+
+    who = {"team_id": s.away["id"]} if "rival" in question or "nos" in question else {"team_id": s.home["id"]} if "equipo" in question else {"player_id": s.me["id"]}
+    return engine.compute(conn, {"match_ids": [s.match["id"]], "metric_ids": [metric_id], **who})["metrics"][0]
+
+
+@pytest.mark.parametrize(("question", "metric_id"), [
+    ("¿Cuántos toques di?", "touches"), ("¿Cuántas intervenciones tuve?", "interventions"), ("mis pases", "passes"), ("mis pases completados", "passes_completed"),
+    ("mis pases clave", "passes_key"), ("mis cambios de juego", "passes_switch"), ("mis asistencias", "assists"), ("¿Cuántos goles metí?", "goals"), ("goles de mi equipo", "goals"),
+    ("¿Cuántos goles nos metieron?", "goals"), ("mis tiros", "shots"), ("mis tiros a puerta", "shots_on_target"), ("mis penaltis", "penalties"),
+    ("mis segundas jugadas", "second_balls"), ("mis llegadas al área", "box_entries"), ("mis pérdidas", "losses"), ("presiones de mi equipo", "pressures")])
+def test_cuenta_lo_mismo_que_datos(ask, client, conn, variado, question, metric_id):
+    s, a, m = variado, ask(question), in_stats(conn, variado, metric_id, question)
+    assert len(shown(a)) == m["value"] > 0 and set(shown(a)) == set(m["event_ids"])
+    listed = client.get("/api/events", params=a["filters"]).json()["events"]              # y los filtros devueltos llevan a las mismas
+    assert {e["id"] for e in listed} == set(shown(a)) and a["filters"]["match_id"] == [s.match["id"]]
+
+
+@pytest.mark.parametrize(("question", "metric_id"), [
+    ("¿Qué porcentaje de pase tengo?", "pass_pct"), ("porcentaje de tiros a puerta del rival", "shot_accuracy"), ("mi porcentaje de tiros a puerta", "shot_accuracy"),
+    ("% de acierto en mis duelos aéreos", "duel_aerial_pct"), ("¿Qué porcentaje de duelos gano yo?", "duel_pct"), ("qué porcentaje de mis pases son hacia delante", "pass_forward_pct"),
+    ("% de recepciones en que miré antes", "scan_pct"), ("porcentaje de acierto en mis centros", "cross_pct")])
+def test_porcentajes_iguales_que_datos(ask, conn, variado, question, metric_id):
+    from entrelineas.reports.refs import num
+
+    a, m = ask(question), in_stats(conn, variado, metric_id, question)
+    assert a["statements"][0]["text"].startswith(f"{num(m['value'])} %: {m['numerator']:g} de {m['denominator']:g} ")
+    assert a["statements"][0]["refs"][0]["id"] == metric_id
+
+
+def test_porcentajes_sin_metrica_propia(ask, variado):
+    assert "50 %: 1 de 2 penaltis de Pablo Soler acaba en «Gol»" in text(ask("¿Qué porcentaje de mis penaltis he metido?"))
+    assert "0 %: 0 de 3 pases de Pablo Soler tienen dirección «Atrás»" in text(ask("qué porcentaje de mis pases van hacia atrás"))
+    a = ask("porcentaje de acierto en mis pases hacia delante")                           # acierto en los que van adelante, no cuántos van
+    assert "50 %: 1 de 2 pases de Pablo Soler con dirección «Adelante»" in text(a)
+
+
+def test_dice_que_jugadas_no_cuenta_datos(ask, variado):
+    a = ask("mis pases")
+    aside = next(x for x in a["statements"] if x["id"] == "aside:passes")
+    assert aside["text"].startswith("1 jugada parecida no entra en «Pases intentados»: 34:00.") and "saques de banda no" in aside["text"]
+
+
+def test_goles_que_faltan_no_son_un_cero_observado(ask, conn, s):
+    s.revisar()
+    assert "cero observado" in text(ask("¿Cuántos goles metí?"))
+    db.update(conn, "matches", s.match["id"], {"score_home": 2, "score_away": 1})
+    a = ask("¿Cuántos goles metí?")
+    assert "cero observado" not in text(a) and "el resultado guardado es 2–1 y los goles etiquetados dan 0–0" in text(a, "missing")
+
+
+def test_dorsales_y_receptor(ask, conn, s):
+    def give(t, who, to):
+        return add(conn, s, "pass", t, who, outcome="success", participants=[{"player_id": to["id"], "role": "receiver"}])["id"]
+    mine, his = [give(2000, s.me, s.mate), give(2010, s.me, s.mate)], give(2020, s.mate, s.me)
+    for question in ("mis pases al 10", "mis pases al dorsal 10", "mis pases a Nico"):
+        a = ask(question)
+        assert shown(a) == mine and (label(a, "Lo recibe"), label(a, "Jugador")) == ("Nico Vega", "Pablo Soler")
+        assert [r["id"] for x in a["missing"] if x["id"] == "missing:receiver" for r in x["refs"]] == ids(s, "p1", "p2")
+        assert a["filters"]["ids"] == mine
+    for question in ("pases que me dio el 10", "¿Cuántos pases me dio Nico?"):
+        assert shown(ask(question)) == [his]
+    assert shown(ask("pases del 10")) == [his] and shown(ask("tiros del 9 rival")) == ids(s, "shot")
+    assert len(shown(ask("10 pases"))) == 6 and shown(ask("mis últimos 2 pases")) == [mine[1], *ids(s, "p3")]
+    a = ask("pases al 23")
+    assert a["events"] == [] and "No consta ningún dorsal 23 en tu equipo" in text(a, "missing")
+    conn.execute("UPDATE participations SET number=10 WHERE player_id=?", (s.me["id"],))
+    assert "Hay más de un dorsal 10" in text(ask("recuperaciones del 10"), "missing")
+
+
+def test_campo_rival_y_propio_son_zonas(ask, conn, s):
+    a = ask("mis pases en campo rival")
+    assert shown(a) == [] and label(a, "Dónde") == "Campo rival" and "No lo he tenido en cuenta" not in {i["label"] for i in a["interpretation"]}
+    a = ask("mis pases en campo propio")                                                  # el de la 2ª, en x=80 atacando hacia la izquierda, también
+    assert shown(a) == ids(s, "p1", "p2", "p3") and "3 pases de Pablo Soler en campo propio" in text(a)
+    gap = next(x for x in ask("mis pérdidas en campo propio")["missing"] if x["id"] == "missing:half")
+    assert [r["id"] for r in gap["refs"]] == ids(s, "l1", "l2", "l3")                     # sin posición no se sabe: no es un «no»
+
+
+def test_solo_largos_y_por_partido(ask, conn, s):
+    assert shown(ask("cuando recibo solo")) == ids(s, "r5") and label(ask("mis recepciones solo"), "Presión") == "Sin presión"
+    assert shown(ask("solo mis pérdidas de la segunda parte")) == ids(s, "l3")
+    long = add(conn, s, "pass", 2000, s.me, field_x=10.0, field_y=34.0, field_end_x=75.0, field_end_y=34.0)
+    assert shown(ask("mis pases largos")) == [long["id"]] and label(ask("mis pases largos"), "Longitud") == "Largo"
+    assert "No se puede dar por partido" in text(ask("mis pérdidas por partido"), "missing")
+    s.revisar()
+    assert said(ask("mis pérdidas por partido"), "rate").startswith("Son 3 por 90 min")
+
+
+def test_soy_yo_que_no_jugo_este_partido(ask, conn, make, s):
+    db.update(conn, "players", s.me["id"], {"is_me": False})
+    make.player(s.project_id, "Otra Persona", is_me=True)
+    a = ask("mis pérdidas")
+    assert shown(a) == ids(s, "l1", "l2", "l3") and label(a, "Jugador") == "Pablo Soler, el principal del partido"
+
+
+def test_erratas_que_se_corrigen_y_se_dicen(ask, s):
+    a = ask("mis recepcione de espalda en la primera parte")
+    assert shown(a) == ids(s, "r1", "r3") and label(a, "Leído como") == "«recepcion» donde pone «recepcione»"
+    assert shown(ask("mis perdias")) == ids(s, "l1", "l2", "l3")
+    assert label(ask("mis pases al delantero"), "Leído como") is None                     # es otra palabra, no una errata de «delante»
+
+
+def test_cifras_y_revision(ask, conn, s):
+    add(conn, s, "pass", 2000, s.me, outcome="success", participants=[{"player_id": s.mate["id"], "role": "receiver"}])
+    assert "1 receptores: Nico Vega (1)" in text(ask("¿A quién le doy más pases?"))
+    a = ask("¿Qué distancia recorrí?")
+    assert a["understood"] and a["statements"] == [] and "Distancia rastreada de Pablo Soler" in text(a, "missing")
+    a = ask("¿Qué tengo que mejorar?")
+    assert said(a, "review:costly_loss").startswith("1 pérdida en el tercio propio") and "Para el próximo partido" in text(a)
+
+
+def test_conjunciones(ask):
+    from entrelineas.reports.refs import either, listing
+
+    assert listing(["regate", "intercepción"]) == "regate e intercepción" and listing(["1", "«hielo»"]) == "1 y «hielo»"
+    assert either(["pase", "«ocasión»"]) == "pase u «ocasión»" and either(["a", "b", "c"]) == "a, b o c"
+    assert "No hay intercepciones ni regates" in text(ask("regates e intercepciones"), "missing")
 
 
 def test_varios_partidos(ask, conn, make, s):
@@ -323,6 +510,21 @@ def test_sin_partidos_ni_partes(client, conn, make):
     ("¿Por qué banda pierdo más balones?", {"unsupported": None, "types": ["loss"], "subject": "me"}),
     ("¿Salgo en el vídeo o no?", {"unsupported": None, "intent": "minutes"}),
     ("cambios de orientación", {"types": ["pass"], "attrs": ["switch:true"]}),
+    # Lo que hace el otro, dicho desde este lado
+    ("cuantos tiros nos hicieron", {"intent": "count", "types": ["shot"], "subject": "rival", "unused": []}),
+    ("¿Cuántos tiros a puerta nos han hecho?", {"types": ["shot"], "outcomes": ["goal", "saved"], "subject": "rival"}),
+    ("cuantas faltas me hicieron", {"types": ["foul_won"], "subject": "me", "unused": []}),
+    ("faltas que nos pitaron en contra", {"types": ["foul"], "subject": "own_team"}),
+    ("goles que nos metieron", {"types": ["shot"], "outcomes": ["goal"], "subject": "rival"}),
+    ("cuántos goles encajamos", {"types": ["shot"], "outcomes": ["goal"], "subject": "rival"}),
+    ("tiros en contra", {"types": ["shot"], "subject": "rival"}),
+    ("tiros a favor", {"types": ["shot"], "subject": "own_team"}),
+    ("pases que recibí", {"types": ["reception"], "subject": "me", "unused": []}),
+    ("¿Cuántas veces me dieron el balón?", {"types": ["reception"], "subject": "me", "unused": []}),
+    ("cuántas veces me robaron el balón", {"types": ["loss"], "subject": "me", "unused": []}),
+    ("cuantos tiros hicimos", {"types": ["shot"], "subject": "own_team"}),
+    ("cuantas faltas hice", {"types": ["foul"], "subject": "me"}),
+    ("¿Quién recuperó más balones?", {"types": ["recovery"], "subject": None}),
 ])
 def test_lectura(question, expected):
     got = parse(question, Vocabulary())

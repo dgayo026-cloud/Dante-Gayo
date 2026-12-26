@@ -13,14 +13,16 @@ from typing import Any
 from .. import db, geometry
 from ..clocks import COUNTED
 from ..errors import AppError
+from . import derived
 from .catalog_events import is_pass, ok, receivers
 from .catalog_tracks import points_of
 from .model import AREAS, FILTER_LABELS, Metric, Result
 from .registry import REGISTRY
-from .scope import Coverage, MatchScope, Scope, load, pt_total
+from .scope import PHASES, PRESSURES, SCORE_STATES, Coverage, MatchScope, Scope, load, pt_and, pt_total
 
 QUERY_FILTERS = {"period_ids": "period", "phase": "phase", "score_state": "score_state", "venue": "venue", "rival_id": "rival", "role": "role", "zone": "zone", "pressure": "pressure"}
 SUBJECTS = {"player": "un jugador", "team": "un equipo", "all": "todo el partido"}
+MINUTES_APART = 0.05          # diferencia relativa de minutos a partir de la cual dos totales no se pueden poner juntos
 EVOLUTION = ["pass_pct", "passes", "passes_progressive", "receptions", "losses", "recoveries", "duel_pct", "interventions"]
 
 
@@ -93,19 +95,24 @@ def _status(m: Metric, s: Scope, r: Result, cov: Coverage) -> tuple[str, float |
 
 
 def _rate(m: Metric, s: Scope, r: Result, cov: Coverage, status: str) -> dict[str, Any] | None:
-    """Tasa sobre los minutos revisados. Numerador y denominador salen siempre del mismo tiempo."""
+    """Tasa sobre los minutos revisados. Numerador y denominador salen siempre del mismo tiempo.
+
+    Lo que se mide sobre su propio tiempo (carga observada) va por minuto: no se extrapola al partido."""
     if not m.rate or status in ("pending", "unavailable") or cov.observed_s <= 0:
         return None
+    observed = cov.observed_s / 60
+    if r.coverage:
+        label = f"por minuto del tramo observado ({_minutes(observed)}{f' de {_minutes(cov.scope_s / 60)}' if cov.played_known else ''} min)"
+        return {"value": _round(r.value / observed), "per_min": 1, "label": label + (", muestra pequeña" if observed < s.criteria["small_sample_min"] else "")}
     standards = {geometry.FORMATS[p.match["format"]]["per"] for p in s.parts}
     per = standards.pop() if len(standards) == 1 else 10
-    observed = cov.observed_s / 60
     if not cov.per_minute:
         return {"value": None, "per_min": per, "label": "Sin tasa: no consta en qué minutos estuvo en el campo. Marca sus tramos."}
     if cov.ratio is not None and cov.ratio >= 1 - 1e-9:
         n = r.size
     else:
         times = {p.id: p.reviewed(m.needs) for p in s.parts}
-        n = sum(1 for e in r.counted if s.part_of(e).in_time(e, times[e["match_id"]]))
+        n = sum(1 for e in r.events if s.part_of(e).in_time(e, times[e["match_id"]]))
     if not cov.played_known:
         label = f"por {per} min revisados ({_minutes(observed)} min; no constan los minutos jugados)"
     elif cov.bounded and cov.ratio is not None and cov.ratio >= s.criteria["coverage_complete"]:
@@ -124,16 +131,43 @@ def _undecided(m: Metric, s: Scope) -> str | None:
     return f"Acciones que no se sabe si cumplen el filtro: {n}." if n else None
 
 
+def goals_missing(m: Metric, s: Scope) -> str | None:
+    """Aviso si el resultado guardado dice que a esta métrica le faltan goles (o le sobran)."""
+    if not m.goals:
+        return None
+    found = []
+    for p in s.parts:
+        gap, text = p.goal_gap or ((0, 0), "")
+        ours = 1 if p.team_id and p.team_id == p.match["away_team_id"] else 0
+        if any(gap) if not p.team_id else gap[ours if m.goals == "own" else 1 - ours]:
+            found.append(text)
+    return " ".join(found) or None
+
+
+def _small_sample(m: Metric, s: Scope, r: Result) -> str | None:
+    """Con pocas acciones en el denominador, un porcentaje completo sigue sin decir gran cosa."""
+    if not m.denominator or not r.denominator:
+        return None
+    minutes = m.denominator.startswith("Minutos")
+    if r.denominator >= s.criteria["small_sample_min" if minutes else "small_sample_n"]:
+        return None
+    size = f"{_minutes(r.denominator)} min" if minutes else f"{r.denominator:g} {'caso' if r.denominator == 1 else 'casos'}"
+    return f"Muestra pequeña ({size}): {'un minuto' if minutes else 'una sola acción'} más o menos cambia mucho el resultado."
+
+
 def _value(m: Metric, s: Scope) -> db.Row:
     r = Result(None, missing=reason) if (reason := _not_applicable(m, s)) else m.compute(s) if s.parts else Result(None)
-    r.doubt = " ".join(x for x in (r.doubt, _undecided(m, s)) if x) or None
     cov = r.coverage or s.coverage(m.needs)
+    gap = goals_missing(m, s) if r.size or cov.observed_s > 0 else None
+    r.doubt = " ".join(x for x in (r.doubt, _undecided(m, s), gap) if x) or None
     status, value, why = _status(m, s, r, cov)
+    small = _small_sample(m, s, r) if value is not None else None
+    why = " ".join(x for x in (why, small) if x) or None
     if not s.parts:
         why = "Ningún partido cumple los filtros elegidos."
     counted = status != "pending" and not r.missing     # con denominador cero sí se enseñan los dos términos
     sources = dict.fromkeys(("manual", "auto", "import"), 0)
-    for e in r.events:
+    for e in r.events if not r.missing else []:
         sources[e["source"]] += 1
     proposed = None
     if s.query.get("include_proposed") and m.select and not reason:
@@ -143,8 +177,10 @@ def _value(m: Metric, s: Scope) -> db.Row:
         "value": _round(value), "status": status, "reason": why,
         "numerator": _round(r.numerator) if counted else None, "denominator": _round(r.denominator) if counted else None,
         "unknown": _round(r.unknown), "n": r.size,
-        "coverage": {k: _round(v) if isinstance(v, float) else v for k, v in cov.as_dict().items()},
-        "rate": _rate(m, s, r, cov, status),
+        # Si no se puede calcular y nada de lo revisado la alimenta (un modelo que no existe, una calibración que falta), nadie ha observado nada.
+        "coverage": {k: None if k in ("observed_min", "ratio") and r.missing and not r.coverage and not m.needs else _round(v) if isinstance(v, float) else v
+                     for k, v in cov.as_dict().items()},
+        "rate": _rate(m, s, r, cov, status), "small_sample": bool(small),
         "sources": sources, "proposed": proposed, "event_ids": [e["id"] for e in r.events],
         "breakdown": [{**b, "value": _round(b["value"])} for b in r.breakdown],
         "version": m.version, "criteria_version": s.criteria["version"],
@@ -194,8 +230,8 @@ def _exposure_part(p: MatchScope) -> db.Row:
         pid = period["id"]
         if p.stints is not None:
             in_period: float | None = minutes(p.stints, pid)
-        elif len(p.periods) == 1 and played is not None:
-            in_period = played / 60
+        elif p.played_all or (len(p.periods) == 1 and played is not None):
+            in_period = minutes(pt_and(p.full, p.window), pid) if p.played_all else played / 60
         else:
             in_period = None
         by_period.append({"period_id": pid, "name": period["name"], "played_min": _round(in_period), "recorded_min": _round(minutes(p.recorded, pid)),
@@ -243,8 +279,11 @@ def _reference_field(s: Scope) -> tuple[float, float, str]:
 
 
 def _map_events(s: Scope, query: db.Row, *, proposed: bool = False) -> list[db.Row]:
-    wanted = query.get("event_types")
-    return [e for e in s.pooled("mine_proposed" if proposed else "mine") if e["type"] in wanted] if wanted else [e for e in s.pooled("mine_proposed" if proposed else "mine") if e["family"] != "context"]
+    """Acciones del mapa. Si se piden pases, son los mismos que cuenta la métrica: un saque de banda no lo es."""
+    wanted, pool = query.get("event_types"), s.pooled("mine_proposed" if proposed else "mine")
+    if not wanted:
+        return [e for e in pool if e["family"] != "context"]
+    return [e for e in pool if e["type"] in wanted and (e["type"] != "pass" or is_pass(e, s.criteria))]
 
 
 def heatmap(conn: sqlite3.Connection, query: db.Row) -> db.Row:
@@ -366,7 +405,9 @@ def _row_note(m: Metric, cells: list[db.Row], columns: list[db.Row], c: db.Row) 
     if max(ratios) - min(ratios) > c["compare_coverage_gap"] and not (m.denominator or m.rate):
         return False, "La cobertura es muy distinta."
     minutes = [cell["coverage"]["observed_min"] or 0.0 for cell in cells]
-    if m.rate and max(minutes) - min(minutes) > 1:
+    if (m.rate or m.grows) and max(minutes) - min(minutes) > MINUTES_APART * max(minutes):
+        if m.grows:
+            return False, "Los minutos observados son distintos: con más tiempo salen más."
         if all(cell["rate"] and cell["rate"]["value"] is not None for cell in cells):
             return True, "Minutos distintos: compara la tasa, no el total."
         return False, "Los minutos observados son distintos y no hay tasa para todos."
@@ -448,27 +489,37 @@ def profile(conn: sqlite3.Connection, player_id: str, match_ids: list[str] | Non
 
 CSV_COLUMNS = ["id", "area", "metrica", "definicion", "unidad", "valor", "estado", "motivo", "numerador", "denominador", "sin_resultado_conocido", "muestra",
                "minutos_observados", "minutos_del_ambito", "cobertura", "ambito", "tasa", "tasa_por_min", "tasa_descripcion", "manual", "automatico", "importado",
-               "partido", "sujeto", "partes", "version_metrica", "version_criterios", "revision_origen"]
+               "partido", "sujeto", "partes", "filtros", "version_metrica", "version_criterios", "revision_origen"]
+CSV_FILTERS = {"zone": ("Zona", derived.ZONES), "phase": ("Fase", PHASES), "score_state": ("Marcador", SCORE_STATES), "pressure": ("Presión", PRESSURES)}
 
 
-def _safe(value: Any) -> Any:
-    """Un texto que empieza como fórmula se neutraliza para que la hoja de cálculo no lo ejecute."""
-    return f"'{value}" if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
+def _cell(value: Any) -> str:
+    """Coma decimal, y un apóstrofo en los textos que la hoja de cálculo ejecutaría como fórmula."""
+    if value is None:
+        return ""
+    if isinstance(value, int | float):
+        return repr(value).replace(".", ",")
+    return f"'{value}" if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
 
 
-def stats_csv(conn: sqlite3.Connection, match_id: str, *, player_id: str | None = None, team_id: str | None = None, period_ids: list[str] | None = None) -> str:
-    """Todas las métricas de un partido, con lo necesario para interpretarlas fuera de la aplicación."""
-    s = load(conn, {"match_ids": [match_id], "player_id": player_id, "team_id": team_id, "period_ids": period_ids})
+def stats_csv(conn: sqlite3.Connection, match_id: str, *, player_id: str | None = None, team_id: str | None = None, period_ids: list[str] | None = None,
+              zone: str | None = None, phase: str | None = None, score_state: str | None = None, pressure: str | None = None) -> str:
+    """Todas las métricas de un partido con los filtros de la pantalla, y lo necesario para interpretarlas fuera de la aplicación.
+
+    Con «;», coma decimal y BOM, como la exportación de eventos: así lo abre bien una hoja de cálculo en español."""
+    query = {"zone": zone, "phase": phase, "score_state": score_state, "pressure": pressure}
+    s = load(conn, {"match_ids": [match_id], "player_id": player_id, "team_id": team_id, "period_ids": period_ids, **query})
     match = db.get(conn, "matches", match_id)
     subject = db.get(conn, "players", player_id)["name"] if player_id else db.get(conn, "teams", team_id)["name"] if team_id else "Todo el partido"
     periods = " + ".join(p["name"] for part in s.parts for p in part.periods)
-    out = io.StringIO()
-    writer = csv.writer(out)
+    filters = "; ".join(f"{label}: {options[query[k]]}" for k, (label, options) in CSV_FILTERS.items() if query[k])
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, delimiter=";", lineterminator="\r\n")
     writer.writerow(CSV_COLUMNS)
     for v in _values(s):
         cov, rate = v["coverage"], v["rate"] or {}
-        writer.writerow([_safe(x) for x in (
+        writer.writerow([_cell(x) for x in (
             v["id"], AREAS[v["area"]], v["name"], REGISTRY[v["id"]].definition, v["unit"], v["value"], v["status"], v["reason"], v["numerator"], v["denominator"], v["unknown"], v["n"],
             cov["observed_min"], cov["scope_min"], cov["ratio"], cov["basis"], rate.get("value"), rate.get("per_min"), rate.get("label"), v["sources"]["manual"], v["sources"]["auto"], v["sources"]["import"],
-            match["title"], subject, periods, v["version"], v["criteria_version"], match["revision"])])
+            match["title"], subject, periods, filters, v["version"], v["criteria_version"], match["revision"])])
     return "\ufeff" + out.getvalue()

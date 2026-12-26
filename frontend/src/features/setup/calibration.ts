@@ -6,7 +6,7 @@ import { isLive } from './clock'
 
 export const MIN_FIT = 4
 export const fitPoints = (points: CalibrationPoint[]) => points.filter((p) => p.use === 'fit')
-const metres = (v: number) => (v < 0.1 ? t('biblioteca.menos_de_10_cm') : v < 1 ? t('biblioteca.centimetros', { n: Math.round(v * 100) }) : t('biblioteca.metros', { n: fmtNumber(v) }))
+export const metres = (v: number) => (v < 0.1 ? t('biblioteca.menos_de_10_cm') : v < 1 ? t('biblioteca.centimetros', { n: Math.round(v * 100) }) : t('biblioteca.metros', { n: fmtNumber(v) }))
 
 /** El servidor sustituye la calibración que ya hubiera en el mismo fotograma: hay que avisar antes. */
 export const sameFrame = (a: number, b: number) => Math.abs(a - b) < 0.02

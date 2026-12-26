@@ -7,10 +7,12 @@ import io
 import re
 from pathlib import Path
 
+import numpy as np
 import pytest
-from metricas_ayudas import FULL, Match, at, match_with_player
+from metricas_ayudas import FULL, Match, at, calibrate, match_with_player, track
 
 from entrelineas import db
+from entrelineas.metrics import engine
 
 TYPES = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "types.ts").read_text(encoding="utf-8")
 
@@ -50,7 +52,7 @@ def test_formas_de_la_api(client, m):
     result = post(client, "/metrics/query", q)
     assert set(result) == fields("MetricsResult") and set(result["exposure"]) == fields("Exposure") and result["query"] == q
     for v in result["metrics"]:
-        assert set(v) == fields("MetricValue"), v["id"]
+        assert set(v) == fields("MetricValue") | {"small_sample"}, v["id"]
         assert v["status"] in ("ok", "zero", "partial", "pending", "unavailable") and (v["value"] is None) == (v["status"] in ("pending", "unavailable")), v["id"]
         assert v["reason"] or v["status"] in ("ok", "zero"), v["id"]
         assert set(v["coverage"]) == {"observed_min", "scope_min", "ratio", "basis"} and set(v["sources"]) == {"manual", "auto", "import"}
@@ -116,6 +118,43 @@ def test_comparar_con_cobertura_distinta(client, conn, make, m):
     assert not by_id["typical_position"]["comparable"] and by_id["typical_position"]["note"].startswith("Falta el dato")
 
 
+def test_un_total_no_se_compara_con_otro_de_mas_minutos(client, conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    calibrate(m)
+    for start, seconds in ((100, 120), (3700, 60)):              # el doble de tiempo rastreado en la 1ª parte
+        t = np.arange(start, start + seconds, 1 / 15)
+        track(m, t, 20 + 2 * (t - start) * 30 / seconds, np.full(len(t), 34.0))
+    m.tag("pass", at(1, 5), "success", receiver=make.player(m.s.project_id, "Nico Vega", team_id=m.home)["id"])
+    m.review(at(1, 0), at(1, 45))
+    m.review(at(2, 0), at(2, 40))
+    columns = [{"label": h, "query": {"match_ids": [m.id], "player_id": m.player["id"], "period_ids": [getattr(m.s, h)["id"]]}} for h in ("h1", "h2")]
+    rows = {r["metric_id"]: r for r in post(client, "/metrics/compare", {"columns": columns, "metric_ids": ["distance", "peak_speed", "pass_receivers", "pass_destinations"]})["rows"]}
+    # La distancia tiene tasa por minuto rastreado; la velocidad punta no crece con los minutos; el reparto de receptores no tiene tasa.
+    assert rows["distance"]["note"] == "Minutos distintos: compara la tasa, no el total." and {c["rate"]["per_min"] for c in rows["distance"]["cells"]} == {1}
+    assert rows["peak_speed"]["comparable"] and all(c["rate"] is None for c in rows["peak_speed"]["cells"])
+    assert not rows["pass_receivers"]["comparable"] and "con más tiempo salen más" in rows["pass_receivers"]["note"]
+
+
+def test_comparar_partes_de_quien_jugo_todo_dice_sus_minutos(client, conn, make):
+    m = match_with_player(conn, make, minutes=90)                # solo consta el total, y es el partido entero
+    m.review_all()
+    columns = [{"label": h, "query": {"match_ids": [m.id], "player_id": m.player["id"], "period_ids": [getattr(m.s, h)["id"]]}} for h in ("h1", "h2")]
+    row = post(client, "/metrics/compare", {"columns": columns, "metric_ids": ["losses"]})["rows"][0]
+    assert row["comparable"] and [c["coverage"]["basis"] for c in row["cells"]] == ["minutos jugados declarados"] * 2
+    assert [c["coverage"]["scope_min"] for c in row["cells"]] == [45.0, 45.0]
+    # Con 60 de 90 no se sabe en qué parte los jugó: se dice eso, no que no consten.
+    db.update(conn, "participations", db.one(conn, "SELECT id FROM participations WHERE match_id=?", (m.id,))["id"], {"minutes_declared": 60})
+    cell = post(client, "/metrics/compare", {"columns": columns, "metric_ids": ["losses"]})["rows"][0]["cells"][0]
+    assert cell["coverage"]["basis"] == "duración de las partes: solo constan los minutos del partido entero"
+
+
+def test_el_mapa_de_pases_cuenta_los_mismos_pases_que_la_metrica(client, m):
+    m.tag("pass", at(1, 8), "success", xy=(50, 0), attrs={"restart": "throw_in"})
+    q = {"match_ids": [m.id], "player_id": m.player["id"]}
+    assert m.ask("passes")["value"] == 3 and post(client, "/metrics/pitch", {**q, "event_types": ["pass"]})["n_total"] == 3
+    assert post(client, "/metrics/pitch", q)["n_total"] == 5     # sin pedir un tipo, el saque de banda sigue siendo una acción suya
+
+
 def test_ficha_de_jugador(client, conn, make, m):
     later = match_with_player(conn, make, project_id=m.s.project_id, player=m.player, stints=(("h1", 0, None),), title="Segundo", date="2026-04-01")
     later.tag("pass", at(1, 5), "incomplete")
@@ -143,15 +182,23 @@ def test_csv_de_estadisticas(client, m):
     r = client.get(f"/api/matches/{m.id}/stats.csv", params={"player_id": m.player["id"]})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv") and "Pablo" not in r.headers["content-disposition"]
     text = r.content.decode("utf-8-sig")
-    rows = {x["id"]: x for x in csv.DictReader(io.StringIO(text))}
+    rows = {x["id"]: x for x in csv.DictReader(io.StringIO(text), delimiter=";")}
     row = rows["pass_pct"]
-    assert (row["numerador"], row["denominador"], row["sin_resultado_conocido"], row["estado"], row["minutos_observados"], row["minutos_del_ambito"]) == ("2", "3", "0", "ok", "90.0", "90.0")
+    assert (row["numerador"], row["denominador"], row["sin_resultado_conocido"], row["estado"], row["minutos_observados"], row["minutos_del_ambito"]) == ("2", "3", "0", "ok", "90,0", "90,0")
     assert row["definicion"] and row["version_metrica"] == "1" and row["version_criterios"] == "1" and int(row["revision_origen"]) > 0
     assert row["partido"] == "'=Local – Visitante"                    # no se ejecuta como fórmula al abrirlo
-    assert rows["xg"]["valor"] == "" and rows["xg"]["estado"] == "unavailable" and rows["passes"]["tasa"] == "3.0"
+    assert rows["xg"]["valor"] == "" and rows["xg"]["estado"] == "unavailable" and rows["passes"]["tasa"] == "3,0"
     # Lo que se ve en pantalla y lo exportado son el mismo cálculo.
     shown = {v["id"]: v["value"] for v in post(client, "/metrics/query", {"match_ids": [m.id], "player_id": m.player["id"]})["metrics"]}
-    assert {k: x["valor"] for k, x in rows.items()} == {k: "" if v is None else str(v) for k, v in shown.items()}
+    assert {k: x["valor"] for k, x in rows.items()} == {k: "" if v is None else str(v).replace(".", ",") for k, v in shown.items()}
+
+
+def test_el_csv_lleva_los_filtros_de_la_pantalla(conn, m):
+    text = engine.stats_csv(conn, m.id, player_id=m.player["id"], zone="own_half", pressure=None)
+    rows = {x["id"]: x for x in csv.DictReader(io.StringIO(text.removeprefix("\ufeff")), delimiter=";")}
+    shown = m.ask("passes", "recoveries", zone="own_half")
+    assert {k: rows[k]["valor"] for k in shown} == {k: str(v["value"]) for k, v in shown.items()} == {"passes": "2", "recoveries": "0"}
+    assert {x["filtros"] for x in rows.values()} == {"Zona: Campo propio"}
 
 
 def test_equipo_y_partido_completo(client, m):

@@ -13,9 +13,11 @@ Referencia corta para quien toque el código. Las fuentes de verdad son tres arc
 ## Reglas que no se rompen
 
 1. **Tiempo.** `t` es tiempo de vídeo del original: `(pts − start_pts) · time_base`, en segundos. El proxy tiene los mismos
-   fotogramas y timestamps. Un clip `[t_start, t_end)` contiene los fotogramas con `t_start ≤ pts < t_end`.
+   fotogramas y timestamps. Un clip `[t_start, t_end)` contiene los fotogramas con `t_start ≤ pts < t_end`. El recorte propio de un
+   evento incluye siempre su `t`: si la jugada se mueve, el recorte se mueve con ella.
 2. **Relojes calculados.** El reloj de periodo y el de partido no se guardan en eventos: salen de `clocks.Timeline` al leer.
 3. **`null` no es cero.** Falta de datos = `null` más un motivo. Cero observado exige cobertura revisada (`review_coverage`).
+   Tampoco es «No se ve»: un atributo sin valor está sin contestar; `"unknown"` es que se miró y el vídeo no lo enseña.
 4. **Qué cuenta.** `review_status` en (`confirmed`, `corrected`), fuera de repetición (`is_replay` o tramo `replay`) y dentro de
    juego. Las propuestas se enseñan aparte, nunca sumadas.
 5. **Un pase es un pase.** Progresivo, vertical, al área… son atributos del mismo evento, no eventos nuevos.
@@ -85,7 +87,22 @@ to_html(conn, report) -> str                  # imprimible y autocontenido
 ## Trabajos
 
 `jobs/core.py`. Carriles `media` (importar, cortar, planos) y `analysis` (seguimiento, propuestas), un proceso cada uno, para
-que exportar un clip no espere a un análisis largo. Etapas persistidas, latido, recuperación y cancelación.
+que exportar un clip no espere a un análisis largo. Etapas persistidas, latido, recuperación y cancelación. Al arrancar se quitan
+los restos de procesos que murieron a medias (`core.sweep`).
+
+La copia de seguridad también es un trabajo: `POST /backups` con `background: true` responde 202 con el `Job` (`kind: "backup"`,
+`result` con la forma de `Backup`). Sin `background` espera a que termine y devuelve la copia.
+
+## Situaciones que la API nombra
+
+| Código | Cuándo | Qué hacer |
+| --- | --- | --- |
+| 409 `no_se_puede_deshacer` | El paso depende de algo que se borró (jugador, vídeo, equipo) | Queda apartado (`stuck`) y `undo_label` ya dice el anterior: se puede volver a pulsar |
+| 409 `original_no_encontrado` | El vídeo enlazado no está en su ruta | Volver a importarlo: si es el mismo archivo se conecta con el vídeo que ya había, sin duplicarlo |
+| 409 `original_cambiado` | En la ruta del vídeo enlazado hay ahora otro archivo | No se corta ni se analiza: saldrían imágenes de otra cosa |
+| 507 `sin_espacio`, 503 `ocupado` | Disco lleno o base ocupada | Lo último no se ha guardado; se dice así |
+
+Los dos avisos del vídeo enlazado salen también en `VideoAsset.notices`, sin esperar a que falle una exportación.
 
 ## Pruebas
 

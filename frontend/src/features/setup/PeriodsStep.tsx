@@ -2,7 +2,7 @@ import { Check as CheckIcon, Crosshair, Plus, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '@/api/client'
 import { useFormats } from '@/api/queries'
-import type { Segment, SegmentKind } from '@/api/types'
+import type { Id, MatchDetail, Segment, SegmentKind } from '@/api/types'
 import { JobRow } from '@/features/jobs/JobRow'
 import { relevantJobs } from '@/features/jobs/useJobs'
 import { t, tn } from '@/i18n'
@@ -10,12 +10,18 @@ import { fmtTime } from '@/lib/time'
 import { Button, Check, cx, Field, Input, Kbd, Notice, Select, Status, toast } from '@/ui'
 import { clockToPeriod, isLive } from './clock'
 import { useMatchAction, useSetup } from './context'
-import { addablePeriods, continuedClock, isProvisional, moveEdge, periodSlots, playOf, provisionalEnd, usableEnd, type PeriodSlot } from './periods'
+import { addablePeriods, clockClash, continuedClock, isProvisional, latestOf, moveEdge, periodSlots, playOf, provisionalEnd, usableEnd, withFollowers, type PeriodSlot } from './periods'
+import { SyncCameras } from './SyncCameras'
 import { TimeField } from './TimeField'
 
 /** Parte y tramo sobre los que actúan los botones y las teclas de inicio y fin. */
 export interface ActivePart { slot: string | null; segment: string | null }
 const OTHER: Exclude<SegmentKind, 'play'>[] = ['break', 'stoppage', 'replay', 'closeup', 'no_field', 'excluded']
+
+/** Guarda un tramo y corrige el reloj de los que lo seguían en otros archivos. */
+async function saveSegment(match: MatchDetail, slot: PeriodSlot, id: Id, patch: Partial<Pick<Segment, 't_start' | 't_end' | 'period_start_s'>>) {
+  for (const e of withFollowers(playOf(match.segments, slot.period?.id), id, patch, slot.nominal_s, match.assets)) await api.updateSegment(e.id, e.patch)
+}
 
 /** Marcar bordes. Vive aparte porque lo usan los botones del paso y las teclas de la página. */
 export function usePartMarks(active: ActivePart, setActive: (a: ActivePart) => void) {
@@ -28,11 +34,12 @@ export function usePartMarks(active: ActivePart, setActive: (a: ActivePart) => v
     if (segment) {
       const range = moveEdge(segment, edge, time, usableEnd(asset))
       if (!range) throw new Error(t('biblioteca.parte_fin_antes'))
-      return { slot: slot.key, segment: (await api.updateSegment(segment.id, range)).id }
+      await saveSegment(match, slot, segment.id, range)
+      return { slot: slot.key, segment: segment.id }
     }
     if (edge === 'end') throw new Error(t('biblioteca.parte_falta_inicio'))
     const period = slot.period ?? (await api.createPeriod(match.id, { kind: slot.kind, name: slot.name, ord: slot.ord, nominal_s: slot.nominal_s, clock_start_s: slot.clock_start_s }))
-    const periodStart = continuedClock(playOf(match.segments, slot.period?.id).at(-1), asset.id, time)
+    const periodStart = continuedClock(latestOf(playOf(match.segments, slot.period?.id)), asset.id, time)
     // Si el final de la parte anterior lo puso la aplicación y llega hasta aquí, se recorta en vez de dar un error de solape.
     const under = match.segments.find((s) => s.asset_id === asset.id && s.kind === 'play' && isLive(s) && s.t_start < time - 0.01 && time < s.t_end)
     if (under && isProvisional(under, match.periods.find((p) => p.id === under.period_id)?.nominal_s ?? null, asset)) await api.updateSegment(under.id, { t_end: time })
@@ -58,7 +65,7 @@ export function usePartMarks(active: ActivePart, setActive: (a: ActivePart) => v
 }
 
 export function PeriodsStep({ active, setActive, keyNames }: { active: ActivePart; setActive: (a: ActivePart) => void; keyNames: { start: string; end: string } }) {
-  const { match } = useSetup()
+  const { match, asset } = useSetup()
   const { slots, format, mark, busy } = usePartMarks(active, setActive)
   // Una parte recién añadida solo existe en pantalla hasta que se marca su inicio.
   const [extra, setExtra] = useState<PeriodSlot[]>([])
@@ -92,6 +99,7 @@ export function PeriodsStep({ active, setActive, keyNames }: { active: ActivePar
           )}
         </Field>
       )}
+      <SyncCameras key={asset?.id} />
       <Proposals />
       <OtherSegments />
     </div>
@@ -104,6 +112,7 @@ function PartCard({ slot, active, activeSegment, first, busy, setActive, mark }:
   const { match, asset } = useSetup()
   const own = playOf(match.segments, slot.period?.id)
   const removePeriod = useMatchAction((id: string) => api.deletePeriod(id))
+  const clash = clockClash(own, match.assets), nameOf = (s: Segment) => { const a = match.assets.find((x) => x.id === s.asset_id); return a?.label || a?.filename || '' }
   return (
     <li className={cx('cfg-part', active && 'active')}>
       <button type="button" className="cfg-part-head" aria-pressed={active} onClick={() => setActive({ slot: slot.key, segment: own[0]?.id ?? null })}>
@@ -112,6 +121,7 @@ function PartCard({ slot, active, activeSegment, first, busy, setActive, mark }:
       </button>
       {own.map((s) => <PartSegment key={s.id} slot={slot} segment={s} first={first && s === own[0]} selected={own.length > 1 && activeSegment === s.id} busy={busy}
         mark={(edge) => mark(edge, s.id)} onPick={() => { if (activeSegment !== s.id) setActive({ slot: slot.key, segment: s.id }) }} />)}
+      {clash && <Notice tone="warn">{t('biblioteca.parte_reloj_solapado', { a: nameOf(clash[0]), b: nameOf(clash[1]) })}</Notice>}
       {own.length === 0 && (
         <Button icon={<Crosshair size={15} />} variant={active ? 'primary' : undefined} busy={busy} disabled={!asset} onClick={() => mark('start', null)}>{t('biblioteca.parte_empieza_aqui')}</Button>
       )}
@@ -135,8 +145,8 @@ function PartSegment({ slot, segment: s, first, selected, busy, mark, onPick }: 
 }) {
   const { match, asset, player } = useSetup()
   const [askClock, setAskClock] = useState((s.period_start_s ?? 0) > 0)
-  const update = useMatchAction(({ patch, startsOff }: { patch: Partial<Segment>; startsOff?: boolean }) =>
-    Promise.all([api.updateSegment(s.id, patch), startsOff !== undefined && startsOff !== match.starts_off_camera ? api.updateMatch(match.id, { starts_off_camera: startsOff }) : null]))
+  const update = useMatchAction(({ patch, startsOff }: { patch: Parameters<typeof saveSegment>[3]; startsOff?: boolean }) =>
+    Promise.all([saveSegment(match, slot, s.id, patch), startsOff !== undefined && startsOff !== match.starts_off_camera ? api.updateMatch(match.id, { starts_off_camera: startsOff }) : null]))
   const remove = useMatchAction(() => api.deleteSegment(s.id))
   const source = match.assets.find((a) => a.id === s.asset_id)
   const here = s.asset_id === asset?.id

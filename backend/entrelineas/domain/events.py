@@ -16,7 +16,7 @@ from ..clocks import COUNTED, Located, Timeline
 from ..errors import AppError, Conflict, NotFound
 from ..intervals import EPS
 from . import taxonomy
-from .text import matches_words
+from .text import matches_words, storable
 
 REVIEW = ("proposed", "confirmed", "corrected", "rejected", "deferred")
 SOURCES = ("manual", "auto", "import")
@@ -217,6 +217,10 @@ def _number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _texts(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(x, str) for x in value)
+
+
 def prepare(ctx: MatchContext, data: db.Row, current: db.Row | None = None) -> tuple[db.Row, list[Problem]]:
     """Fila completa y coherente a partir de lo que llega, y la lista de lo que no vale.
 
@@ -238,6 +242,8 @@ def prepare(ctx: MatchContext, data: db.Row, current: db.Row | None = None) -> t
         found = ctx.vocabulary.recorded(current)
     if found is None:
         return row, [Problem("type", f"No existe el tipo de evento «{row['type']}».", row["type"])]
+    if broken := [k for k, v in given.items() if not storable(v)]:
+        return row, [Problem(k, "Lleva un número que no es finito o un carácter roto.") for k in broken]
     definition, type_def = found
     if retyped:
         row.update(family=type_def["family"], taxonomy_id=definition["id"], taxonomy_version=definition["version"])
@@ -267,10 +273,12 @@ def prepare(ctx: MatchContext, data: db.Row, current: db.Row | None = None) -> t
     _check_location(ctx, row, given, current, bad)
     if row["period_id"] is not None and row["period_id"] not in ctx.periods:
         bad("period_id", "Esa parte no es de este partido.", row["period_id"])
-    if not isinstance(row["tags"], list) or not all(isinstance(x, str) for x in row["tags"]):
+    if not _texts(row["tags"]):
         bad("tags", "Las etiquetas tienen que ser una lista de textos.", row["tags"])
     else:
         row["tags"] = list(dict.fromkeys(x.strip() for x in row["tags"] if x.strip()))
+    if not isinstance(row["evidence"], dict) or not _texts(row["evidence"].get("merged_external_ids", [])):
+        bad("evidence", "Tiene que ser un objeto con campos, y «merged_external_ids», una lista de textos.")
     row["notes"] = row["notes"] or ""
     row["is_replay"] = bool(row["is_replay"])
 
@@ -320,6 +328,24 @@ def _check_time(ctx: MatchContext, row: db.Row, current: db.Row | None, bad) -> 
         bad("t_end", "El final no puede ser anterior al inicio.", row["t_end"])
     if row["clip_start"] is not None and row["clip_end"] is not None and row["clip_end"] <= row["clip_start"]:
         bad("clip_end", "El clip tiene que terminar después de empezar.", row["clip_end"])
+        return
+    if _clip_holds(row):
+        return
+    if current is None or any(row[k] != current[k] for k in ("clip_start", "clip_end")):
+        key = "clip_start" if row["clip_start"] is not None and row["clip_start"] > row["t"] else "clip_end"
+        bad(key, "El recorte del clip tiene que incluir el instante de la jugada.", row[key])
+    elif row["t"] != current["t"]:      # la jugada se ha movido y su recorte se había quedado donde estaba: va con ella
+        end = (asset or {}).get("duration_s") or math.inf
+        for key in ("clip_start", "clip_end"):
+            if row[key] is not None:
+                row[key] = min(max(0.0, round(row[key] + row["t"] - current["t"], 3)), end)
+        if not _clip_holds(row):
+            row["clip_start"] = row["clip_end"] = None
+
+
+def _clip_holds(row: db.Row) -> bool:
+    """¿El recorte propio incluye la jugada? Un lado sin fijar usa el margen general, que siempre la incluye."""
+    return (row["clip_start"] is None or row["clip_start"] <= row["t"]) and (row["clip_end"] is None or row["clip_end"] >= row["t"])
 
 
 def _check_people(ctx: MatchContext, row: db.Row, given: db.Row, current: db.Row | None, type_def: db.Row, bad) -> None:
@@ -476,8 +502,12 @@ def merge(conn: sqlite3.Connection, match_id: str, keep_id: str, merge_ids: list
         keep, *others = of_match(conn, match_id, [keep_id, *merge_ids])
         merged = dict(keep)
         for o in others:
-            for k in ("outcome", "player_id", "team_id", "t_end", "clip_start", "clip_end", "period_id", "external_id"):
+            for k in ("outcome", "player_id", "team_id", "t_end", "period_id", "external_id"):
                 merged[k] = o[k] if merged[k] is None else merged[k]
+            # El recorte del otro solo sirve si es del mismo vídeo e incluye la jugada que se queda.
+            clip = {k: o[k] for k in ("clip_start", "clip_end")}
+            if o["asset_id"] == keep["asset_id"] and merged["clip_start"] is None and merged["clip_end"] is None and _clip_holds({**clip, "t": keep["t"]}):
+                merged.update(clip)
             for group in (("img_x", "img_y"), ("field_x", "field_y", "location_source", "calibration_id"), ("field_end_x", "field_end_y")):
                 if merged[group[0]] is None and (o["asset_id"] == keep["asset_id"] or group[0] != "img_x"):
                     merged.update({k: o[k] for k in group if o[k] is not None})

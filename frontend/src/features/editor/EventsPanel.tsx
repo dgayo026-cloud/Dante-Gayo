@@ -1,15 +1,17 @@
-import { Check, Film, GitMerge, Pencil, Trash2, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Check, Download, Film, FolderInput, GitMerge, MoreHorizontal, Pencil, Route, Trash2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/api/client'
 import { refreshMatch, useAction } from '@/api/queries'
 import type { EventInput, Id, MatchEvent } from '@/api/types'
 import { t, tn } from '@/i18n'
 import { Button, Check as CheckBox, Empty, Field, Input, Kbd, Modal, Select, toast } from '@/ui'
 import { useEditor } from './context'
-import { stepHistory } from './edits'
+import { toastUndo } from './edits'
 import { PersonSelect } from './EventFields'
 import { EventForm } from './EventForm'
 import { EventRow } from './EventRow'
+import { ImportEvents } from './ImportEvents'
+import { SequenceDialog } from './SequenceDialog'
 import { outcomeLabel, typeOf } from './taxonomy'
 import { VirtualList } from './VirtualList'
 
@@ -32,13 +34,22 @@ export function filterEvents(events: MatchEvent[], f: ListFilter, playerId: Id |
   })
 }
 
-export function EventsPanel({ selected, onDelete }: { selected: MatchEvent | null; onDelete: (e: MatchEvent) => void }) {
+/** El evento más cercano a un instante del vídeo: por ahí se empieza a leer la lista. */
+export const nearestTo = (events: MatchEvent[], assetId: Id, t: number): Id | null =>
+  events.reduce<MatchEvent | null>((best, e) => (e.asset_id === assetId && e.review_status !== 'rejected' && (!best || Math.abs(e.t - t) < Math.abs(best.t - t)) ? e : best), null)?.id ?? null
+
+/** `createdId` es la última jugada etiquetada: la lista va hasta ella. */
+export function EventsPanel({ selected, createdId, onDelete }: { selected: MatchEvent | null; createdId: Id | null; onDelete: (e: MatchEvent) => void }) {
   const ed = useEditor(), { tax, events, playerId } = ed
   const [filter, setFilter] = useState<ListFilter>({ what: '', status: 'active', mine: false, text: '' })
   const [checked, setChecked] = useState<Set<Id>>(new Set())
   const [anchor, setAnchor] = useState<Id | null>(null)
   const list = useMemo(() => filterEvents(events, filter, playerId).sort((a, b) => (a.asset_id ?? '').localeCompare(b.asset_id ?? '') || a.t - b.t), [events, filter, playerId])
   const picked = useMemo(() => events.filter((e) => checked.has(e.id)), [events, checked])
+  const [currentId, setCurrentId] = useState<Id | null>(() => selected?.id ?? nearestTo(events, ed.asset.id, ed.time.t)), top = useRef(0)
+  useEffect(() => { if (selected) setCurrentId(selected.id) }, [selected])
+  useEffect(() => { if (createdId) setCurrentId(createdId) }, [createdId])
+  const [importing, setImporting] = useState(false)
   if (selected) return <EventForm key={selected.id} event={selected} onDelete={onDelete} />
 
   const set = (p: Partial<ListFilter>) => setFilter({ ...filter, ...p })
@@ -67,30 +78,51 @@ export function EventsPanel({ selected, onDelete }: { selected: MatchEvent | nul
         </div>
         <div className="row between">
           <CheckBox label={t('editor.solo_jugador')} checked={filter.mine} disabled={!playerId} onChange={(e) => set({ mine: e.target.checked })} />
-          <span className="xs muted">{tn('editor.n_eventos', list.length)}</span>
+          <span className="row"><span className="xs muted">{tn('editor.n_eventos', list.length)}</span><FileMenu onImport={() => setImporting(true)} /></span>
         </div>
       </div>
       {picked.length > 0 && <BulkBar picked={picked} onClear={() => setChecked(new Set())} />}
       {list.length ? (
-        <VirtualList items={list} rowHeight={42} label={t('editor.eventos')} keyOf={(e) => e.id} render={(e) => (
-          <EventRow event={e} outcome={outcomeLabel(tax, e.outcome)} onOpen={() => ed.select(e.id)}
+        <VirtualList items={list} rowHeight={42} label={t('editor.eventos')} keyOf={(e) => e.id} current={currentId} top={top} render={(e) => (
+          <EventRow event={e} selected={e.id === currentId} outcome={outcomeLabel(tax, e.outcome)} onOpen={() => ed.select(e.id)}
             leading={<label className="ed-tick"><input type="checkbox" checked={checked.has(e.id)} aria-label={t('editor.seleccionar_x', { x: `${e.type_label} ${e.clock.label}` })} onChange={(c) => toggle(e, (c.nativeEvent as MouseEvent).shiftKey)} /></label>} />
         )} />
       ) : events.length ? (
         <div className="ed-pad"><Empty title={t('editor.filtro_vacio')} action={<Button size="sm" onClick={() => setFilter({ what: '', status: 'active', mine: false, text: '' })}>{t('editor.quitar_filtros')}</Button>} /></div>
       ) : (
-        <div className="ed-pad"><Empty title={t('editor.sin_eventos')}>{t('editor.sin_eventos_ayuda_1')} <Kbd>R</Kbd> {t('editor.sin_eventos_ayuda_2')} <Kbd>P</Kbd> {t('editor.sin_eventos_ayuda_3')}</Empty></div>
+        <div className="ed-pad"><Empty title={t('editor.sin_eventos')} action={<Button size="sm" icon={<FolderInput size={14} />} onClick={() => setImporting(true)}>{t('editor.importar_eventos')}</Button>}>{t('editor.sin_eventos_ayuda_1')} <Kbd>R</Kbd> {t('editor.sin_eventos_ayuda_2')} <Kbd>P</Kbd> {t('editor.sin_eventos_ayuda_3')}</Empty></div>
       )}
+      {importing && <ImportEvents matchId={ed.match.id} assetId={ed.asset.id} onClose={() => setImporting(false)} />}
     </div>
+  )
+}
+
+/** Descargar todos los eventos vigentes, o traerlos de un archivo. */
+function FileMenu({ onImport }: { onImport: () => void }) {
+  const { match, events } = useEditor()
+  const ref = useRef<HTMLDetailsElement>(null)
+  const close = () => { if (ref.current) ref.current.open = false }
+  useEffect(() => {
+    const outside = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) close() }
+    window.addEventListener('pointerdown', outside)
+    return () => window.removeEventListener('pointerdown', outside)
+  }, [])
+  return (
+    <details ref={ref} className="ed-menu" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}>
+      <summary aria-label={t('editor.mas_acciones')} title={t('editor.mas_acciones')}><MoreHorizontal size={17} aria-hidden /></summary>
+      <div onClick={close}>
+        {events.length > 0 && (['csv', 'json'] as const).map((f) => <a key={f} href={api.exportEventsUrl(match.id, f)} download><Download size={15} aria-hidden />{t(`editor.exportar_${f}`)}</a>)}
+        <button type="button" onClick={onImport}><FolderInput size={15} aria-hidden />{t('editor.importar_eventos')}</button>
+      </div>
+    </details>
   )
 }
 
 function BulkBar({ picked, onClear }: { picked: MatchEvent[]; onClear: () => void }) {
   const { match } = useEditor()
-  const [dialog, setDialog] = useState<'edit' | 'merge' | null>(null)
+  const [dialog, setDialog] = useState<'edit' | 'merge' | 'sequence' | null>(null)
   const ids = picked.map((e) => e.id)
-  const undo = { label: t('comun.deshacer'), run: () => void stepHistory(match.id, 'undo') }
-  const done = (text: string) => { refreshMatch(match.id); onClear(); toast(text, { action: undo }) }
+  const done = (text: string) => { refreshMatch(match.id); onClear(); void toastUndo(match.id, text) }
   const bulk = useAction((b: { action: 'confirm' | 'reject' | 'delete' }) => api.bulkEvents(match.id, { ids, action: b.action }), {
     onSuccess: (r, b) => done(tn(b.action === 'confirm' ? 'editor.confirmados' : b.action === 'reject' ? 'editor.rechazados' : 'editor.borrados', (r as { n: number }).n)),
   })
@@ -103,9 +135,11 @@ function BulkBar({ picked, onClear }: { picked: MatchEvent[]; onClear: () => voi
       <Button size="sm" icon={<Pencil size={14} />} onClick={() => setDialog('edit')}>{t('editor.cambiar')}</Button>
       <Button size="sm" icon={<Film size={14} />} busy={clips.isPending} onClick={() => clips.mutate()}>{t('editor.crear_clips')}</Button>
       {picked.length > 1 && <Button size="sm" icon={<GitMerge size={14} />} onClick={() => setDialog('merge')}>{t('editor.fusionar')}</Button>}
+      {picked.length > 1 && <Button size="sm" icon={<Route size={14} />} disabled={new Set(picked.map((e) => e.asset_id)).size > 1} onClick={() => setDialog('sequence')}>{t('editor.sec_unir')}</Button>}
       <Button size="sm" variant="danger" icon={<Trash2 size={14} />} onClick={() => bulk.mutate({ action: 'delete' })}>{t('comun.borrar')}</Button>
       <Button size="sm" variant="ghost" onClick={onClear}>{t('editor.quitar_seleccion')}</Button>
       {dialog === 'edit' && <BulkEdit picked={picked} onClose={() => setDialog(null)} onDone={(n) => done(tn('editor.cambiados', n))} />}
+      {dialog === 'sequence' && <SequenceDialog events={picked} onClose={() => setDialog(null)} onDone={onClear} />}
       {dialog === 'merge' && <MergeDialog picked={picked} onClose={() => setDialog(null)} onDone={() => done(tn('editor.fusionados', picked.length))} />}
     </div>
   )

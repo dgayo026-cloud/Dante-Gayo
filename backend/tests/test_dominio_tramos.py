@@ -195,6 +195,20 @@ def test_control_nuevo_recorta_a_los_anteriores(client, m):
     assert code(client.post(url, json={"asset_id": m.asset["id"], "t_start": 1, "t_end": 2, "state": "team"})) == (422, "control_no_valido")
 
 
+def test_una_posesion_propuesta_se_confirma_se_corrige_o_se_descarta(client, conn, m):
+    url = f"/api/matches/{m.id}/control"
+    rows = [db.insert(conn, "control_intervals", {"match_id": m.id, "asset_id": m.asset["id"], "t_start": a, "t_end": a + 10, "state": "team", "team_id": m.home["id"],
+                                                  "source": "auto", "confidence": 0.6, "review_status": "proposed"}) for a in (100.0, 200.0, 300.0)]
+    ok, fixed, wrong = (r["id"] for r in rows)
+    assert client.patch(f"/api/control/{ok}", json={"review_status": "confirmed"}).json()["review_status"] == "confirmed"
+    assert client.patch(f"/api/control/{fixed}", json={"team_id": m.away["id"]}).json()["review_status"] == "corrected"
+    assert client.patch(f"/api/control/{wrong}", json={"review_status": "rejected"}).status_code == 200
+    assert [(c["id"], c["review_status"], c["source"]) for c in client.get(url).json()] == [(ok, "confirmed", "auto"), (fixed, "corrected", "auto")]
+    for _ in range(3):
+        client.post(f"/api/matches/{m.id}/undo")
+    assert [c["review_status"] for c in client.get(url).json()] == ["proposed"] * 3
+
+
 # ── Deshacer ─────────────────────────────────────────────────────────────────────────────────
 
 

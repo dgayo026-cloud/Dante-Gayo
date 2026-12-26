@@ -13,6 +13,7 @@ import { Button, ErrorBox, Field, Input, Loading, Notice, Status } from '@/ui'
 import { CAL_TONE, explainErrors, sameFrame } from './calibration'
 import { Calibrator } from './Calibrator'
 import { useMatchAction, useSetup } from './context'
+import { ZoneErrors } from './ZoneErrors'
 
 export function FieldStep() {
   const { match, asset, player } = useSetup()
@@ -57,6 +58,7 @@ function CalibrationCard({ calibration: c }: { calibration: Calibration }) {
         {lost !== null && <li>{t('biblioteca.calibracion_perdida', { t: fmtTime(lost) })}</li>}
         {lost === null && c.drift?.max_m != null && <li>{t('biblioteca.calibracion_deriva', { m: fmtNumber(c.drift.max_m) })}</li>}
       </ul>
+      {!!c.zones?.length && <details className="cfg-details"><summary>{t('biblioteca.zonas_titulo')}</summary><ZoneErrors zones={c.zones} /></details>}
     </article>
   )
 }

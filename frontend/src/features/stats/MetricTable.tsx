@@ -7,7 +7,7 @@ import type { EvidenceRequest } from '@/features/evidence/EvidenceDrawer'
 import { fmtNumber, t, tn } from '@/i18n'
 import { cx } from '@/ui'
 import { MetricStatusTag } from './MetricStatusTag'
-import { fmtCoverage, fmtFigure, fmtRatio, hasValue, shortUnit, STATUS, withUnit } from './value'
+import { beyondMinutes, commonText, fmtCoverage, fmtFigure, fmtPart, fmtRate, fmtRatio, fmtSeen, hasValue, shortUnit, STATUS, withUnit } from './value'
 import './stats.css'
 
 export type OpenEvidence = (r: EvidenceRequest) => void
@@ -28,13 +28,14 @@ export function MetricTable({ metrics, cards, criteria, onEvidence, reviewTo }: 
   metrics: MetricValue[]; cards: Map<string, MetricCard>; criteria: CriteriaCard[]
   onEvidence: OpenEvidence; reviewTo: string
 }) {
-  const withData = metrics.filter(hasValue), without = metrics.filter((m) => !hasValue(m))
+  const withData = metrics.filter(hasValue), without = metrics.filter((m) => !hasValue(m)), common = commonText(withData.map((m) => beyondMinutes(m.reason)))
   return (
     <>
+      <CommonReason metrics={withData} text={common} />
       {withData.length > 0 && (
         <div className="st-scroll"><table className="table st-table">
           <thead><tr><th>{t('analisis.col_metrica')}</th><th className="right">{t('analisis.col_valor')}</th><th className="right">{t('analisis.col_de')}</th><th>{t('analisis.col_tasa')}</th><th className="right">{t('analisis.col_muestra')}</th><th>{t('analisis.col_cobertura')}</th><th>{t('analisis.col_estado')}</th></tr></thead>
-          <tbody>{withData.map((m) => <MetricRow key={m.id} metric={m} card={cards.get(m.id)} criteria={criteria} onEvidence={onEvidence} reviewTo={reviewTo} />)}</tbody>
+          <tbody>{withData.map((m) => <MetricRow key={m.id} metric={m} common={common} card={cards.get(m.id)} criteria={criteria} onEvidence={onEvidence} reviewTo={reviewTo} />)}</tbody>
         </table></div>
       )}
       {without.length > 0 && <Missing metrics={without} cards={cards} open={!withData.length} />}
@@ -42,10 +43,10 @@ export function MetricTable({ metrics, cards, criteria, onEvidence, reviewTo }: 
   )
 }
 
-function MetricRow({ metric: m, card, criteria, onEvidence, reviewTo }: { metric: MetricValue; card?: MetricCard; criteria: CriteriaCard[]; onEvidence: OpenEvidence; reviewTo: string }) {
+function MetricRow({ metric: m, common, card, criteria, onEvidence, reviewTo }: { metric: MetricValue; common: string | null; card?: MetricCard; criteria: CriteriaCard[]; onEvidence: OpenEvidence; reviewTo: string }) {
   const [open, setOpen] = useState(false)
   const id = useId()
-  const ratio = m.coverage.ratio
+  const ratio = m.coverage.ratio, more = beyondMinutes(m.reason)
   const Chevron = open ? ChevronDown : ChevronRight
   return (
     <Fragment>
@@ -54,10 +55,10 @@ function MetricRow({ metric: m, card, criteria, onEvidence, reviewTo }: { metric
           {!!m.proposed && <Link className="st-proposed xs" to={reviewTo}><ListTodo size={13} aria-hidden />{tn('analisis.propuestas', m.proposed)}</Link>}</th>
         <td className="right"><Figure metric={m} onEvidence={onEvidence} /></td>
         <td className="right num" data-label={t('analisis.col_de')}>{fmtRatio(m)}{!!m.unknown && <span className="xs muted st-block">{t('analisis.sin_resultado', { n: fmtNumber(m.unknown) })}</span>}</td>
-        <td data-label={t('analisis.col_tasa')}>{m.rate && (m.rate.value === null ? <span className="xs muted">{m.rate.label}</span> : <><span className="num">{fmtNumber(m.rate.value)}</span> <span className="xs muted">{m.rate.label}</span></>)}</td>
+        <td data-label={t('analisis.col_tasa')}>{m.rate && (m.rate.value === null ? <span className="xs muted">{m.rate.label}</span> : <><span className="num">{fmtSeen(m.rate.value)}</span> <span className="xs muted">{m.rate.label}</span></>)}</td>
         <td className="right num" data-label={t('analisis.col_muestra')}>{fmtNumber(m.n)}</td>
         <td data-label={t('analisis.col_cobertura')}>{ratio !== null && <span className="st-cover" aria-hidden><i style={{ width: `${Math.min(100, ratio * 100)}%` }} /></span>}<span className="num xs muted">{fmtCoverage(m.coverage) ?? t('comun.no_disponible')}</span></td>
-        <td data-label={t('analisis.col_estado')}><MetricStatusTag status={m.status} title={m.reason} /></td>
+        <td data-label={t('analisis.col_estado')}><MetricStatusTag status={m.status} title={m.reason} />{more && more !== common && <span className="xs muted st-block">{more}</span>}</td>
       </tr>
       {open && <tr className="st-detail"><td colSpan={7} id={id}><Detail metric={m} card={card} criteria={criteria} onEvidence={onEvidence} /></td></tr>}
     </Fragment>
@@ -75,7 +76,7 @@ function Detail({ metric: m, card, criteria, onEvidence }: { metric: MetricValue
             <li key={b.key}>
               <span>{b.label}</span>
               <span className="st-bar" aria-hidden>{top > 0 && b.value !== null && <i style={{ width: `${(100 * b.value) / top}%` }} />}</span>
-              {b.event_ids?.length ? <button type="button" className="st-figure num" aria-label={t('analisis.ver_jugadas_de', { nombre: `${m.name}: ${b.label}`, valor: fmtFigure(b.value, m.unit), n: b.event_ids.length })} onClick={() => onEvidence({ title: `${m.name}: ${b.label.toLocaleLowerCase()}`, event_ids: b.event_ids })}>{fmtFigure(b.value, m.unit)}<CirclePlay size={13} aria-hidden /></button> : <span className="num">{fmtFigure(b.value, m.unit)}</span>}
+              {b.event_ids?.length ? <button type="button" className="st-figure num" aria-label={t('analisis.ver_jugadas_de', { nombre: `${m.name}: ${b.label}`, valor: fmtPart(b.value), n: b.event_ids.length })} onClick={() => onEvidence({ title: `${m.name}: ${b.label.toLocaleLowerCase()}`, event_ids: b.event_ids })}>{fmtPart(b.value)}<CirclePlay size={13} aria-hidden /></button> : <span className="num">{fmtPart(b.value)}</span>}
             </li>
           ))}</ul>
         )}
@@ -140,14 +141,24 @@ function Missing({ metrics, cards, open }: { metrics: MetricValue[]; cards: Map<
 
 /** Pocas cifras grandes, según la posición de la persona. */
 export function Highlights({ metrics, onEvidence }: { metrics: MetricValue[]; onEvidence: OpenEvidence }) {
-  return (
+  const known = metrics.filter(hasValue), common = commonText(known.map((m) => m.reason)), rate = commonText(known.flatMap((m) => m.rate?.label || [])), rated = known.some((m) => m.rate?.label === rate && m.rate?.value !== null)
+  return (<>
     <ul className="st-high">{metrics.map((m) => (
       <li key={m.id}>
         <span className="small muted">{m.name}</span>
         <Figure metric={m} onEvidence={onEvidence} big />
-        <span className="xs muted">{hasValue(m) ? fmtRatio(m) ?? (m.rate && m.rate.value !== null ? `${fmtNumber(m.rate.value)} ${m.rate.label}` : fmtCoverage(m.coverage)) : m.reason}</span>
+        <span className="xs muted">{hasValue(m) ? [fmtRatio(m), fmtRate(m.rate, rate)].filter(Boolean).join(' · ') || fmtCoverage(m.coverage) : m.reason}</span>
         <MetricStatusTag status={m.status} title={m.reason} />
+        {hasValue(m) && m.reason && m.reason !== common && <span className="xs muted">{m.reason}</span>}
       </li>
     ))}</ul>
-  )
+    <CommonReason metrics={known} text={common} />
+    {rate && <p className="small muted">{rated ? t('analisis.comparar_tasas', { texto: rate }) : rate}</p>}
+  </>)
+}
+
+/** Lo que les falta a casi todas las cifras de al lado, dicho una sola vez y con la misma marca que llevan ellas. */
+function CommonReason({ metrics, text }: { metrics: MetricValue[]; text: string | null }) {
+  const from = text && metrics.find((m) => m.reason?.endsWith(text))
+  return from ? <p className="small muted st-common"><MetricStatusTag status={from.status} /> {text}</p> : null
 }

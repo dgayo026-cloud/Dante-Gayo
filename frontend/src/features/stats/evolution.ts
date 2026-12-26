@@ -1,7 +1,7 @@
 /** De la ficha del jugador a una línea por métrica. No une lo que no se puede comparar ni rellena lo que falta. */
 import type { Id, MatchFormat, MetricValue, PlayerProfile } from '@/api/types'
-import { fmtNumber, t } from '@/i18n'
-import { fmtRatio, hasValue } from './value'
+import { t } from '@/i18n'
+import { fmtRatio, fmtSeen, hasValue } from './value'
 
 export interface EvoPoint { match_id: Id; title: string; date: string | null; format: MatchFormat; value: number | null; /** De cuánto sale: «18 de 24», «7 en 62 min». */ base: string; reason: string | null; metric: MetricValue | null }
 export interface Evolution { id: string; name: string; unit: string; points: EvoPoint[]; /** Los recuentos solo se comparan por minuto; sin tasa en todos, se enseñan sueltos. */ joinable: boolean }
@@ -21,7 +21,7 @@ export function evolutionOf(matches: PlayerProfile['matches'], id: string): Evol
       return {
         match_id: match.id, title: match.title, date: match.date, format: match.format, metric: m, reason: m?.reason ?? null,
         value: !has ? null : byRate ? m.rate!.value : m.value,
-        base: !has ? '' : percent ? fmtRatio(m) ?? '' : m.coverage.observed_min === null ? '' : t('analisis.evo_base', { n: fmtNumber(m.value!), min: fmtNumber(m.coverage.observed_min, 0) }),
+        base: !has ? '' : percent ? fmtRatio(m) ?? '' : m.coverage.observed_min === null ? '' : t('analisis.evo_base', { n: fmtSeen(m.value!), min: fmtSeen(m.coverage.observed_min, 0) }),
       }
     }),
   }

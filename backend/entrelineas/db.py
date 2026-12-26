@@ -40,6 +40,7 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA secure_delete = ON")   # borrar un nombre o una nota es borrarlo también del archivo
     return conn
 
 
@@ -52,10 +53,11 @@ def tx(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield conn
+        conn.execute("COMMIT")
     except BaseException:
-        conn.execute("ROLLBACK")
+        if conn.in_transaction:     # con el disco lleno, SQLite ya la ha deshecho por su cuenta
+            conn.execute("ROLLBACK")
         raise
-    conn.execute("COMMIT")
 
 
 # ── Migraciones ──────────────────────────────────────────────────────────────────────────────

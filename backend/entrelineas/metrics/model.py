@@ -28,7 +28,6 @@ class Result:
 
     value: float | None
     events: list[Row] = field(default_factory=list)     # muestra que respalda el valor
-    units: list[Row] | None = None                      # una acción por unidad contada, si varias etiquetas forman una sola
     n: int | None = None                                # tamaño de muestra si no son eventos
     numerator: float | None = None
     denominator: float | None = None
@@ -42,11 +41,7 @@ class Result:
 
     @property
     def size(self) -> int:
-        return self.n if self.n is not None else len(self.counted)
-
-    @property
-    def counted(self) -> list[Row]:
-        return self.events if self.units is None else self.units
+        return self.n if self.n is not None else len(self.events)
 
 
 Compute = Callable[[Scope], Result]
@@ -72,7 +67,9 @@ class Metric:
     formats: tuple[str, ...] = FORMATS
     higher_is_better: bool | None = None
     subjects: tuple[str, ...] = EVERYONE
-    rate: bool = False                      # admite tasa por 90 o equivalente
+    rate: bool = False                      # admite tasa: por 90 o equivalente, o por minuto si mide su propio tiempo
+    grows: bool = False                     # sin tasa, pero con más minutos sale más: no se compara entre tiempos distintos
+    goals: str | None = None                # 'own' o 'rival': de quién cuenta goles, para contrastarla con el resultado guardado
     select: Select | None = None            # qué propuestas entrarían en el recuento
     pool: Select | None = None              # acciones candidatas, antes de clasificarlas; por defecto, las de las familias de `needs`
     version: str = "1"

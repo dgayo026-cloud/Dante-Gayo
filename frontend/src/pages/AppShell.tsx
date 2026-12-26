@@ -1,23 +1,27 @@
-import { BarChart3, Film, GitCompareArrows, Settings, Shield, UserRound } from 'lucide-react'
-import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router'
+import { Film, GitCompareArrows, ListVideo, Settings, Shield, UserRound } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { Link, NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router'
 import { useMatch } from '@/api/queries'
 import type { MatchDetail } from '@/api/types'
+import { useAnnounceProposals } from '@/features/jobs/Proposals'
 import { t } from '@/i18n'
 import { Empty, ErrorBox, Loading } from '@/ui'
+import { ErrorBoundary } from '@/ui/ErrorBoundary'
 
 export function AppShell() {
+  const { pathname } = useLocation()
   return (
     <div className="shell">
       <nav className="rail" aria-label={t('comun.app')}>
         <Link to="/" className="brand" aria-label={t('comun.app')}><img src="/icono.svg" width={32} height={32} alt="" /></Link>
-        <NavLink to="/" end><BarChart3 size={20} aria-hidden />{t('comun.nav_partidos')}</NavLink>
+        <NavLink to="/" end><ListVideo size={20} aria-hidden />{t('comun.nav_partidos')}</NavLink>
         <NavLink to="/jugadores"><UserRound size={20} aria-hidden />{t('comun.nav_jugadores')}</NavLink>
         <NavLink to="/equipos"><Shield size={20} aria-hidden />{t('comun.nav_equipos')}</NavLink>
         <NavLink to="/comparar"><GitCompareArrows size={20} aria-hidden />{t('comun.nav_comparar')}</NavLink>
         <NavLink to="/clips"><Film size={20} aria-hidden />{t('comun.nav_colecciones')}</NavLink>
         <NavLink to="/ajustes" className="end"><Settings size={20} aria-hidden />{t('comun.nav_ajustes')}</NavLink>
       </nav>
-      <main className="main"><Outlet /></main>
+      <main className="main"><ErrorBoundary resetKey={pathname}><Outlet /></ErrorBoundary></main>
     </div>
   )
 }
@@ -29,18 +33,22 @@ const TABS = [
 
 /** Carga el partido una vez y lo entrega a sus pantallas con useMatchContext(). */
 export function MatchLayout() {
-  const { matchId = '' } = useParams()
+  const { matchId = '' } = useParams(), { pathname } = useLocation()
   const q = useMatch(matchId)
+  const nav = useRef<HTMLElement>(null)
+  useAnnounceProposals(q.data)
+  // En una pantalla estrecha no caben todas: la actual, siempre a la vista.
+  useEffect(() => { void nav.current?.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' }) }, [pathname, q.isSuccess])
   if (q.isPending) return <div className="page"><Loading height={240} /></div>
   if (q.isError) return <div className="page"><ErrorBox error={q.error} onRetry={() => void q.refetch()} /></div>
   const m = q.data
   return (
     <div className="match-view">
       <header className="match-bar">
-        <strong className="truncate" title={m.title} style={{ maxWidth: 280 }}>{m.title}</strong>
-        <nav aria-label={m.title}>{TABS.map(([to, key]) => <NavLink key={to} to={to}>{t(key)}{to === 'revision' && m.n_open_reviews > 0 && <span className="num"> · {m.n_open_reviews}</span>}</NavLink>)}</nav>
+        <strong className="truncate" title={m.title}>{m.title}</strong>
+        <nav ref={nav} aria-label={m.title}>{TABS.map(([to, key]) => <NavLink key={to} to={to}>{t(key)}{to === 'revision' && m.n_open_reviews > 0 && <span className="num"> · {m.n_open_reviews}</span>}</NavLink>)}</nav>
       </header>
-      <div className="content"><Outlet context={m} /></div>
+      <div className="content"><ErrorBoundary resetKey={pathname}><Outlet context={m} /></ErrorBoundary></div>
     </div>
   )
 }

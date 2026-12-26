@@ -105,21 +105,21 @@ def canvas(shots: list[Shot]) -> tuple[int, int]:
 def _add(out: _Writer, shot: Shot, size: tuple[int, int], work: Path, report: Callable[[float], None],
          check: ffmpeg.Check | None, notes: list[str]) -> dict[str, Any]:
     step = min(0.1, index.frame_step(shot.times))
-    if shot.card:
-        image, n = draw.card(*size, shot.card), max(1, round(CARD_S / step))
-        for i in range(n):
-            out.picture(image, out.end + i * step)
-        out.advance(n * step, n)
-
     master = work / "clip.mov"
     made = clip.cut(shot.src, master, shot.t_start, shot.t_end, shot.asset, audio=shot.sound, times=shot.times, master=True,
                     on_progress=lambda f: report(0.3 * f), check=check)
-    first, base = made["first_t"], out.end
     i, j = index.between(shot.times, shot.t_start, shot.t_end)
     artist = _Artist(shot, size, shot.times[i:j], notes)
     holds = _holds(shot, shot.times[i:j])
     shift = 0.0
     with av.open(str(master)) as file:
+        out.colour(file.streams.video[0].codec_context)
+        if shot.card:
+            image, n = draw.card(*size, shot.card), max(1, round(CARD_S / step))
+            for k in range(n):
+                out.picture(image, out.end + k * step)
+            out.advance(n * step, n)
+        first, base = made["first_t"], out.end
         for frame in file.decode():
             if check:
                 check()
@@ -198,10 +198,13 @@ class _Artist:
         return _fit(image, self.size)
 
 
-def _matrix(frame: av.VideoFrame) -> Colorspace:
+MATRICES = {1: Colorspace.ITU709, 5: Colorspace.ITU601, 6: Colorspace.ITU601, 9: Colorspace.BT2020}
+UNDECLARED = 2
+
+
+def _matrix(image: av.VideoFrame | av.VideoCodecContext) -> Colorspace:
     """Matriz de color con la que leer la imagen. Si el archivo no la declara, la que supondría un reproductor."""
-    declared = {1: Colorspace.ITU709, 5: Colorspace.ITU601, 6: Colorspace.ITU601}.get(int(frame.colorspace))
-    return declared or (Colorspace.ITU709 if frame.height > 576 else Colorspace.ITU601)
+    return MATRICES.get(int(image.colorspace)) or (Colorspace.ITU709 if image.height > 576 else Colorspace.ITU601)
 
 
 def _fit(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:
@@ -301,8 +304,8 @@ class _Writer:
         self._video = self._file.add_stream("libx264", rate=30, options={"preset": "fast", "crf": "19", "bf": "0"})
         codec = self._video.codec_context
         codec.width, codec.height, codec.pix_fmt, codec.time_base = *size, "yuv420p", Fraction(1, TICKS)
-        codec.colorspace = codec.color_primaries = codec.color_trc = 1  # BT.709
         codec.color_range = ColorRange.MPEG
+        self._matrix: Colorspace | None = None
         self._audio = self._file.add_stream("aac", rate=RATE, layout="stereo") if sound else None
 
     def __enter__(self) -> _Writer:
@@ -319,12 +322,21 @@ class _Writer:
         finally:
             self._file.close()
 
+    def colour(self, original: av.VideoCodecContext) -> None:
+        """Se etiqueta como el primer clip y se convierte a su matriz: dibujar encima no puede cambiar los colores."""
+        if self._matrix is None:
+            codec, self._matrix, declared = self._video.codec_context, _matrix(original), int(original.colorspace)
+            codec.color_primaries, codec.color_trc = original.color_primaries, original.color_trc
+            # Lo no declarado sigue sin declarar mientras el reproductor vaya a suponer lo mismo con la medida de salida.
+            guess = declared == UNDECLARED and (codec.height > 576) == (original.height > 576)
+            codec.colorspace = declared if declared in MATRICES or guess else int(self._matrix)
+
     def advance(self, seconds: float, expected: int) -> None:
         self.end += seconds
         self.expected += expected
 
     def picture(self, image: np.ndarray, t: float) -> None:
-        frame = av.VideoFrame.from_ndarray(image, "rgb24").reformat(format="yuv420p", dst_colorspace=Colorspace.ITU709, dst_color_range=ColorRange.MPEG)
+        frame = av.VideoFrame.from_ndarray(image, "rgb24").reformat(format="yuv420p", dst_colorspace=self._matrix, dst_color_range=ColorRange.MPEG)
         frame.pts, frame.time_base = round(t * TICKS), Fraction(1, TICKS)
         self.ticks.append(frame.pts)
         self._file.mux(self._video.encode(frame))

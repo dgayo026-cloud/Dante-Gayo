@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { FileDown, Pencil, Printer, RefreshCw, Trash2 } from 'lucide-react'
+import { Download, FileDown, Pencil, Printer, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { api } from '@/api/client'
@@ -15,6 +15,9 @@ import { ReportBody } from '@/features/reports/ReportBody'
 import '@/features/reports/reports.css'
 import { t } from '@/i18n'
 import { Button, ErrorBox, Input, Loading, Modal, Notice, Select, toast, toastError } from '@/ui'
+
+/** Igual que pulsar el enlace de descarga, desde el botón de un aviso. */
+function download(url: string) { const a = document.createElement('a'); a.href = url; a.download = ''; a.click() }
 
 export function Component() {
   const { reportId = '' } = useParams()
@@ -42,8 +45,9 @@ function ReportView({ report }: { report: Report }) {
   const again = useAction(() => api.recalcReport(report.id), {
     onSuccess: (r) => { put(r); if (r.id !== report.id) { toast(t('informes.version_nueva', { n: r.version })); void go(`/informes/${r.id}`) } else toast(t('informes.recalculado')) },
   })
-  const send = useAction(() => api.exportReport(report.id), { onSuccess: () => { refresh(['exports'], ['report'], ['reports']); toast(t('informes.informe_exportado')) } })
+  const send = useAction(() => api.exportReport(report.id), { onSuccess: (item) => { refresh(['exports'], ['report'], ['reports']); toast(t('informes.informe_exportado'), item.url ? { action: { label: t('comun.descargar'), run: () => download(item.url!) } } : {}) } })
   const remove = useAction(() => api.deleteReport(report.id), { onSuccess: () => { refresh(['reports']); void go(report.match_ids[0] ? `/partido/${report.match_ids[0]}/informes` : '/') } })
+  const file = exports.find((e) => e.status === 'done' && e.url)
   const last = Math.max(report.version, ...report.versions.map((v) => v.version))
 
   return (
@@ -55,6 +59,7 @@ function ReportView({ report }: { report: Report }) {
           <Button pressed={editing} icon={<Pencil size={16} />} onClick={() => setEditing(!editing)}>{t(editing ? 'informes.terminar_edicion' : 'comun.editar')}</Button>
           <Button icon={<Printer size={16} />} onClick={() => window.print()}>{t('informes.imprimir')}</Button>
           <Button variant="primary" icon={<FileDown size={16} />} busy={send.isPending} onClick={() => send.mutate()}>{t('comun.exportar')}</Button>
+          {file && <a className="btn ghost" href={file.url!} download title={t('informes.exp_descargar', { x: file.title })}><Download size={16} aria-hidden />{t('informes.ultimo_exportado')}{file.stale && <span className="xs muted"> · {t('informes.exp_vieja')}</span>}</a>}
           <Button variant="ghost" icon={<Trash2 size={16} />} aria-label={t('informes.borrar_informe')} title={t('informes.borrar_informe')} onClick={() => setConfirm(true)} />
         </div>
         {editing ? <Input className="rp-title" aria-label={t('informes.titulo')} value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} onBlur={() => { if (title.trim() && title !== report.title) save.mutate({ title: title.trim() }); else setTitle(report.title) }} /> : <h1>{report.title}</h1>}

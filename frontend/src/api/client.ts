@@ -69,6 +69,8 @@ export const api = {
   hardware: () => http<T.Hardware>('GET', `/meta/hardware`),
   backups: () => http<T.Backup[]>('GET', `/backups`),
   createBackup: (include_video: boolean) => http<T.Backup>('POST', `/backups`, { include_video }),
+  /** La misma copia como trabajo (`kind: 'backup'`): se sigue y se cancela en /jobs, y al terminar `result` es el Backup. */
+  startBackup: (include_video: boolean) => http<T.Job>('POST', `/backups`, { include_video, background: true }),
   job: (id: T.Id) => http<T.Job>('GET', `/jobs/${id}`),
   jobs: (q: { match_id?: T.Id; status?: string[]; limit?: number } = {}) => http<T.Job[]>('GET', `/jobs`, undefined, q),
   cancelJob: (id: T.Id) => http<T.Job>('POST', `/jobs/${id}/cancel`),
@@ -190,7 +192,7 @@ export const api = {
   compare: (b: { columns: { label: string; query: T.MetricQuery }[]; metric_ids?: string[] }) => http<T.CompareResult>('POST', `/metrics/compare`, b),
   playerProfile: (playerId: T.Id, q: { match_id?: T.Id[] } = {}) => http<T.PlayerProfile>('GET', `/players/${playerId}/profile`, undefined, q),
   // Descarga directa: POST no sirve para un enlace, así que GET /matches/{id}/stats.csv?player_id=&team_id=
-  statsCsvUrl: (matchId: T.Id, q: { player_id?: T.Id; team_id?: T.Id; period_ids?: T.Id[] } = {}) => `/api/matches/${matchId}/stats.csv${qs(q)}`,
+  statsCsvUrl: (matchId: T.Id, q: { player_id?: T.Id; team_id?: T.Id; period_ids?: T.Id[]; zone?: string; phase?: string; score_state?: string; pressure?: string } = {}) => `/api/matches/${matchId}/stats.csv${qs(q)}`,
 
   // ── Clips y exportación (api/clips.py) ──
   clips: (q: { match_id?: T.Id; project_id?: T.Id; favorite?: boolean; player_id?: T.Id; event_id?: T.Id; ids?: T.Id[] }) => http<T.Clip[]>('GET', `/clips`, undefined, q),

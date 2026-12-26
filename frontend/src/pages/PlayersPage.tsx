@@ -8,6 +8,7 @@ import type { Player } from '@/api/types'
 import '@/features/library/library.css'
 import { Kit } from '@/features/library/ColorField'
 import { DeletePersonDialog, PlayerDialog } from '@/features/library/PeopleDialogs'
+import { positionText } from '@/features/stats/value'
 import { t, tn } from '@/i18n'
 import { Button, Chip, Empty, ErrorBox, Input, Loading, Select, toast } from '@/ui'
 
@@ -45,7 +46,7 @@ export function Component() {
                         <td className="right num">{p.default_number ?? '–'}</td>
                         <td><span className="row wrap"><Link to={`/jugadores/${p.id}`}><strong>{p.name}</strong></Link>{p.is_me && <Chip>{t('biblioteca.soy_yo')}</Chip>}</span></td>
                         <td>{p.team_id ? <span className="row">{own && <Kit primary={own.color_primary} secondary={own.color_secondary} />}{p.team_name ?? own?.name}</span> : <span className="muted">{t('biblioteca.sin_equipo')}</span>}</td>
-                        <td className="lib-optional">{p.position_label || (p.role ? t(`biblioteca.rol_${p.role}`) : <span className="muted">{t('biblioteca.sin_indicar')}</span>)}</td>
+                        <td className="lib-optional">{positionText(p) ?? <span className="muted">{t('biblioteca.sin_indicar')}</span>}</td>
                         <td className="right num lib-optional">{p.n_matches ?? '–'}</td>
                         <td><span className="row lib-row-actions">
                           {!p.is_me && <Button size="sm" variant="ghost" className="lib-optional" busy={setMe.isPending && setMe.variables?.id === p.id} onClick={() => setMe.mutate(p)}>{t('biblioteca.soy_yo_marcar')}</Button>}

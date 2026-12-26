@@ -59,10 +59,12 @@ def _usable(part: MatchScope) -> PeriodTime:
 
 
 def player_points(part: MatchScope) -> Points:
-    """Posiciones calibradas del jugador en la ventana de la consulta. Sin sentido de ataque marcado no entran."""
+    """Posiciones calibradas del jugador en la ventana de la consulta. Sin sentido de ataque marcado no entran.
+
+    Cada muestra representa el tiempo hasta la siguiente, y nunca más allá de sus minutos calibrados: el mapa y la exposición suman lo mismo."""
     from ..vision import paths
 
-    area, used = _usable(part), {}
+    area, used = pt_and(_usable(part), (part.seen or {}).get("calibrated", {})), {}
     cols: list[tuple] = []
     max_gap = part.criteria["track_max_gap_s"] + 1 / POSITION_HZ
     for asset_id in part.calibrated_assets:
@@ -73,10 +75,13 @@ def player_points(part: MatchScope) -> Points:
         period, clock = _to_period(part, asset_id, t)
         step = np.r_[np.diff(t), 0.0]
         step[step > max_gap] = 0.0
+        for pid in {*period} - {""}:
+            here = period == pid
+            step[here] = _inside(clock[here], step[here], intervals.subtract(area.get(pid, []), used.get(pid, [])))
         seen: PeriodTime = {}
         for p, pid, s, w in zip(found, period, clock, step, strict=True):
             right = part.tl.attacks_right(part.team_id, pid) if pid else None
-            if right is None or w <= 0 or not intervals.contains(area.get(pid, []), s) or intervals.contains(used.get(pid, []), s):
+            if right is None or w <= 0:
                 continue
             x, y = geometry.to_attack(p["x"], p["y"], *part.dims, right)
             cols.append((pid, s, min(max(x / part.dims[0], 0.0), 1.0), min(max(y / part.dims[1], 0.0), 1.0), w))
@@ -84,6 +89,15 @@ def player_points(part: MatchScope) -> Points:
         used = pt_union([used, seen])
     a = list(zip(*cols, strict=True)) if cols else [[]] * 5
     return Points(np.array(a[0], dtype=object), *(np.array(c, dtype=float) for c in a[1:]))
+
+
+def _inside(t: np.ndarray, step: np.ndarray, spans: list[intervals.Interval]) -> np.ndarray:
+    """Parte de [t, t + step) dentro del tramo en que empieza cada muestra. 0 si empieza fuera."""
+    if not spans:
+        return np.zeros(len(t))
+    starts, ends = np.array(spans).T
+    i = np.searchsorted(starts, t + intervals.EPS, side="right") - 1
+    return np.where(i >= 0, np.clip(np.minimum(step, ends[i] - t), 0.0, None), 0.0)
 
 
 def _duration(part: MatchScope, asset_id: str) -> float:

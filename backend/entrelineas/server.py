@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import errno
+import http.client
+import json
 import logging
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -12,6 +17,8 @@ import uvicorn
 
 from . import db
 from .config import get_settings
+from .errors import AppError
+from .jobs import core
 from .jobs.core import LANES
 
 log = logging.getLogger("entrelineas")
@@ -25,7 +32,9 @@ def prepare() -> list[str]:
         if settings.db_path.stat().st_size and 0 < db.schema_version(conn) < db.available_migrations()[-1][0]:
             from . import backup
             log.info("copia previa a la migración: %s", backup.snapshot_db("antes-de-migrar"))
-        return db.migrate(conn)
+        applied = db.migrate(conn)
+        core.sweep(conn, settings)
+        return applied
     finally:
         conn.close()
 
@@ -62,17 +71,69 @@ class Workers:
                 proc.kill()
 
 
+class Server(uvicorn.Server):
+    """Avisa a los procesos en cuanto se pide cerrar: Ctrl+C les llega a la vez, y que acaben entonces no es que se hayan caído."""
+
+    def __init__(self, config: uvicorn.Config, stopping: threading.Event):
+        super().__init__(config)
+        self.stopping = stopping
+
+    def handle_exit(self, sig, frame) -> None:
+        self.stopping.set()
+        super().handle_exit(sig, frame)
+
+
+class _HideCanceled(logging.Filter):
+    """Cerrar con el navegador abierto corta sus peticiones: no es un error que haya que contar."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        text = record.getMessage()
+        canceled = record.exc_info and isinstance(record.exc_info[1], asyncio.CancelledError)
+        return not (canceled or "CancelledError" in text or "timeout graceful shutdown exceeded" in text)
+
+
+def check_port(host: str, port: int) -> None:
+    """Se mira antes de migrar y de lanzar procesos: abrirla dos veces no puede tocar nada."""
+    try:
+        family, kind, proto, _, address = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)[0]
+        with socket.socket(family, kind, proto) as s:
+            if os.name == "posix":
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(address)
+    except (OSError, OverflowError) as exc:
+        if getattr(exc, "errno", None) != errno.EADDRINUSE:
+            raise AppError("direccion_no_valida", f"No se puede abrir la aplicación en {host}:{port}. Prueba con otro puerto: uv run entrelineas serve --port 8766") from exc
+        if _is_us(host, port):
+            raise AppError("ya_abierta", f"Entre Líneas ya está abierta en http://{host}:{port}. Ábrela en el navegador.") from exc
+        raise AppError("puerto_ocupado", f"Otro programa está usando el puerto {port}. Abre Entre Líneas en otro: uv run entrelineas serve --port {port + 1}") from exc
+
+
+def _is_us(host: str, port: int) -> bool:
+    link = http.client.HTTPConnection(host, port, timeout=2)
+    try:
+        link.request("GET", "/api/health")
+        return "workers" in json.loads(link.getresponse().read(100_000))
+    except (OSError, ValueError, TypeError, http.client.HTTPException):
+        return False
+    finally:
+        link.close()
+
+
 def serve(host: str | None = None, port: int | None = None, with_worker: bool = True) -> int:
     settings = get_settings()
+    h, p = host or settings.host, port or settings.port
+    check_port(h, p)
     for name in prepare():
         log.info("migración aplicada: %s", name)
     workers = Workers() if with_worker else None
     if workers:
         workers.start()
-    h, p = host or settings.host, port or settings.port
     print(f"\n  Entre Líneas · http://{h}:{p}\n  Datos en {settings.data_dir}\n", flush=True)
     try:
-        uvicorn.run("entrelineas.api.app:create_app", factory=True, host=h, port=p, log_level="warning", access_log=False)
+        # Un vídeo abierto en el navegador mantiene su conexión: se le dan unos segundos y se cierra igual.
+        config = uvicorn.Config("entrelineas.api.app:create_app", factory=True, host=h, port=p, log_level="warning", access_log=False, timeout_graceful_shutdown=3)
+        logging.getLogger("uvicorn.error").addFilter(_HideCanceled())
+        Server(config, workers.stop_event if workers else threading.Event()).run()
     finally:
         if workers:
             workers.stop()

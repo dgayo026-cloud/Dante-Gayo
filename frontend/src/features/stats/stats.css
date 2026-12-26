@@ -22,6 +22,7 @@
 .st-high { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); border-block: 1px solid var(--line); }
 .st-high li { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 16px; border-left: 1px solid var(--line); min-width: 0; }
 .st-high li:first-child { border-left: 0; padding-left: 0; }
+.st-common { display: flex; align-items: center; gap: 8px; }
 .st-high .status { margin-top: auto; padding-top: 4px; font-size: var(--t-xs); }
 .st-big { font-size: 2.125rem; font-weight: 600; line-height: 1.1; font-variant-numeric: proportional-nums; }
 .st-figure { display: inline-flex; align-items: baseline; gap: 5px; border: 0; background: none; padding: 0; }
@@ -68,7 +69,7 @@ button.st-figure:hover { text-decoration: underline; text-decoration-color: var(
 
 /* Evolución por partido */
 .evos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: var(--sp-5); }
-.evo { margin: 0; min-width: 0; } .evo figcaption { margin-bottom: 18px; } .evo-scroll { overflow-x: auto; padding-top: 14px; margin-top: -14px; }
+.evo { margin: 0; min-width: 0; } .evo figcaption { margin-bottom: 18px; } .evo-scroll { overflow-x: auto; padding-top: 26px; margin-top: -14px; } /* El margen de arriba es lo que ocupa la cifra de un punto en el tope del eje. */
 .evo-plot { position: relative; height: 130px; margin-left: 30px; } .evo-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .evo-grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); } .evo-grid i { position: absolute; right: calc(100% + 6px); top: -0.75em; font-style: normal; }
 .evo-point { position: absolute; width: 32px; height: 32px; transform: translate(-50%, -50%); display: grid; place-items: center; border: 0; background: none; padding: 0; border-radius: 50%; cursor: pointer; } .evo-point:disabled { cursor: default; }
@@ -83,11 +84,16 @@ button.st-figure:hover { text-decoration: underline; text-decoration-color: var(
 .tm-matches a { display: grid; grid-template-columns: 96px minmax(0, 1fr) 110px 80px 100px; align-items: center; gap: var(--sp-3); min-height: 42px; padding: 4px 8px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; } .tm-matches a:hover, .tm-squad a:hover { background: var(--panel); } .tm-matches a > :nth-child(n + 3) { text-align: right; }
 .tm-squad { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); column-gap: var(--sp-5); } .tm-squad a { display: grid; grid-template-columns: 30px minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 8px; min-height: 40px; padding: 3px 6px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; } .tm-n { font-weight: 600; text-align: right; }
 
+/* Elegir partidos: la lista se abre en el sitio, sin tapar nada */
+.st-pick > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; } .st-pick > summary::after { content: ''; flex: none; margin-left: auto; width: 7px; height: 7px; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); } .st-pick > summary::-webkit-details-marker { display: none; } .st-pick > summary[data-on] { border-color: var(--accent); background: var(--accent-soft); }
+.st-pick-list { display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-md); font-size: var(--t-sm); } .st-pick-list .check input { flex: none; } .pl-filters { align-items: flex-start; } .pl-filters > .btn { min-height: 34px; } .pl-filters .st-pick { width: 260px; } .pl-filters .st-pick > .input { max-width: none; }
+
 /* Comparador */
-.cmp-cols { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-3); } .cmp-cols > .btn { margin-top: 20px; } .cmp-col { display: flex; flex-direction: column; gap: 6px; width: 220px; margin: 0; padding: 0; border: 0; } .cmp-col .input { min-height: 36px; font-size: var(--t-sm); }
+.cmp-cols { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-3); } .cmp-cols > .btn { margin-top: 20px; } .cmp-col { display: flex; flex-direction: column; gap: 6px; width: 220px; min-width: 0; margin: 0; padding: 0; border: 0; } .cmp-col .input { min-height: 36px; font-size: var(--t-sm); }
 .cmp-scroll { overflow: auto; max-height: calc(100vh - 150px); border: 1px solid var(--line); border-radius: var(--r-md); }
 .cmp { border-collapse: separate; border-spacing: 0; } .cmp th, .cmp td { vertical-align: top; padding: 7px 12px; border-bottom: 1px solid var(--line); } .cmp thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); min-width: 170px; } .cmp thead th > * { display: block; } .cmp thead strong { color: var(--ink); font-size: var(--t-sm); }
 .cmp tbody th[scope='row'], .cmp thead th:first-child { position: sticky; left: 0; background: var(--panel); font-weight: 500; min-width: 180px; } .cmp thead th:first-child { z-index: 3; } .cmp tbody th[scope='row'] { z-index: 1; color: var(--ink); background: var(--bg); }
+.cmp-more > .input { width: 100%; margin-top: 6px; } .cmp-more .input[data-on] { border-color: var(--accent); background: var(--accent-soft); } .cmp-more summary { cursor: pointer; color: var(--ink-2); padding: 4px 0; } .cmp-flat { align-self: flex-start; }
 .cmp td > .xs, .cmp td > .status { display: flex; } .cmp td > .xs { max-width: 340px; } .cmp-top { display: flex; align-items: center; gap: 12px; } .cmp-area th { background: var(--panel-2); color: var(--ink-2); font-size: var(--t-xs); padding-block: 5px; } .cmp-no .st-num { color: var(--ink-2); font-weight: 500; } .cmp-note { min-width: 210px; }
 @media (max-width: 760px) {
   .pl-history thead { display: none; } .pl-history, .pl-history tbody { display: block; } .pl-history tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 10px; padding-block: 10px; border-bottom: 1px solid var(--line); } .pl-history td { border: 0; padding: 0; text-align: left; } .pl-history td:nth-child(-n + 4) { grid-column: 1 / -1; }

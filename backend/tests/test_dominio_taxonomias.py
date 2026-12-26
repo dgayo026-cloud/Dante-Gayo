@@ -51,7 +51,26 @@ def test_editar_crea_version_y_lo_antiguo_sigue_legible(client, conn, m):
     assert client.post(f"/api/matches/{mid}/events", json={"type": "custom:rondo", "t": 300.0}).status_code == 422, "un tipo retirado no se usa en eventos nuevos"
 
     listed = client.get("/api/taxonomies", params={"project_id": m.project_id}).json()
-    assert [(x["name"], x["version"]) for x in listed] == [("Fútbol", 1), ("Entreno", 3)], "las versiones anteriores no ensucian la lista"
+    assert [(x["name"], x["version"]) for x in listed] == [("Fútbol", 2), ("Entreno", 3)], "las versiones anteriores no ensucian la lista"
+
+
+def test_lo_que_no_se_ve_no_es_lo_mismo_que_sin_contestar(client, conn, m):
+    url = f"/api/matches/{m.match['id']}/events"
+    seen = {"turned": "unknown", "between_lines": False, "behind_defence": True}
+    e = client.post(url, json={"type": "reception", "t": 100.0, "attrs": seen}).json()
+    assert e["attrs"] == seen and client.post(url, json={"type": "pass", "t": 101.0, "attrs": {"behind_defence": True}}).status_code == 201
+    r = client.post(url, json={"type": "pass", "t": 102.0, "attrs": {"vertical": "unknown"}})
+    assert r.status_code == 422 and "solo admite sí o no" in r.json()["error"]["message"], "los demás siguen siendo de sí o no"
+    text = "tipo;t;attrs.turned;attrs.behind_defence\nRecepción;200;No se ve;sí\nRecepción;210;;no\n"
+    client.post(f"{url}/import", json={"format": "csv", "content": text})
+    assert [x["attrs"] for x in events.load(conn, match_ids=[m.match["id"]], filters={"source": ["import"]})] == [{"turned": "unknown", "behind_defence": True}, {"behind_defence": False}]
+
+
+def test_lo_etiquetado_con_la_version_anterior_de_la_base_sigue_valiendo(conn, m):
+    e = events.create(conn, m.match["id"], {"type": "reception", "t": 100.0, "attrs": {"turned": True}})
+    db.update(conn, "events", e["id"], {"taxonomy_version": 1})
+    edited = events.update(conn, e["id"], {"attrs": {"behind_defence": True}, "notes": "x"})
+    assert edited["type_label"] == "Recepción" and edited["attrs"] == {"turned": True, "behind_defence": True}
 
 
 def test_renombrar_o_archivar_no_crea_version(client, conn, m):

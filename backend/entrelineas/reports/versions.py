@@ -34,11 +34,33 @@ def view(conn: sqlite3.Connection, row: db.Row) -> dict[str, Any]:
 def is_stale(conn: sqlite3.Connection, row: db.Row) -> bool:
     """¿Han cambiado los datos, los criterios o los patrones con los que se calculó?"""
     revisions = _revisions(conn, row["match_ids"])
-    if revisions != row["source_revisions"]:
+    if revisions != row["source_revisions"] and _fingerprint(conn, row["match_ids"]) != row["params"].get("source_data"):
         return True
     if criteria.for_project(conn, row["project_id"])["version"] != row["content"]["criteria_version"]:
         return True
     return row["kind"] == "rival" and row["params"].get("source_patterns") != patterns.fingerprint(conn, row["team_id"])
+
+
+# De dónde salen las cifras y las frases. La revisión del partido sube también con lo que no las mueve: un dibujo, una nota, un asunto aplazado.
+_SOURCES = ("matches", "video_assets", "periods", "segments", "participations", "events", "review_coverage", "control_intervals", "sequences", "identity_links",
+            "calibrations", "analysis_runs", "tracks")
+_APART = {"notes", "revision", "review_state", "created_at", "updated_at"}
+_ASSET = ("id", "ord", "origin", "duration_s", "usable_until_s", "sync_ref_asset_id", "sync_offset_s", "sync_drift")     # lo demás es del archivo, no del partido
+
+
+def _fingerprint(conn: sqlite3.Connection, match_ids: list[str]) -> dict[str, str]:
+    """Huella por partido de los datos que lee un informe. Solo se compara si la revisión ha cambiado."""
+    def table(name: str, where: str, value: str) -> bytes:
+        columns = _ASSET if name == "video_assets" else [r["name"] for r in conn.execute(f"PRAGMA table_info({name})") if r["name"] not in _APART]
+        return "\n".join(r["row"] for r in conn.execute(f"SELECT json_array({', '.join(columns)}) AS row FROM {name} WHERE {where} ORDER BY id", (value,))).encode()
+
+    out = {}
+    apart = {"matches": "id=?1", "teams": "id IN (SELECT home_team_id FROM matches WHERE id=?1 UNION SELECT away_team_id FROM matches WHERE id=?1)",
+             "players": "id IN (SELECT player_id FROM participations WHERE match_id=?1)"}
+    for m in match_ids:
+        if db.find(conn, "matches", m):
+            out[m] = hashlib.sha256(b"\0".join(table(name, apart.get(name, "match_id=?1"), m) for name in (*_SOURCES, "teams", "players"))).hexdigest()
+    return out
 
 
 def _revisions(conn: sqlite3.Connection, match_ids: list[str]) -> dict[str, int]:
@@ -96,7 +118,7 @@ def _only(values: set[str | None]) -> str | None:
 
 def _calculate(conn: sqlite3.Connection, row: db.Row) -> db.Row:
     """Columnas que dependen de los datos actuales."""
-    params = {k: v for k, v in row["params"].items() if k not in ("source_patterns", "review_edits")}
+    params = {k: v for k, v in row["params"].items() if k not in ("source_patterns", "review_edits")} | {"source_data": _fingerprint(conn, row["match_ids"])}
     if row["kind"] == "rival":
         params["source_patterns"] = patterns.fingerprint(conn, row["team_id"])
     return {"content": build.build(conn, row["kind"], row["match_ids"], row["player_id"], row["team_id"]),

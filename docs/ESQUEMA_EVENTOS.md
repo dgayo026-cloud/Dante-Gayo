@@ -31,13 +31,13 @@ Recepción;2ª parte;63:12;;8;
 | Separador del CSV | `;`, `,` o tabulador. Se deduce de la cabecera |
 | Tiempo (`t`, `t_end`, `clip_start`, `clip_end`, `period_time`) | Segundos (`754.5`), `mm:ss` (`12:34`) o `h:mm:ss`, con decimales. Coma o punto decimal |
 | Minuto (`minute`) | `63`, `63:12` o `45+2:10`, en el reloj de partido que use ese partido |
-| Sí o no | `true/false`, `sí/no`, `1/0`, `x` |
+| Sí o no | `true/false`, `sí/no`, `1/0`, `x`. En los atributos que lo admiten (giró, entre líneas, a espaldas de la defensa), también `unknown` o `No se ve` |
 | Listas (`tags` y atributos de lista) | Separadas con `\|`. Un `\|` dentro de un texto se escribe `\\|` y una barra invertida, `\\` |
 | Tipo, resultado y opciones | El identificador (`pass`, `success`, `back`) o el nombre que enseña la aplicación (`Pase`, `Logrado`) |
 | Cabeceras en español | `tipo`, `resultado`, `tiempo`, `inicio`, `fin`, `parte`, `minuto`, `jugador`, `dorsal`, `equipo`, `receptor`, `etiquetas`, `notas`, `estado`, `id_externo`, `repeticion`, `confianza`, `origen` |
 
 Las filas válidas se importan y las demás se explican, una a una, con el número de fila, el campo y el motivo. La cabecera es la
-fila 1. El **ensayo** (`dry_run`) hace lo mismo que la importación y lo revierte, así que sus recuentos son los reales.
+fila 1. Un número infinito, un carácter roto o una lista donde va un texto son errores de su fila, no del archivo. El **ensayo** (`dry_run`) hace lo mismo que la importación y lo revierte, así que sus recuentos son los reales.
 
 Toda la importación es **un solo paso de deshacer**. Los jugadores y los tipos propios que cree no se borran al deshacer.
 
@@ -57,7 +57,7 @@ En la columna «Al importar»: **obligatorio**, *opcional* o *informativo* (se e
 | `period` | opcional | Parte: `H1`, `H2`, `ET1`…, su nombre o su número de orden |
 | `minute` | opcional | Minuto de partido. Con `t` presente es informativo |
 | `period_time` | opcional | Segundos desde el inicio de la parte. Manda sobre `minute`; con `t` presente es informativo |
-| `player`, `player_number` | opcional | Protagonista, por nombre (sin distinguir tildes ni mayúsculas) o por dorsal en el partido |
+| `player`, `player_number` | opcional | Protagonista, por nombre (sin distinguir tildes ni mayúsculas) o por dorsal en el partido, de 0 a 999 |
 | `team` | opcional | Nombre del equipo, o `local`, `visitante`, `propio`, `rival`. Si falta, se pone el del jugador |
 | `secondary_player` | opcional | Segundo jugador, por nombre o dorsal. `participants` manda si está |
 | `attrs.<id>` | opcional | Un atributo por columna (`attrs.pressure`). En JSON, un objeto `attrs` |
@@ -65,7 +65,7 @@ En la columna «Al importar»: **obligatorio**, *opcional* o *informativo* (se e
 | `field_x`, `field_y`, `field_end_x`, `field_end_y` | opcional | Posición en el campo, en metros. Origen arriba a la izquierda visto desde la cámara, sin girar por parte |
 | `location_source` | opcional | `manual` o `calibrated` |
 | `img_x`, `img_y` | opcional | Punto en la imagen, de 0 a 1 |
-| `clip_start`, `clip_end` | opcional | Recorte propio. Vacío = los márgenes generales |
+| `clip_start`, `clip_end` | opcional | Recorte propio. Tiene que incluir `t`. Vacío = los márgenes generales |
 | `is_replay` | opcional | Está visto en una repetición y no cuenta |
 | `review_status` | opcional | `proposed`, `confirmed`, `corrected`, `rejected`, `deferred`. Por defecto, `confirmed` |
 | `source` | opcional | `manual`, `auto`, `import`. Por defecto, `import` |
@@ -74,11 +74,11 @@ En la columna «Al importar»: **obligatorio**, *opcional* o *informativo* (se e
 | `participants` | opcional | Lista de `{role, player, player_number, player_id}` |
 | `links` | opcional | Lista de `{kind, to}`: evento relacionado, por su `id` o `external_id` |
 | `sightings` | opcional | La misma jugada en otro vídeo: `{video, video_id, t, clip_start, clip_end}` |
-| `evidence` | opcional | Datos en los que se apoyó una propuesta |
+| `evidence` | opcional | Datos en los que se apoyó una propuesta: un objeto. `merged_external_ids`, si está, es una lista de textos |
 | `id` | opcional | Identificador de Entre Líneas. Si ese evento ya está en el partido, se actualiza |
 | `external_id` | opcional | Identificador de otro programa, único dentro del partido |
 | `video_id`, `player_id`, `team_id`, `period_id`, `run_id`, `calibration_id` | opcional | Referencias internas. Mandan sobre los nombres si existen; si no, se ignoran. `period_id` solo aparece si la parte se fijó a mano |
-| `taxonomy_id`, `taxonomy_version` | opcional | Vocabulario con el que se etiquetó |
+| `taxonomy_id`, `taxonomy_version` | opcional | Vocabulario con el que se etiquetó. El de base (`futbol-base`) va por la versión 2; lo etiquetado con la 1 sigue valiendo |
 | `created_by`, `created_at`, `updated_by`, `updated_at` | opcional | Autoría y fechas. Solo se respetan al crear |
 
 En CSV, `participants`, `links`, `sightings` y `evidence` van como JSON dentro de la celda.

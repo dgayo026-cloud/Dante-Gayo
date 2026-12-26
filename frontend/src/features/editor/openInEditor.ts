@@ -3,6 +3,9 @@ import type { Id } from '@/api/types'
 
 export interface EditorTarget { asset?: Id | null; t?: number | null; evento?: Id | null; jugador?: Id | null }
 
+/** Si pide un sitio del vídeo. Solo con el jugador, no. */
+export const hasTarget = ({ asset, t, evento }: EditorTarget) => !!asset || !!evento || (t !== undefined && t !== null)
+
 export function editorSearch({ asset, t, evento, jugador }: EditorTarget): URLSearchParams {
   const p = new URLSearchParams()
   if (asset) p.set('video', asset)

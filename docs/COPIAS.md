@@ -13,7 +13,7 @@ uv run entrelineas copia ~/Desktop                 # en otra carpeta
 uv run entrelineas copia ~/Desktop/liga.zip --sin-video
 ```
 
-Se puede hacer con la aplicación abierta. Guarda el archivo **en otro disco**: una copia en el mismo ordenador no protege de perderlo.
+Se puede hacer con la aplicación abierta: es una tarea más, con su progreso, y se puede cancelar. Guarda el archivo **en otro disco**: una copia en el mismo ordenador no protege de perderlo.
 
 | Dentro del .zip | Con vídeos | Sin vídeos |
 | --- | --- | --- |
@@ -25,11 +25,13 @@ Se puede hacer con la aplicación abierta. Guarda el archivo **en otro disco**: 
 | Modelos descargados, temporales y otras copias | no | no |
 
 Antes de dar por buena una copia, la aplicación la vuelve a leer entera y compara cada archivo con su huella sha256. Mientras se
-escribe se llama `….zip.parcial`; si se interrumpe, ese resto se puede borrar.
+escribe se llama `….zip.parcial`; si se interrumpe, ese resto se quita solo la siguiente vez que abras la aplicación.
+
+Lo que has borrado no va en las copias que hagas después: ni nombres, ni notas, ni jugadas. En las de antes sigue estando.
 
 ## Restaurar
 
-1. Cierra Entre Líneas.
+1. Cierra Entre Líneas. Con ella abierta, restaurar se niega y no toca nada.
 2. En un terminal, dentro de `backend`:
 
 ```sh
@@ -53,7 +55,8 @@ versión anterior se actualiza al restaurarla; una hecha con una versión más n
 
 - **Copia sin vídeos.** Los eventos, relojes, informes y tablas están; las imágenes no. Para volver a verlas, copia la carpeta
   `media` de los datos de entonces dentro de la carpeta de datos nueva.
-- **Vídeos enlazados.** La base recuerda la ruta donde estaban. En otro ordenador, o si los has movido, no se encontrarán ahí.
+- **Vídeos enlazados.** La base recuerda la ruta donde estaban. En otro ordenador, o si los has movido, no se encontrarán ahí. Vuelve
+  a importar el archivo en su partido: se reconoce que es el mismo y se conecta con lo que ya tenías etiquetado.
 
 ## Copias automáticas antes de actualizar
 
@@ -67,5 +70,5 @@ Un `.zip` con `manifiesto.json` y los archivos con la misma ruta que en la carpe
 (`entrelineas-copia`), `version` (1), `app_version`, `schema` (última migración), `created_at`, `includes_video`, `files`
 (`path`, `size`, `sha256`) y `linked_videos` (`id`, `size_bytes`, `sha256`, sin rutas).
 
-La base se copia con la API de copia en línea de SQLite: es una foto coherente aunque se esté escribiendo. Los archivos se copian a
+La base se copia con `VACUUM INTO`: es una foto coherente aunque se esté escribiendo, y sin las páginas de lo borrado. Los archivos se copian a
 continuación; si uno se borra justo en ese momento, la copia sigue siendo válida y ese archivo falta. Los `.zip` no van cifrados: contienen nombres y vídeo de personas, así que guárdalos como guardarías el propio vídeo.

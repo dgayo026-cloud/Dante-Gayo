@@ -42,8 +42,9 @@ def test_distancia_en_circulo(conn, make):
     assert v["distance"]["value"] == pytest.approx(LAP, rel=.01)
     assert v["average_speed"]["value"] == pytest.approx(14.4, rel=.01) and v["peak_speed"]["value"] == pytest.approx(14.4, rel=.02)       # 4 m/s
     assert v["sprints"]["value"] == 0
-    # Aunque todo encaje, sin contraste con una referencia real nunca pasa de parcial, y no se extrapola ni se da por 90.
-    assert v["distance"]["status"] == "partial" and "sin contrastar" in v["distance"]["reason"] and v["distance"]["rate"] is None
+    # Aunque todo encaje, sin contraste con una referencia real nunca pasa de parcial, y no se extrapola: la tasa es por minuto rastreado.
+    assert v["distance"]["status"] == "partial" and "sin contrastar" in v["distance"]["reason"]
+    assert v["distance"]["rate"]["per_min"] == 1 and v["distance"]["rate"]["value"] == pytest.approx(240, rel=.01) and v["average_speed"]["rate"] is None
     assert v["distance"]["coverage"]["observed_min"] == pytest.approx(LAP / 4 / 60, abs=.01) and v["distance"]["coverage"]["scope_min"] == 90
 
 
@@ -167,6 +168,16 @@ def test_ocupacion_y_mapa_ponderan_por_tiempo_y_por_sentido(conn, make):
     # Celdas de 5 × 4,86 m: (20, 5) → fila 1, columna 4; (90, 34) → fila 7, columna 18.
     assert grid["values"][1][4] == pytest.approx(1.0, abs=.01) and grid["values"][7][18] == pytest.approx(2.0, abs=.02)
     assert sum(map(sum, grid["values"])) == pytest.approx(grid["minutes"], abs=.001)
+
+
+def test_el_mapa_no_suma_mas_minutos_que_la_exposicion(conn, make):
+    m = _runner(conn, make)
+    for a in range(100, 160, 2):                                  # se le pierde medio segundo cada dos: tan corto que la trayectoria sigue, pero no se le ve
+        t = _seconds(a, a + 1.5)
+        track(m, t, np.full(len(t), 50.0), np.full(len(t), 34.0))
+    q = {"match_ids": [m.id], "player_id": m.player["id"]}
+    heat, seen = engine.heatmap(m.conn, {**q, "basis": "positions"}), engine.compute(m.conn, q)["exposure"]
+    assert 0 < heat["minutes"] <= seen["calibrated_min"] + 1e-3 and heat["minutes"] == pytest.approx(seen["calibrated_min"], rel=.05)
 
 
 def test_altura_con_y_sin_balon(conn, make):

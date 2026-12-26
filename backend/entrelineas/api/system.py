@@ -7,7 +7,7 @@ import sqlite3
 import time
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -97,6 +97,7 @@ def retry_job(conn: Conn, job_id: str) -> dict:
 
 class NewBackup(BaseModel):
     include_video: bool = True
+    background: bool = False
 
 
 @router.get("/backups")
@@ -105,7 +106,11 @@ def list_backups(cfg: Cfg) -> list[dict]:
 
 
 @router.post("/backups", status_code=201)
-def create_backup(cfg: Cfg, body: NewBackup) -> dict:
+def create_backup(conn: Conn, cfg: Cfg, body: NewBackup, response: Response) -> dict:
+    """Con `background` se encola y devuelve el trabajo, con progreso y cancelación; su resultado es la copia. Sin él, espera."""
+    if body.background:
+        response.status_code = 202
+        return job_view(backup.enqueue(conn, include_video=body.include_video))
     return backup.describe(backup.create(include_video=body.include_video, settings=cfg))
 
 

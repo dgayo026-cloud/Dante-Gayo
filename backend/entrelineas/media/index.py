@@ -55,6 +55,27 @@ def to_pts(t: float, info: dict[str, Any]) -> int:
     return info["start_pts"] + round(t * info["time_base_den"] / info["time_base_num"])
 
 
+def seek_before(path: Path, info: dict[str, Any], t: float, margin: float) -> list[str]:
+    """Opción de entrada para empezar a leer al menos `margin` segundos antes de `t`, con todo lo que hace falta para dibujar `t`.
+
+    Los contenedores con índice buscan solos el fotograma clave anterior. MPEG-TS no lo tiene: la búsqueda cae en cualquier punto y
+    las imágenes no salen hasta el siguiente fotograma clave, que puede ser posterior. Ahí se mira antes desde dónde hay uno.
+    """
+    p, at = info["probe"], info["start_pts"] * info["time_base_num"] / info["time_base_den"] + t
+    wanted = to_pts(t, info)
+    for back in (margin,) if p["container"] != "mpegts" else (max(margin, 3.0), 12.0, 60.0):
+        lead = at - p["container_start_s"] - back
+        if lead <= 0:
+            break
+        if p["container"] != "mpegts":
+            return ["-ss", f"{lead:.6f}"]
+        out, _, _ = ffmpeg.probe(path, "-select_streams", str(p["stream"]), "-read_intervals", f"{at - back:.6f}%{at + 1:.6f}",
+                                 "-show_entries", "packet=pts,flags", "-of", "csv=p=0")
+        if any(pts.lstrip("-").isdigit() and int(pts) <= wanted and flags.startswith("K") for pts, _, flags in (x.partition(",") for x in out.split())):
+            return ["-ss", f"{lead:.6f}"]
+    return []
+
+
 def read_times(path: Path, info: dict[str, Any]) -> np.ndarray:
     """Índice leído directamente del archivo, para cuando todavía no hay `index.f64`."""
     pts, _ = scan(path, info["probe"]["stream"])

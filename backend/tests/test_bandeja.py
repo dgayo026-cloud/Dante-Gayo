@@ -71,6 +71,27 @@ def test_manda_el_jugador_principal_y_la_formula_se_puede_rehacer_a_mano(conn, s
     assert set(top["payload"]) == {"player_id", "event_id"}
 
 
+def test_peso_alto_va_siempre_antes_que_peso_medio(conn, scene):
+    """Lo que se enseña en cada asunto es el peso: la duda ordena dentro de él, no lo adelanta."""
+    sure = _event(conn, scene, 3.0, player=scene.me, confidence=.95)                                 # 0,7: peso alto, casi sin dudas
+    doubtful = _event(conn, scene, 7.0, player=scene.players[2], type="goal", confidence=.05)       # 0,6: peso medio, casi todo dudas
+    assert [i["payload"]["event_id"] for i in _find(conn, scene, "event_proposal")] == [sure["id"], doubtful["id"]]
+
+
+def test_miles_de_jugadas_juntas_no_multiplican_los_asuntos_y_se_puede_cancelar(conn, scene):
+    for i in range(60):
+        _event(conn, scene, 3.0 + i / 100, player=scene.me, source="manual", status="confirmed")
+    assert len(_find(conn, scene, "duplicate")) <= 60 * review.MAX_TWINS                            # antes, todas las parejas: 1770
+
+    class Stop(Exception):
+        pass
+
+    def cancel():
+        raise Stop
+    with pytest.raises(Stop):
+        review.rebuild(conn, scene.mid, check=cancel)
+
+
 def test_lo_manual_y_lo_ya_revisado_no_sale(conn, scene):
     _event(conn, scene, 3.0, player=scene.me, source="manual", status="confirmed")
     _event(conn, scene, 6.0, player=scene.me, status="confirmed")

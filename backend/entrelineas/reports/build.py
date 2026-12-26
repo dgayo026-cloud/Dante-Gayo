@@ -24,6 +24,7 @@ from .refs import (
     event_refs,
     listing,
     match_ref,
+    moments,
     num,
     sequence_ref,
     statement,
@@ -44,7 +45,7 @@ ROLE_METRICS = {
     "forward": [*_CORE, "shots", "shots_on_target", "goals", "runs", "pressures", "losses"],
 }
 OTHER_ROLE = [*_CORE, "recoveries", "losses", "duels"]
-TEAM_METRICS = ["possession", "passes", "pass_pct", "passes_progressive", "passes_final_third", "passes_into_box", "shots", "shots_on_target",
+TEAM_METRICS = ["possession_pct", "passes", "pass_pct", "passes_progressive", "passes_final_third", "passes_into_box", "shots", "shots_on_target",
                 "goals", "recoveries", "recoveries_opp_half", "losses", "loss_response", "pressures"]
 
 ROLES = {"goalkeeper": "Portero", "centre_back": "Central", "full_back": "Lateral", "midfielder": "Centrocampista", "winger": "Extremo",
@@ -167,7 +168,7 @@ def _coverage(source: Source, result: db.Row, *, player: bool = False) -> Sectio
 
 def _metrics(result: db.Row, wanted: list[str]) -> Section:
     by_id = {m["id"]: m for m in result["metrics"]}
-    return {"id": "metrics", "title": "Datos principales", "kind": "metrics", "metrics": [by_id[i] for i in wanted if i in by_id]}
+    return {"id": "metrics", "title": "Datos principales", "kind": "metrics", "metrics": [by_id[i] for i in wanted]}
 
 
 def _pitch(conn: sqlite3.Connection, query: db.Row) -> dict[str, Any] | None:
@@ -233,25 +234,25 @@ def _decision_gaps(source: Source, scope: rules.Scope, n_good: int, has_review: 
 
 def _sequences(source: Source, mine: list[db.Row]) -> Section:
     """Primero las secuencias marcadas por la persona en las que interviene; después, sus jugadas más seguidas."""
-    ids = {e["id"]: e for e in mine}
+    mine = [e for e in mine if e["family"] != "context"]           # una Fase a nombre del jugador no es una acción suya
     marked = []
     for s in source.sequences:
         inside = [e for e in mine if e["id"] in s["event_ids"] or (e["asset_id"] == s["asset_id"] and s["t_start"] <= e["t"] < s["t_end"])]
         if inside:
             marked.append((inside, s))
     marked.sort(key=lambda p: -len(p[0]))
-    chosen = marked[:SEQUENCES]
-    out = [(inside[0], statement(f"sequence:{s['id']}", f"{s['clock']['label']} · {PHASES.get(s['phase'], 'Secuencia')}{': ' + s['title'] if s['title'] else ''}. {_told(inside)}.",
+    chosen, titles = marked[:SEQUENCES], source.titles
+    out = [(inside[0], statement(f"sequence:{s['id']}", f"{moments([s], titles)} · {PHASES.get(s['phase'], 'Secuencia')}{': ' + s['title'] if s['title'] else ''}. {_told(inside)}.",
                                  [sequence_ref(s), *event_refs(inside)])) for inside, s in chosen]
     used = {e["id"] for inside, _ in chosen for e in inside}
     for chain in sorted(_chains(mine), key=len, reverse=True):
         if len(out) < SEQUENCES and not used & {e["id"] for e in chain}:
             seconds = chain[-1]["t"] - chain[0]["t"]
-            out.append((chain[0], statement(f"sequence:{chain[0]['id']}", f"{chain[0]['clock']['label']} · {_told(chain)}, en {num(seconds, 0)} s.", event_refs(chain))))
-    order = {i: n for n, i in enumerate(ids)}
+            out.append((chain[0], statement(f"sequence:{chain[0]['id']}", f"{moments(chain[:1], titles)} · {_told(chain)}, en {num(seconds, 0)} s.", event_refs(chain))))
+    order = {e["id"]: n for n, e in enumerate(mine)}
     statements = [s for _, s in sorted(out, key=lambda x: order[x[0]["id"]])]
     if not statements:
-        statements = [statement("sequence:missing", f"No hay secuencias marcadas ni jugadas con {CHAIN_MIN} acciones etiquetadas seguidas. Marca una secuencia en el editor para tener ejemplos completos.",
+        statements = [statement("sequence:missing", f"No hay secuencias marcadas ni jugadas con {CHAIN_MIN} acciones etiquetadas seguidas. Marca en el editor una Fase con su inicio y su fin para tener ejemplos completos.",
                                 _match_refs(source), "missing")]
     return {"id": "sequences", "title": "Jugadas representativas", "kind": "statements", "statements": statements}
 
@@ -286,22 +287,20 @@ def _clips(source: Source, events: list[db.Row], player_id: str | None = None) -
 
 
 def _phases(source: Source, team_id: str) -> Section:
-    """Secuencias por fase y, donde no las haya, los episodios de fase etiquetados como evento."""
+    """Secuencias del equipo en cada fase: las mismas que cuenta la métrica."""
     outcomes = _outcome_labels()
     out = []
     for phase, label in PHASES.items():
-        sequences = [s for s in source.sequences if s["phase"] == phase and s["team_id"] in (team_id, None)]
-        episodes = [e for e in source.events if e["type"] == "phase" and e["attrs"].get("phase") == phase and e["t_end"] and e["team_id"] in (team_id, None)
-                    and not any(s["asset_id"] == e["asset_id"] and s["t_start"] < e["t_end"] and e["t"] < s["t_end"] for s in sequences)]
-        if not sequences and not episodes:
+        sequences = [s for s in source.sequences if s["phase"] == phase and s["team_id"] == team_id]
+        if not sequences:
             continue
-        seconds = sum(s["t_end"] - s["t_start"] for s in sequences) + sum(e["t_end"] - e["t"] for e in episodes)
+        seconds = sum(s["t_end"] - s["t_start"] for s in sequences)
         ends = Counter(outcomes.get(s["outcome"], s["outcome"]) for s in sequences if s["outcome"])
         how = f" Final: {listing([f'{k.lower()} ({n})' for k, n in sorted(ends.items(), key=lambda kv: (-kv[1], kv[0]))])}." if ends else ""
-        out.append(statement(f"phase:{phase}", f"{label}: {count(len(sequences) + len(episodes), 'secuencia')}, {num(seconds, 0)} s etiquetados.{how}",
-                             [*map(sequence_ref, sequences), *event_refs(episodes)]))
+        out.append(statement(f"phase:{phase}", f"{label}: {count(len(sequences), 'secuencia')}, {num(seconds, 0)} s etiquetados.{how}",
+                             map(sequence_ref, sequences)))
     if not out:
-        out = [statement("phase:missing", "No hay secuencias ni fases etiquetadas. Márcalas en el editor para ver cuánto dura cada fase y cómo acaba.", _match_refs(source), "missing")]
+        out = [statement("phase:missing", "No hay ninguna Fase de este equipo con inicio y fin. Márcalas en el editor para ver cuánto dura cada una.", _match_refs(source), "missing")]
     return {"id": "phases", "title": "Fases de juego", "kind": "statements", "statements": out}
 
 

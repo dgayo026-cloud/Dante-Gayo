@@ -238,6 +238,21 @@ def test_borrar_partido_no_toca_lo_enlazado(client, conn, settings, files):
     assert db.find(conn, "exports", export["id"]) is None
 
 
+def test_lo_que_reunia_varios_partidos_se_va_con_el_ultimo(client, conn, settings, files):
+    m, other, _, _ = files
+    ids = [m.match["id"], other.match["id"]]
+    clips = [db.insert(conn, "clips", {"match_id": x.match["id"], "asset_id": x.asset["id"], "title": "x", "t_start": 1.0, "t_end": 2.0})["id"] for x in (m, other)]
+    db.insert(conn, "exports", {"project_id": m.project_id, "kind": "montage", "path": "exportaciones/mezcla.mp4", "status": "done", "params": {"clip_ids": clips},
+                                "source_revisions": dict.fromkeys(ids, 1)})
+    db.insert(conn, "reports", {"series_id": "s", "project_id": m.project_id, "kind": "team", "title": "Dos partidos", "match_ids": ids, "content": {}})
+    montage = settings.exports_dir / "mezcla.mp4"
+    montage.write_bytes(b"x")
+    assert client.delete(f"/api/matches/{ids[0]}").status_code == 204
+    assert montage.exists() and len(db.rows(conn, "SELECT id FROM reports")) == 1, "queda un partido al que pertenecen"
+    assert client.delete(f"/api/matches/{ids[1]}").status_code == 204
+    assert not montage.exists() and db.rows(conn, "SELECT id FROM exports") == [] and db.rows(conn, "SELECT id FROM reports") == []
+
+
 def test_borrar_con_un_trabajo_en_marcha_espera_a_que_pare(conn, settings, files):
     m, _, _, _ = files
     job = db.insert(conn, "jobs", {"kind": "tracking", "match_id": m.match["id"], "asset_id": m.asset["id"], "status": "running", "heartbeat_at": time.time()})["id"]

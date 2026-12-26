@@ -1,7 +1,7 @@
 {
   "id": "futbol-base",
   "name": "Fútbol",
-  "version": 1,
+  "version": 2,
   "families": [
     {"id": "participation", "label": "Participación"},
     {"id": "pass", "label": "Pase"},
@@ -18,14 +18,15 @@
       {"id": "facing", "label": "De cara"}, {"id": "half_turn", "label": "Perfilado"}, {"id": "back", "label": "De espaldas"}, {"id": "unknown", "label": "No se ve"}]},
     "first_touch": {"label": "Primer toque", "type": "enum", "options": [
       {"id": "forward", "label": "Orientado hacia delante"}, {"id": "secure", "label": "De seguridad"}, {"id": "one_touch", "label": "Al primer toque"}, {"id": "heavy", "label": "Se le va"}, {"id": "unknown", "label": "No se ve"}]},
-    "turned": {"label": "Giró", "type": "bool"},
+    "turned": {"label": "Giró", "type": "bool", "unknown": true},
     "scan": {"label": "Miró por encima del hombro", "type": "enum", "options": [
       {"id": "yes", "label": "Sí"}, {"id": "no", "label": "No"}, {"id": "unknown", "label": "No se ve"}]},
     "options_seen": {"label": "Opciones de pase vistas en el vídeo", "type": "list"},
     "option_chosen": {"label": "Opción elegida", "type": "text"},
     "next_action": {"label": "Acción posterior", "type": "enum", "options": [
       {"id": "pass_forward", "label": "Pase adelante"}, {"id": "pass_side", "label": "Pase lateral"}, {"id": "pass_back", "label": "Pase atrás"}, {"id": "carry", "label": "Conducción"}, {"id": "dribble", "label": "Regate"}, {"id": "shot", "label": "Tiro"}, {"id": "loss", "label": "Pérdida"}, {"id": "foul_won", "label": "Falta recibida"}, {"id": "unknown", "label": "No se ve"}]},
-    "between_lines": {"label": "Entre líneas", "type": "bool"},
+    "between_lines": {"label": "Entre líneas", "type": "bool", "unknown": true},
+    "behind_defence": {"label": "A espaldas de la defensa", "type": "bool", "unknown": true},
     "zone": {"label": "Zona", "type": "enum", "options": [
       {"id": "own_third", "label": "Tercio propio"}, {"id": "middle_third", "label": "Tercio medio"}, {"id": "final_third", "label": "Último tercio"}, {"id": "unknown", "label": "Sin determinar"}]},
     "direction": {"label": "Dirección", "type": "enum", "options": [
@@ -62,7 +63,7 @@
     "text": {"label": "Texto", "type": "text"}
   },
   "types": [
-    {"id": "reception", "family": "participation", "label": "Recepción", "kind": "point", "key": "r", "touch": true, "outcomes": ["success", "fail", "unknown"], "attributes": ["pressure", "body", "first_touch", "turned", "scan", "options_seen", "option_chosen", "next_action", "between_lines", "zone"]},
+    {"id": "reception", "family": "participation", "label": "Recepción", "kind": "point", "key": "r", "touch": true, "outcomes": ["success", "fail", "unknown"], "attributes": ["pressure", "body", "first_touch", "turned", "scan", "options_seen", "option_chosen", "next_action", "between_lines", "behind_defence", "zone"]},
     {"id": "control", "family": "participation", "label": "Control", "kind": "point", "touch": true, "outcomes": ["success", "fail", "unknown"], "attributes": ["pressure", "body", "first_touch"]},
     {"id": "touch", "family": "participation", "label": "Toque", "kind": "point", "key": "t", "touch": true, "outcomes": [], "attributes": ["body_part"]},
     {"id": "carry", "family": "participation", "label": "Conducción", "kind": "episode", "key": "c", "touch": true, "has_end_location": true, "outcomes": ["success", "fail", "unknown"], "attributes": ["pressure", "progressive", "final_third", "into_box"]},
@@ -70,7 +71,7 @@
     {"id": "support", "family": "participation", "label": "Apoyo", "kind": "point", "key": "a", "outcomes": ["success", "fail", "unknown"], "attributes": ["between_lines"]},
     {"id": "run", "family": "participation", "label": "Desmarque", "kind": "episode", "outcomes": ["success", "fail", "unknown"], "attributes": ["target"]},
     {"id": "loss", "family": "participation", "label": "Pérdida", "kind": "point", "key": "x", "touch": true, "outcomes": [], "attributes": ["loss_context", "danger", "team_response", "pressure", "zone"]},
-    {"id": "pass", "family": "pass", "label": "Pase", "kind": "point", "key": "p", "touch": true, "has_end_location": true, "secondary": "receiver", "outcomes": ["success", "intercepted", "incomplete", "out", "unknown"], "attributes": ["direction", "vertical", "progressive", "switch", "final_third", "into_box", "line_break", "cross", "key", "assist", "target", "restart", "deflected", "pressure", "body_part"]},
+    {"id": "pass", "family": "pass", "label": "Pase", "kind": "point", "key": "p", "touch": true, "has_end_location": true, "secondary": "receiver", "outcomes": ["success", "intercepted", "incomplete", "out", "unknown"], "attributes": ["direction", "vertical", "progressive", "switch", "final_third", "into_box", "line_break", "behind_defence", "cross", "key", "assist", "target", "restart", "deflected", "pressure", "body_part"]},
     {"id": "dribble", "family": "attack", "label": "Regate", "kind": "point", "key": "e", "touch": true, "outcomes": ["success", "fail", "unknown"], "attributes": ["pressure", "zone"]},
     {"id": "shot", "family": "attack", "label": "Tiro", "kind": "point", "key": "s", "touch": true, "has_end_location": false, "outcomes": ["goal", "saved", "blocked", "off_target", "post", "unknown"], "attributes": ["body_part", "restart", "pressure"]},
     {"id": "chance", "family": "attack", "label": "Ocasión", "kind": "point", "outcomes": ["success", "fail", "unknown"], "attributes": []},

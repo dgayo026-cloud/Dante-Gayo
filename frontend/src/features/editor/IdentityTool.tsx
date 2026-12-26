@@ -11,9 +11,9 @@ import type { Id, IdentityLink, Track } from '@/api/types'
 import type { VideoBox } from '@/features/player/VideoPlayer'
 import { fmtNumber, t, tn } from '@/i18n'
 import { fmtTime } from '@/lib/time'
-import { Button, ErrorBox, Loading, Notice, Segmented, toast } from '@/ui'
+import { Button, ErrorBox, Loading, Notice, Segmented } from '@/ui'
 import { useEditor } from './context'
-import { stepHistory } from './edits'
+import { toastUndo } from './edits'
 import { PersonSelect } from './EventFields'
 import type { Box } from './layers'
 
@@ -52,7 +52,7 @@ export function IdentityCard({ picked, box, onClose }: { picked: Picked; box: Vi
     queryKey: keys.derived(match.id, 'link-preview', track?.id, who, span), enabled: !!track && !!who && !same,
     queryFn: () => api.previewLink(asset.id, { track_id: track!.id, player_id: who!, t: at, ...span }),
   })
-  const done = (text: string) => { refreshMatch(match.id); toast(text, { action: { label: t('comun.deshacer'), run: () => void stepHistory(match.id, 'undo') } }); onClose() }
+  const done = (text: string) => { refreshMatch(match.id); void toastUndo(match.id, text); onClose() }
   const name = (id: Id | null | undefined) => people.find((p) => p.id === id)?.name ?? t('editor.jugador')
   const apply = useAction(() => api.linkTrack(asset.id, { track_id: track!.id, player_id: who!, t_start: preview.data!.t_start, t_end: preview.data!.t_end, status: 'confirmed' }), { onSuccess: () => done(t('editor.id_aplicado', { x: name(who) })) })
   const manual = useAction(() => api.manualBox(asset.id, { player_id: who!, boxes: [{ t: at, ...picked.box! }] }), { onSuccess: () => done(t('editor.id_marcado', { x: name(who) })) })

@@ -3,7 +3,7 @@ import { ApiError, api } from '@/api/client'
 import { keys, queryClient, refreshMatch } from '@/api/queries'
 import type { EventFilters, Id, MatchEvent } from '@/api/types'
 import { t } from '@/i18n'
-import { toast, toastError } from '@/ui'
+import { expireActions, toast, toastError } from '@/ui'
 
 /** El editor pide también los rechazados: la lista puede enseñarlos. La cronología los oculta. */
 export const EDITOR_FILTERS: EventFilters = { include_rejected: true }
@@ -15,7 +15,10 @@ export function refreshSoon(matchId: Id, ms = 300) {
   pending.set(matchId, setTimeout(() => { pending.delete(matchId); refreshMatch(matchId) }, ms))
 }
 
+const undoScope = (matchId: Id) => `deshacer:${matchId}`
+/** Enseña un evento recién guardado sin esperar al refresco. Es un paso nuevo: los avisos anteriores ya no ofrecen deshacer. */
 export function cacheEvent(matchId: Id, event: MatchEvent) {
+  expireActions(undoScope(matchId))
   queryClient.setQueryData<{ total: number; events: MatchEvent[] }>(keys.events(matchId, EDITOR_FILTERS), (d) => {
     if (!d) return d
     const known = d.events.some((e) => e.id === event.id)
@@ -40,13 +43,29 @@ export async function saveEvent(matchId: Id, id: Id, patch: Parameters<typeof ap
   } catch (e) { toastError(e); refreshSoon(matchId); return null }
 }
 
+/** Aviso de un cambio ya guardado. Su «Deshacer» deshace ese paso; en cuanto hay otro posterior, el botón se retira. */
+export async function toastUndo(matchId: Id, text: string): Promise<void> {
+  expireActions(undoScope(matchId))
+  const step = await enqueue(() => api.history(matchId, 1)).catch(() => [])
+  toast(text, step[0] && { scope: undoScope(matchId), action: { label: t('comun.deshacer'), run: () => void undoStep(matchId, step[0].id) } })
+}
+
+/** Deshace un paso concreto, y solo si sigue siendo el último: el servidor deshace siempre el más reciente. */
+async function undoStep(matchId: Id, step: Id): Promise<void> {
+  try {
+    if ((await enqueue(() => api.history(matchId, 50))).find((g) => !g.undone)?.id === step) return await stepHistory(matchId, 'undo')
+    toast(t('editor.deshacer_tarde'), { tone: 'info', ms: 6000 })
+  } catch (e) { toastError(e) }
+}
+
 /** Deshace o rehace el último paso del partido y dice cuál ha sido. */
 export async function stepHistory(matchId: Id, dir: 'undo' | 'redo'): Promise<void> {
+  expireActions(undoScope(matchId))
   try {
     const { group } = await enqueue(() => api[dir](matchId))
     if (!group) { toast(t(dir === 'undo' ? 'editor.nada_que_deshacer' : 'editor.nada_que_rehacer'), { tone: 'info' }); return }
     toast(t(dir === 'undo' ? 'editor.deshecho' : 'editor.rehecho', { que: group.label }), {
-      action: dir === 'undo' ? { label: t('comun.rehacer'), run: () => void stepHistory(matchId, 'redo') } : { label: t('comun.deshacer'), run: () => void stepHistory(matchId, 'undo') },
+      scope: undoScope(matchId), action: dir === 'undo' ? { label: t('comun.rehacer'), run: () => void stepHistory(matchId, 'redo') } : { label: t('comun.deshacer'), run: () => void undoStep(matchId, group.id) },
     })
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) toast(t(dir === 'undo' ? 'editor.nada_que_deshacer' : 'editor.nada_que_rehacer'), { tone: 'info' })

@@ -9,7 +9,7 @@ import { clampCenter, cropAt, cropWidth, followPath, removeKey, setKey, type Cro
 import { CropOverlay } from './CropOverlay'
 import { trim } from './Margins'
 import { RenderSettings } from './RenderSettings'
-import { follow, move } from './reorder'
+import { follow, move, placeAfter } from './reorder'
 import { SortableList } from './SortableList'
 
 describe('encuadre con claves', () => {
@@ -87,6 +87,10 @@ describe('ordenar una colección', () => {
     expect(move(['a', 'b', 'c', 'd'], 3, 0)).toEqual(['d', 'a', 'b', 'c'])
     expect(move(['a', 'b'], 0, 9)).toEqual(['b', 'a'])
     expect(move(['a', 'b'], 1, 1)).toEqual(['a', 'b'])
+  })
+  it('mover vale aunque la lista ya no sea la misma: va detrás del mismo clip, y sin él se queda donde está', () => {
+    const list = ['a', 'b', 'c', 'nuevo'].map((id) => ({ id })), ids = (x: { id: string }[]) => x.map((i) => i.id).join('')
+    expect([placeAfter(list, 'a', 'b'), placeAfter(list, 'c', null), placeAfter(list, 'c', 'a'), placeAfter(list, 'a', 'borrado'), placeAfter(list, 'borrado', 'a')].map(ids)).toEqual(['bacnuevo', 'cabnuevo', 'acbnuevo', 'abcnuevo', 'abcnuevo'])
   })
   it('lo que se estaba viendo se sigue viendo', () => {
     const list = ['a', 'b', 'c', 'd']

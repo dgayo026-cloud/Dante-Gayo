@@ -16,6 +16,7 @@ from entrelineas import backup, db
 from entrelineas.config import Settings
 from entrelineas.domain import events
 from entrelineas.errors import AppError
+from entrelineas.jobs import core
 
 # Una migración de las que recrean la tabla, que es la forma de cambiar una columna en SQLite.
 NEXT = """
@@ -116,6 +117,53 @@ def test_sin_video(client, settings, work, tmp_path):
         assert client.get(f"/api/backups/{name}").status_code == 404
 
 
+def test_copia_en_segundo_plano_con_avance(client, conn, settings, work, tmp_path, monkeypatch):
+    asked = client.post("/api/backups", json={"include_video": True, "background": True})
+    job = asked.json()
+    assert asked.status_code == 202 and (job["kind"], job["status"]) == ("backup", "queued")
+    assert client.post("/api/backups", json={"background": True}).json()["id"] == job["id"], "pulsar dos veces no hace dos copias"
+    seen = []
+    real = core.JobContext.progress
+    monkeypatch.setattr(core.JobContext, "progress", lambda self, f, m=None, force=False: (seen.append((f, m)), real(self, f, m, force))[1])
+    core.run_pending(conn, settings, "media")
+    done = client.get(f"/api/jobs/{job['id']}").json()
+    assert done["status"] == "done" and client.get("/api/backups").json() == [done["result"]] and done["result"]["includes_video"]
+    fractions = [f for f, _ in seen]
+    assert fractions == sorted(fractions) and fractions[-1] == 1.0 and {m for _, m in seen} == {"Escribiendo la copia", "Comprobando la copia"}
+    target = elsewhere(tmp_path)
+    backup.restore(settings.backups_dir / done["result"]["name"], settings=target)
+    with closing(db.connect(target.db_path)) as c:
+        assert db.rows(c, "SELECT id FROM jobs WHERE kind='backup'") == [], "restaurar no vuelve a lanzar la copia"
+
+
+def test_cancelar_una_copia_no_deja_nada(client, conn, settings, work, monkeypatch):
+    job = client.post("/api/backups", json={"background": True}).json()
+    real = backup._extract
+
+    def cancel_first(*args):
+        client.post(f"/api/jobs/{job['id']}/cancel")
+        time.sleep(0.5)
+        return real(*args)
+
+    monkeypatch.setattr(backup, "_extract", cancel_first)
+    core.run_pending(conn, settings, "media")
+    assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "canceled"
+    assert list(settings.backups_dir.iterdir()) == [] and client.get("/api/backups").json() == []
+
+
+def test_lo_borrado_no_viaja_en_la_copia(client, conn, settings, work, tmp_path):
+    secret = "Fulanito Borrado Pérez"
+    ghost = client.post("/api/players", json={"project_id": work.project_id, "name": secret, "notes": f"{secret}. " * 400}).json()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert secret.encode() in settings.db_path.read_bytes()
+    assert client.delete(f"/api/players/{ghost['id']}").status_code == 204
+    path = backup.create(include_video=False, settings=settings)
+    with zipfile.ZipFile(path) as z:
+        assert secret.encode() not in z.read("entrelineas.sqlite")
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert secret.encode() not in settings.db_path.read_bytes(), "tampoco se queda en la base"
+
+
 def test_restaurar_no_borra_lo_que_hay(conn, settings, work, tmp_path):
     path = backup.create(settings=settings)
     events.update(conn, work.event, {"notes": "posterior a la copia"})
@@ -139,6 +187,16 @@ def test_restaurar_con_un_trabajo_en_marcha(conn, settings, work):
     with pytest.raises(AppError) as exc:
         backup.restore(path, force=True, settings=settings)
     assert exc.value.code == "en_uso"
+
+
+def test_restaurar_con_la_aplicacion_abierta_sin_trabajos(conn, settings, work):
+    path = backup.create(settings=settings)
+    core.sign_of_life(settings, "media")
+    with pytest.raises(AppError, match="Ciérrala antes de restaurar") as exc:
+        backup.restore(path, force=True, settings=settings)
+    assert exc.value.code == "en_uso" and settings.db_path.is_file()
+    core.alive_file(settings, "media").write_text("media-999999999", encoding="ascii")   # el proceso ya no existe: se cerró a la fuerza
+    assert backup.restore(path, force=True, settings=settings).previous
 
 
 def test_base_estropeada_se_puede_restaurar(conn, settings, work):
@@ -177,6 +235,10 @@ def add_entry(name: str):
     return change
 
 
+def without(key: str):
+    return lambda n, d: [(n, json.dumps({k: v for k, v in json.loads(d).items() if k != key}))] if n == "manifiesto.json" else [(n, d)]
+
+
 @pytest.mark.parametrize(("change", "words"), [
     (add_entry("../fuera.txt"), "ruta no permitida"), (add_entry("/tmp/fuera.txt"), "ruta no permitida"), (add_entry("media/../../fuera.txt"), "ruta no permitida"),
     (add_entry("media\\..\\fuera.txt"), "ruta no permitida"), (add_entry("otra/cosa.txt"), "ruta no permitida"), (add_entry("suelto.txt"), "ruta no permitida"),
@@ -187,6 +249,7 @@ def add_entry(name: str):
     (lambda n, d: [] if n == "manifiesto.json" else [(n, d)], "le falta el manifiesto"),
     (lambda n, d: [(n, json.dumps({**json.loads(d), "schema": 999}))] if n == "manifiesto.json" else [(n, d)], "versión más nueva"),
     (lambda n, d: [(n, json.dumps({**json.loads(d), "files": [{"path": 3}]}))] if n == "manifiesto.json" else [(n, d)], "no es una copia"),
+    (without("schema"), "no es una copia"), (without("version"), "no es una copia"), (without("created_at"), "no es una copia"),
 ])
 def test_copias_rechazadas_sin_dejar_rastro(settings, work, tmp_path, change, words):
     bad = tampered(backup.create(settings=settings), tmp_path / "mala.zip", change)
@@ -197,6 +260,24 @@ def test_copias_rechazadas_sin_dejar_rastro(settings, work, tmp_path, change, wo
     assert exc.value.code == "copia_no_valida" and words in exc.value.message
     assert not target.data_dir.exists() and list(target.data_dir.parent.iterdir()) == []
     assert {p.name for p in tmp_path.iterdir()} == before | {"otro-equipo"}
+
+
+def test_una_copia_ajena_no_rompe_la_lista(client, settings, work):
+    good = client.post("/api/backups", json={"include_video": False}).json()
+    source = settings.backups_dir / good["name"]
+    for key in ("schema", "version", "created_at"):
+        tampered(source, settings.backups_dir / f"sin-{key}.zip", without(key))
+    locked = bytearray(source.read_bytes())
+    for mark, at in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):          # marca de cifrado en cada entrada
+        i = locked.find(mark)
+        while i >= 0:
+            locked[i + at] |= 1
+            i = locked.find(mark, i + 4)
+    (settings.backups_dir / "cifrada.zip").write_bytes(locked)
+    assert client.get("/api/backups").json() == [good]
+    with pytest.raises(AppError) as exc:
+        backup.restore(settings.backups_dir / "cifrada.zip", force=True, settings=settings)
+    assert exc.value.code == "copia_no_valida"
 
 
 def test_archivo_que_no_es_una_copia(settings, tmp_path):

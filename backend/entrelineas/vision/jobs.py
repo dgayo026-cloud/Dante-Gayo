@@ -323,28 +323,33 @@ def _activate(conn: sqlite3.Connection, run: db.Row, a: float, b: float) -> None
     with db.tx(conn):
         run = db.get(conn, "analysis_runs", run["id"])
         for old in db.rows(conn, "SELECT * FROM analysis_runs WHERE asset_id=? AND kind='tracking' AND is_active=1 AND id<>?", (run["asset_id"], run["id"])):
-            kept = _absorb(conn, old, run["id"], a, b)
+            shift = 1 + max((g["cluster"] for groups in teams.families(run["stats"]) for g in groups), default=-1)
+            kept = _absorb(conn, old, run["id"], a, b, shift)
             patch: dict[str, Any] = {"is_active": False, "status": "superseded"}
             if kept:
                 patch["stats"] = {**old["stats"], "absorbed_by": run["id"]}
                 outside = intervals.subtract([tuple(r) for r in old["stats"].get("ranges", [[old["t_start"], old["t_end"]]])], [(a, b)])
                 ranges = intervals.union([*outside, *(tuple(r) for r in run["stats"]["ranges"])])
+                inherited = [*(run["stats"].get("inherited_groups") or []), *([{**g, "cluster": g["cluster"] + shift} for g in groups] for groups in teams.families(old["stats"]) if groups)]
                 run = db.update(conn, "analysis_runs", run["id"], {"t_start": min(run["t_start"], old["t_start"]), "t_end": max(run["t_end"], old["t_end"]),
-                                                                   "stats": {**run["stats"], "ranges": [[*r] for r in ranges]}})
+                                                                   "stats": {**run["stats"], "ranges": [[*r] for r in ranges], "inherited_groups": inherited}})
             db.update(conn, "analysis_runs", old["id"], patch)
             conn.execute("DELETE FROM detection_chunks WHERE run_id=?", (old["id"],))
         db.update(conn, "analysis_runs", run["id"], {"is_active": True, "status": "done"})
         journal.bump(conn, run["match_id"])
 
 
-def _absorb(conn: sqlite3.Connection, old: db.Row, run_id: str, a: float, b: float) -> int:
+def _absorb(conn: sqlite3.Connection, old: db.Row, run_id: str, a: float, b: float, shift: int) -> int:
     """Pasa al análisis nuevo las pistas del anterior que quedan fuera de [a, b). Las que cruzan el borde se recortan, salvo que
-    la persona las haya confirmado: esas se quedan enteras donde están y se siguen viendo."""
+    la persona las haya confirmado: esas se quedan enteras donde están y se siguen viendo.
+
+    Su grupo de color se corre `shift` puestos: el grupo 0 de un análisis puede ser el equipo contrario al grupo 0 de otro."""
     n = 0
     confirmed = {r["track_id"] for r in db.rows(conn, "SELECT track_id FROM identity_links WHERE asset_id=? AND status='confirmed'", (old["asset_id"],))}
     for tr in db.rows(conn, "SELECT * FROM tracks WHERE run_id=? AND (t_start<? OR t_end>=?)", (old["id"], a, b)):
+        color = tr["color"] and {**tr["color"], "cluster": tr["color"]["cluster"] + shift if tr["color"]["cluster"] >= 0 else -1}
         if tr["t_end"] < a or tr["t_start"] >= b:
-            conn.execute("UPDATE tracks SET run_id=? WHERE id=?", (run_id, tr["id"]))
+            db.update(conn, "tracks", tr["id"], {"run_id": run_id, "color": color})
             n += 1
             continue
         if tr["id"] in confirmed:
@@ -353,8 +358,8 @@ def _absorb(conn: sqlite3.Connection, old: db.Row, run_id: str, a: float, b: flo
         for piece, reasons in ((s[s["t"] < a], {"end_reason": "end"}), (s[s["t"] >= b], {"start_reason": "start"})):
             if len(piece) < 2 or piece["t"][-1] - piece["t"][0] < _MIN_PIECE_S:
                 continue
-            row = db.insert(conn, "tracks", {**{k: tr[k] for k in ("match_id", "asset_id", "cls", "mean_conf", "team_id", "team_conf", "color", "start_reason", "end_reason", "excluded")},
-                                             **reasons, "run_id": run_id, "t_start": float(piece["t"][0]), "t_end": float(piece["t"][-1]), "n": len(piece)})
+            row = db.insert(conn, "tracks", {**{k: tr[k] for k in ("match_id", "asset_id", "cls", "mean_conf", "team_id", "team_conf", "start_reason", "end_reason", "excluded")},
+                                             **reasons, "color": color, "run_id": run_id, "t_start": float(piece["t"][0]), "t_end": float(piece["t"][-1]), "n": len(piece)})
             smp.write_track(conn, row["id"], piece)
             n += 1
     return n
@@ -369,12 +374,12 @@ def _after_run(ctx: JobContext, run_id: str) -> dict[str, Any]:
         identities = identity.propose_after_run(conn, run_id, replace_confirmed=bool(ctx.payload.get("replace_confirmed")))
         run = db.get(conn, "analysis_runs", run_id)
         located = locations.refresh(conn, run["match_id"], run["asset_id"])
-        return {"teams_assigned": len(mapping), "identity": identities, "events_located": located, "review_items": _rebuild_review(ctx)}
+        return {"teams_assigned": len(set(mapping.values())), "identity": identities, "events_located": located, "review_items": _rebuild_review(ctx)}
 
 
 def _rebuild_review(ctx: JobContext) -> int:
     from . import review
-    return review.rebuild(ctx.conn, db.get(ctx.conn, "video_assets", ctx.payload["asset_id"])["match_id"])
+    return review.rebuild(ctx.conn, db.get(ctx.conn, "video_assets", ctx.payload["asset_id"])["match_id"], check=ctx.check)
 
 
 # ── Planos ───────────────────────────────────────────────────────────────────────────────────

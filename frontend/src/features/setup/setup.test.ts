@@ -5,7 +5,7 @@ import { explainErrors, presetRange } from './calibration'
 import { clockAt, clockLabel, clockToPeriod, parseClock } from './clock'
 import { boxesAt, nudgeBox } from './FindInVideo'
 import { asset, F11, match, period, segment } from './fixtures'
-import { addablePeriods, continuedClock, homeAttacks, isProvisional, moveEdge, ownAttacks, periodSlots, proposedSide, provisionalEnd } from './periods'
+import { addablePeriods, clockClash, continuedClock, homeAttacks, isProvisional, latestOf, moveEdge, ownAttacks, periodSlots, playOf, proposedSide, provisionalEnd, withFollowers } from './periods'
 import { readiness } from './readiness'
 
 const H1 = period(), H2 = period({ id: 'p2', kind: 'H2', name: '2.ª parte', ord: 2, clock_start_s: 2700 })
@@ -80,6 +80,37 @@ describe('marcar partes', () => {
     expect(continuedClock(first, 'v1', 1500)).toBe(1400)                                  // mismo vídeo: el reloj no se paró
     expect(continuedClock(first, 'v2', 0)).toBe(1200)                                     // otro archivo: sigue donde se cortó
     expect(continuedClock(undefined, 'v1', 0)).toBe(0)
+  })
+
+  describe('una parte repartida en varios archivos', () => {
+    const file = (n: number, t_start: number, t_end: number, period_start_s: number) => segment({ id: `s${n}`, asset_id: `v${n}`, t_start, t_end, period_start_s })
+    const four = [1, 2, 3, 4].map((n) => asset({ id: `v${n}`, duration_s: 60 }))
+    /** Aplica las ediciones como lo hará el servidor. */
+    const after = (own: ReturnType<typeof segment>[], edits: ReturnType<typeof withFollowers>) => own.map((s) => ({ ...s, ...edits.find((e) => e.id === s.id)?.patch }).period_start_s)
+
+    it('cada archivo sigue al que acaba más tarde en el partido, aunque su vídeo empiece en cero', () => {
+      const own = [file(1, 30, 60, 0)]
+      for (const [n, end] of [[2, 50], [3, 30], [4, 60]]) own.push(file(n, 0, end, continuedClock(latestOf(playOf(own, 'p1')), `v${n}`, 0)))
+      expect(own.map((s) => s.period_start_s)).toEqual([0, 30, 80, 110])
+      expect(playOf([own[2], own[0], own[3], own[1]], 'p1').map((s) => s.id)).toEqual(['s1', 's2', 's3', 's4'])
+    })
+    it('al corregir un borde, los que seguían ese reloj se recolocan y el escrito a mano no', () => {
+      const own = [file(1, 30, 60, 0), file(2, 0, 50, 30), file(3, 0, 30, 80), file(4, 0, 60, 900)]
+      expect(after(own, withFollowers(own, 's1', { t_start: 10 }, 2700, four))).toEqual([0, 50, 100, 900])
+      expect(after(own, withFollowers(own, 's2', { t_end: 40 }, 2700, four))).toEqual([0, 30, 70, 900])
+    })
+    it('en el mismo vídeo aparta primero los de detrás, para que el reloj no retroceda', () => {
+      const own = [segment({ t_start: 100, t_end: 1300 }), segment({ id: 's2', t_start: 1500, t_end: 2800, period_start_s: 1400 })]
+      expect(withFollowers(own, 's1', { t_start: 40 }, 2700, [asset()]).map((e) => [e.id, e.patch.period_start_s])).toEqual([['s2', 1460], ['s1', 0]])
+      expect(withFollowers(own, 's1', { t_start: 160 }, 2700, [asset()]).map((e) => e.id)).toEqual(['s1', 's2'])
+      expect(withFollowers(own, 's1', { t_end: 1200 }, 2700, [asset()]).map((e) => e.id)).toEqual(['s1'])
+    })
+    it('avisa si dos archivos sin sincronizar dicen contener el mismo minuto', () => {
+      const own = [file(1, 10, 60, 0), file(2, 0, 50, 30)]
+      expect(clockClash(own, four)?.map((s) => s.id)).toEqual(['s1', 's2'])
+      expect(clockClash(own, [four[0], { ...four[1], sync_ref_asset_id: 'v1', sync_offset_s: 20 }])).toBeNull()
+      expect(clockClash([file(1, 10, 60, 0), file(2, 0, 50, 50)], four)).toBeNull()
+    })
   })
 })
 

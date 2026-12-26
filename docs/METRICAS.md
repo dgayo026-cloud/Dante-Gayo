@@ -13,8 +13,14 @@ que se observe en un vídeo real de grada.
 - **Minutos.** Todo se mide en reloj de periodo: dos cámaras o dos revisiones del mismo minuto cuentan una vez.
 - **Ámbito.** Minutos jugados si constan (declarados o por tramos). Si no constan, las partes completas, que son una cota superior.
 - **Tasa.** Por la duración estándar del formato (90 en fútbol 11, 60 en fútbol 7, 40 en sala, 10 en ejercicios). Usa solo lo que
-  ocurre dentro de los minutos revisados y se rotula como tasa del tramo observado cuando no cubren todo lo jugado.
+  ocurre dentro de los minutos revisados y se rotula como tasa del tramo observado cuando no cubren todo lo jugado. La carga
+  observada (distancia, sprints…) va por minuto rastreado: no se extrapola al partido.
 - **Porcentajes.** Numerador ÷ denominador de resultado conocido. Lo desconocido se enseña aparte. Con denominador cero no hay valor.
+  Con pocas acciones en el denominador (`small_sample_n`) el valor lleva el aviso de muestra pequeña, aunque la cobertura sea completa.
+- **Preguntas sin contestar.** «Recepciones bajo presión», «Pases clave» y las demás que salen de contestar algo a mano: una acción
+  sin contestar no es un «no». Si falta en todas, no hay dato; si falta en algunas, el valor es parcial y dice en cuántas.
+- **Goles y resultado.** Si los goles etiquetados no dan el resultado guardado, goles, asistencias, conversión y goles recibidos se
+  quedan en parcial y dicen que faltan goles por etiquetar.
 - **Varios partidos.** Se suman numeradores, denominadores y minutos. Nunca se promedian porcentajes.
 - **Pases, igual en todas partes.** Cuenta cada evento Pase una vez, aunque sea progresivo, clave y al área. Los centros y los saques
   con el pie cuentan; los de banda no (se puede cambiar en criterios). Un pase desviado vale por cómo acaba. Los eventos de balón
@@ -939,20 +945,20 @@ Tiempo con control confirmado del equipo entre el tiempo con control atribuido a
 
 ### Secuencias · `sequences`
 
-Secuencias etiquetadas del equipo, por fase.
+Fases del equipo que marcas en el editor con inicio y fin, repartidas por tipo. Las que no tienen equipo cuentan como de tu equipo.
 
 - Unidad: secuencias
-- Necesita: secuencias etiquetadas
+- Necesita: eventos Fase con inicio y fin
 - Fuente: Secuencias confirmadas
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol
 - Versión: 1
 
 ### Duración de las secuencias · `sequence_duration`
 
-Mediana de la duración de las secuencias etiquetadas.
+Mediana de la duración de las secuencias.
 
 - Unidad: s
-- Necesita: secuencias etiquetadas
+- Necesita: eventos Fase con inicio y fin
 - Fuente: Secuencias confirmadas
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol
 - Versión: 1
@@ -964,7 +970,7 @@ Secuencias de salida, ataque, transición ofensiva o balón parado con al menos 
 - Unidad: %
 - Numerador: Secuencias con tiro
 - Denominador: Secuencias con balón
-- Necesita: secuencias etiquetadas; tiros etiquetados
+- Necesita: eventos Fase con inicio y fin; tiros etiquetados
 - Fuente: Secuencias y tiros confirmados
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol
 - Versión: 1
@@ -976,7 +982,7 @@ Secuencias de ataque o transición ofensiva con un pase completado o conducción
 - Unidad: %
 - Numerador: Ataques que llegan al área
 - Denominador: Ataques en que se sabe
-- Necesita: secuencias etiquetadas; ubicación de las acciones
+- Necesita: eventos Fase con inicio y fin; ubicación de las acciones
 - Fuente: Secuencias y eventos confirmados
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol
 - Versión: 1
@@ -1139,82 +1145,90 @@ Todo lo etiquetado, incluidas tus etiquetas propias, por tipo.
 
 ### Toques por parte · `by_period`
 
-Etiquetas con balón repartidas por parte, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
+Los mismos toques de «Toques confirmados» repartidos por parte, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
 
 - Unidad: toques
 - Necesita: partes marcadas
 - Fuente: Eventos confirmados o corregidos
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
+- Criterios: mismo toque (0,4 s)
 - Versión: 1
 
 ### Toques por marcador · `by_score`
 
-Etiquetas con balón repartidas por marcador en ese momento, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
+Los mismos toques de «Toques confirmados» repartidos por marcador en ese momento, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
 
 - Unidad: toques
 - Necesita: goles etiquetados; resultado
 - Fuente: Eventos confirmados o corregidos
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
+- Criterios: mismo toque (0,4 s)
 - Versión: 1
 
 ### Toques por fase · `by_phase`
 
-Etiquetas con balón repartidas por fase del juego, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
+Los mismos toques de «Toques confirmados» repartidos por fase del juego, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
 
 - Unidad: toques
-- Necesita: secuencias o eventos Fase
+- Necesita: eventos Fase con inicio y fin
 - Fuente: Eventos confirmados o corregidos
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
+- Criterios: mismo toque (0,4 s)
 - Versión: 1
 
 ### Toques por zona · `by_zone`
 
-Etiquetas con balón repartidas por tercio, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
+Los mismos toques de «Toques confirmados» repartidos por tercio, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
 
 - Unidad: toques
 - Necesita: ubicación o zona; sentido de ataque
 - Fuente: Eventos confirmados o corregidos
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
+- Criterios: mismo toque (0,4 s)
 - Versión: 1
 
 ### Toques por presión · `by_pressure`
 
-Etiquetas con balón repartidas por tipo de presión, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
+Los mismos toques de «Toques confirmados» repartidos por tipo de presión, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
 
 - Unidad: toques
 - Necesita: presión marcada
 - Fuente: Eventos confirmados o corregidos
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
+- Criterios: mismo toque (0,4 s)
 - Versión: 1
 
 ### Toques en casa y fuera · `by_venue`
 
-Etiquetas con balón repartidas por sede, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
+Los mismos toques de «Toques confirmados» repartidos por sede, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
 
 - Unidad: toques
 - Necesita: equipos del partido
 - Fuente: Eventos confirmados o corregidos
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
+- Criterios: mismo toque (0,4 s)
 - Versión: 1
 
 ### Toques por rol · `by_role`
 
-Etiquetas con balón repartidas por rol en el partido, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
+Los mismos toques de «Toques confirmados» repartidos por rol en el partido, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
 
 - Unidad: toques
 - Necesita: rol en la participación o en la ficha
 - Fuente: Eventos confirmados o corregidos
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
+- Criterios: mismo toque (0,4 s)
 - Versión: 1
 
 ### Toques por rival · `by_rival`
 
-Etiquetas con balón repartidas por rival, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
+Los mismos toques de «Toques confirmados» repartidos por rival, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.
 
 - Unidad: toques
 - Necesita: equipos del partido
 - Fuente: Eventos confirmados o corregidos
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
+- Criterios: mismo toque (0,4 s)
 - Versión: 1
 
 ## Avanzadas
@@ -1402,7 +1416,7 @@ Pérdidas tras las que el rival progresó o tiró, entre las que tienen marcado 
 Secuencias del equipo con tiro, según el tercio de su primera acción con zona conocida.
 
 - Unidad: secuencias
-- Necesita: secuencias etiquetadas; tiros; ubicación
+- Necesita: eventos Fase con inicio y fin; tiros; ubicación
 - Fuente: Secuencias y eventos confirmados
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol
 - Versión: 1

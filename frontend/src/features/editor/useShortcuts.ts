@@ -19,17 +19,29 @@ export function useShortcuts(bindings: Bindings, run: (id: string) => boolean | 
   const live = useRef({ bindings, run })
   live.current = { bindings, run }
   useEffect(() => {
+    // Desplegable o casilla enfocados con el ratón. Conservan el foco después de elegir, y la tecla siguiente cambiaría su valor
+    // en vez de etiquetar. A quien llega con el tabulador se le respeta: ahí las teclas sí son del campo.
+    let clicked: Element | null = null
+    const onPointer = (e: PointerEvent) => {
+      const el = e.target instanceof Element ? e.target : null
+      clicked = el?.closest('label')?.control ?? el?.closest('select, input') ?? null
+      if (!clicked?.matches('select, input:is([type="checkbox"], [type="radio"])')) clicked = null
+    }
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') clicked = null
       if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return
       const combo = comboOf(e)
-      if (!combo || belongsToFocus(e.target, combo)) return
+      const free = clicked !== null && clicked === e.target
+      if (!combo || (!free && belongsToFocus(e.target, combo))) return
+      if (free) (e.target as HTMLElement).blur()
       const { bindings: b, run: go } = live.current
       const id = b.byKey.get(combo)
       if (!id || (e.repeat && !b.repeat.has(id))) return
       if (go(id) !== false) e.preventDefault()
     }
+    window.addEventListener('pointerdown', onPointer, true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => { window.removeEventListener('pointerdown', onPointer, true); window.removeEventListener('keydown', onKey) }
   }, [])
 }
 

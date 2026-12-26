@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
 import sqlite3
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +20,7 @@ from ..ids import new_id
 from ..jobs import core
 from . import index, probe
 
-EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
+EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".mts", ".m2ts", ".ts", ".avi"}
 SPARE_BYTES = 1024**3  # hueco que se deja libre: la base de datos y la copia de reproducción también escriben
 
 
@@ -30,12 +32,53 @@ def home(settings: Settings, asset: db.Row) -> Path:
     return settings.media_dir / asset["match_id"] / asset["id"]
 
 
-def original_path(settings: Settings, asset: db.Row) -> Path:
+def find_original(settings: Settings, asset: db.Row) -> Path:
+    """Dónde está el original, sin comprobar que siga siendo el que se importó. Solo para volver a prepararlo."""
     path = Path(asset["original_path"]) if asset["storage"] == "linked" else settings.resolve(asset["original_path"])
     if not path.is_file():
-        raise AppError("original_no_encontrado", "No encuentro el vídeo original. Si está en un disco externo, conéctalo; si lo moviste, "
-                       "vuelve a importarlo.", {"asset_id": asset["id"]}, status=409)
+        raise AppError("original_no_encontrado", GONE, {"asset_id": asset["id"]}, status=409)
     return path
+
+
+def original_path(settings: Settings, asset: db.Row) -> Path:
+    """El original, con la seguridad de que es el que se etiquetó: un archivo enlazado lo puede sobrescribir cualquiera."""
+    path = find_original(settings, asset)
+    if asset["storage"] == "linked" and _replaced(path, asset):
+        raise AppError("original_cambiado", CHANGED, {"asset_id": asset["id"]}, status=409)
+    return path
+
+
+GONE = ("No encuentro el vídeo original. Si está en un disco externo, conéctalo; si lo moviste o le cambiaste el nombre, vuelve a "
+        "importarlo en este partido: lo que etiquetaste se conserva.")
+CHANGED = ("El archivo enlazado ha cambiado desde que lo importaste. Vuelve a dejar el vídeo original en su sitio o, si el bueno es el de ahora, "
+           "vuelve a prepararlo y comprueba que las etiquetas siguen cayendo en su sitio.")
+
+
+def _replaced(path: Path, asset: db.Row, *, hashing: bool = True) -> bool:
+    """¿Hay otro contenido en la ruta de un vídeo enlazado? Solo se lee entero si la fecha no es la que se apuntó."""
+    now = path.stat()
+    if now.st_size != asset["size_bytes"]:
+        return True
+    if now.st_mtime_ns == asset["linked_mtime_ns"] or not asset["sha256"] or not hashing:
+        return False
+    return _fingerprint(path, now.st_size, now.st_mtime_ns) != asset["sha256"]
+
+
+@lru_cache(maxsize=256)
+def _fingerprint(path: Path, size: int, mtime_ns: int) -> str:
+    """sha256 de un archivo. Tamaño y fecha son parte de la clave: si cambian, se vuelve a leer."""
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _link_notice(asset: db.Row) -> list[dict[str, str]]:
+    """Aviso de que el archivo enlazado ya no está o es otro, para saberlo antes de pedir un clip."""
+    if asset["storage"] != "linked":
+        return []
+    path = Path(asset["original_path"])
+    if not path.is_file():
+        return [{"code": "original_no_encontrado", "message": GONE}]
+    return [{"code": "original_cambiado", "message": CHANGED}] if _replaced(path, asset, hashing=False) else []
 
 
 def load_times(settings: Settings, asset: db.Row) -> np.ndarray:
@@ -79,7 +122,9 @@ def register_asset(conn: sqlite3.Connection, settings: Settings, match_id: str, 
     db.get(conn, "matches", match_id)
     path = Path(path).resolve(strict=True)
     info = probe.inspect(path)
-    asset_id, size = new_id("video_assets"), path.stat().st_size
+    stat = path.stat()
+    size, moved = stat.st_size, _moved(conn, match_id, path, stat)
+    asset_id = moved["id"] if moved else new_id("video_assets")
     payload: dict[str, Any] = {"asset_id": asset_id}
     if storage == "linked":
         original = str(path)
@@ -88,30 +133,49 @@ def register_asset(conn: sqlite3.Connection, settings: Settings, match_id: str, 
         target = settings.media_dir / match_id / asset_id / f"original{suffix if suffix in EXTENSIONS else '.mp4'}"
         original = target.relative_to(settings.data_dir).as_posix()
         if path.is_relative_to(settings.tmp_dir.resolve()):
-            target.parent.mkdir(parents=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(path, target)
         else:
             require_space(settings, size)
             payload["source"] = str(path)
+    where = {"filename": display_name(filename), "storage": storage, "original_path": original, "size_bytes": size,
+             "linked_mtime_ns": stat.st_mtime_ns if storage == "linked" else None}
+    if moved:
+        row = db.update(conn, "video_assets", asset_id, where)
+        if "source" in payload or row["status"] not in ("ready", "partial"):
+            core.enqueue(conn, "ingest", payload, match_id=match_id, asset_id=asset_id, dedupe_key=f"ingest:{asset_id}")
+        return row
     with db.tx(conn):
         last = db.one(conn, "SELECT max(ord) AS n FROM video_assets WHERE match_id=?", (match_id,))["n"]
         row = db.insert(conn, "video_assets", {
-            **info, "id": asset_id, "match_id": match_id, "ord": 0 if last is None else last + 1, "label": label, "filename": display_name(filename),
-            "storage": storage, "original_path": original, "size_bytes": size, "origin": origin, "origin_note": origin_note,
-            "duration_s": info["probe"]["declared_duration_s"]})
+            **info, **where, "id": asset_id, "match_id": match_id, "ord": 0 if last is None else last + 1, "label": label,
+            "origin": origin, "origin_note": origin_note, "duration_s": info["probe"]["declared_duration_s"]})
         core.enqueue(conn, "ingest", payload, match_id=match_id, asset_id=asset_id, dedupe_key=f"ingest:{asset_id}")
     return row
 
 
+def _moved(conn: sqlite3.Connection, match_id: str, path: Path, stat: os.stat_result) -> db.Row | None:
+    """El vídeo enlazado de este partido que ya no está en su ruta y es este mismo archivo: se le dice dónde está ahora en vez
+    de crear otro sin sus etiquetas. La huella solo se calcula si el tamaño coincide."""
+    for a in db.rows(conn, "SELECT * FROM video_assets WHERE match_id=? AND storage='linked' AND size_bytes=? AND sha256 IS NOT NULL ORDER BY ord",
+                     (match_id, stat.st_size)):
+        if not Path(a["original_path"]).is_file() and _fingerprint(path, stat.st_size, stat.st_mtime_ns) == a["sha256"]:
+            return a
+    return None
+
+
 def delete_asset(conn: sqlite3.Connection, settings: Settings, asset: db.Row) -> None:
     """Borra el vídeo, lo que cuelga de él y sus archivos. Un original enlazado no se toca."""
+    idle = [r["id"] for r in db.rows(conn, "SELECT id FROM jobs WHERE asset_id=? AND status<>'running'", (asset["id"],))]
     with db.tx(conn):
         # Un trabajo en marcha se desliga antes de borrar: así ve la cancelación en vez de quedarse sin su propia fila.
         conn.execute("UPDATE jobs SET cancel_requested=1, asset_id=NULL WHERE asset_id=? AND status='running'", (asset["id"],))
         conn.execute("UPDATE video_assets SET sync_offset_s=NULL, sync_drift=0, sync_points='[]' WHERE sync_ref_asset_id=?", (asset["id"],))
         db.delete(conn, "video_assets", asset["id"])
         journal.bump(conn, asset["match_id"])
-    shutil.rmtree(home(settings, asset), ignore_errors=True)
+    # Lo que dejó a medias un trabajo que falló se guardaba para reintentarlo; uno en marcha limpia lo suyo al parar.
+    for folder in (home(settings, asset), *(settings.tmp_dir / i for i in idle)):
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 # ── Forma de la API ──────────────────────────────────────────────────────────────────────────
@@ -136,5 +200,5 @@ def asset_view(asset: db.Row) -> dict[str, Any]:
         "sprite": {"url": f"{base}/sprite?v={v}", "cols": thumbs["sprite_cols"], "rows": thumbs["sprite_rows"],
                    **{k: thumbs[k] for k in ("tile_w", "tile_h", "interval_s", "count")}} if thumbs and thumbs.get("count") else None,
         "frames_url": f"{base}/frames?v={v}" if indexed else None,
-        "notices": p.get("notices", []),
+        "notices": [*p.get("notices", []), *_link_notice(asset)],
     }

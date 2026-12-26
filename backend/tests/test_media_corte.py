@@ -204,6 +204,27 @@ def test_los_colores_no_cambian_al_pasar_por_el_dibujo(field, tmp_path):
     assert np.abs(before - after).max() <= 6
 
 
+TAGS = ("color_space", "color_transfer", "color_primaries")
+
+
+@pytest.mark.parametrize(("size", "tags"), [((640, 360), ("bt470bg", "bt470bg", "bt470bg")), ((640, 360), ("bt709", "bt709", "bt709")), ((1280, 720), ("smpte170m", "smpte170m", "smpte170m")), ((640, 360), None)])
+def test_el_clip_dibujado_declara_el_color_del_original(tmp_path, size, tags):
+    src = write_coded_video(tmp_path / "v.mp4", cfr(1, 25), size)
+    if tags:
+        w, trc, prim = tags
+        ffmpeg("-i", src, "-vf", f"scale=out_color_matrix={w}:out_range=tv,setparams=colorspace={w}:color_trc={trc}:color_primaries={prim}", "-c:v", "libx264", tmp_path / "t.mp4")
+        src = tmp_path / "t.mp4"
+    plain, drawn = tmp_path / "corte.mp4", tmp_path / "dibujo.mp4"
+    info, idx = opened(src)
+    cut(src, plain, 0, 1, info, times=idx)
+    render.compose([render.Shot(src, info, idx, 0, 1, render={"title_card": True}, card=("Título",))], drawn, tmp_path)
+    seen = [json.loads(proxy.ffmpeg.probe(x, "-select_streams", "v:0", "-show_entries", f"stream={','.join(TAGS)}", "-of", "json")[0])["streams"][0] for x in (src, plain, drawn)]
+    assert seen[0] == seen[1] == seen[2] == (dict(zip(TAGS, tags, strict=True)) if tags else {})
+    y, x = round(size[1] * 0.8), round(size[0] * 0.8)
+    before, after = frames(src)[3][y, x].astype(int), frames(drawn)[-3][y, x].astype(int)
+    assert np.abs(before - after).max() <= 6
+
+
 def note(kind, geometry, a, b, text="", **style) -> dict:
     return {"kind": kind, "t_start": a, "t_end": b, "geometry": geometry, "style": style, "text": text}
 

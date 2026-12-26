@@ -41,7 +41,7 @@ def test_crear_y_leer_con_todo_calculado(conn, m):
     assert e["participants"] == [{"player_id": m.mate["id"], "role": "receiver", "player_name": "Bea"}]
     assert e["location_source"] == "manual" and e["tags"] == ["salida"] and e["counts"] is True
     assert e["clip"] == {"t_start": 4687.0, "t_end": 4697.0}
-    assert (e["review_status"], e["source"], e["taxonomy_id"], e["taxonomy_version"]) == ("confirmed", "manual", "futbol-base", 1)
+    assert (e["review_status"], e["source"], e["taxonomy_id"], e["taxonomy_version"]) == ("confirmed", "manual", "futbol-base", 2)
 
 
 def test_clip_no_se_sale_del_video(conn, m):
@@ -171,6 +171,28 @@ def test_en_bloque_es_un_solo_paso(client, conn, m):
     assert [e["id"] for e in restored] == ids and {e["review_status"] for e in restored} == {"proposed"}
     r = client.post(url, json={"ids": [ids[0], "evt_no"], "action": "delete"})
     assert r.status_code == 404 and len(events.load(conn, match_ids=[m.id])) == 5, "si uno falla no se borra ninguno"
+
+
+def test_mover_una_jugada_mueve_su_recorte(client, conn, m):
+    e = client.post(f"/api/matches/{m.id}/events", json={"asset_id": m.asset["id"], "type": "pass", "t": 110.0, "clip_start": 108.0, "clip_end": 113.0}).json()
+    url = f"/api/events/{e['id']}"
+
+    def clip(**patch):
+        got = client.patch(url, json=patch).json()
+        return got["t"], got["clip_start"], got["clip_end"]
+
+    assert clip(t=111.0) == (111.0, 108.0, 113.0), "si sigue dentro, el recorte puesto a mano no se toca"
+    assert clip(t=131.0) == (131.0, 128.0, 133.0)
+    assert clip(t=1.0) == (1.0, 0.0, 3.0), "sin salirse del vídeo"
+    assert clip(t=200.0, clip_start=195.0, clip_end=201.0) == (200.0, 195.0, 201.0), "si llega un recorte nuevo, manda"
+    r = client.patch(url, json={"clip_start": 201.0, "clip_end": 210.0})
+    assert r.status_code == 422 and "incluir el instante" in r.json()["error"]["message"]
+    new = client.post(f"/api/matches/{m.id}/events", json={"asset_id": m.asset["id"], "type": "pass", "t": 30.0, "clip_start": 8.0, "clip_end": 13.0})
+    assert new.status_code == 422 and new.json()["error"]["detail"][0]["campo"] == "clip_end"
+    # Uno que ya se guardó descolocado vuelve a los márgenes generales al moverlo, y se puede editar lo demás.
+    conn.execute("UPDATE events SET clip_start=8, clip_end=13 WHERE id=?", (e["id"],))
+    assert client.patch(url, json={"notes": "x"}).status_code == 200
+    assert clip(t=300.0) == (300.0, None, None)
 
 
 def test_fusionar_y_deshacer(client, conn, make, m):

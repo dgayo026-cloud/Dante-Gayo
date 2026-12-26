@@ -12,7 +12,7 @@ import { PointLegend, Points } from '@/features/pitch/layers'
 import { Pitch } from '@/features/pitch/Pitch'
 import { Figure } from '@/features/stats/MetricTable'
 import { MetricStatusTag } from '@/features/stats/MetricStatusTag'
-import { fmtCoverage, fmtRatio } from '@/features/stats/value'
+import { capital, commonText, fmtCoverage, fmtRate, fmtRatio } from '@/features/stats/value'
 import { t, tn } from '@/i18n'
 import { Button, cx, Loading, Notice, Textarea } from '@/ui'
 import { hiddenOf, isEdited, sectionKey, setText, statementKey, textOf, toggleHidden, type Edits } from './edits'
@@ -40,7 +40,7 @@ function Section({ report, editing, onEdits, onEvidence, section: s }: ReportBod
   return (
     <SectionShell title={s.title} hidden={hidden.has(key)} editing={editing} onToggle={() => onEdits(toggleHidden(edits, key))}>
       {(note || editing) && <Editable text={note} computed={computed} edited={isEdited(edits, key)} editing={editing} label={t(computed ? 'informes.texto_de' : 'informes.nota_de', { x: s.title })} onSave={(text) => onEdits(setText(edits, key, text, computed))}>{note ? <p className="rp-note">{note}</p> : <p className="small muted">{t('informes.anadir_nota')}</p>}</Editable>}
-      {s.rows && <dl className="rp-rows">{s.rows.map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>}
+      {s.rows && <dl className="rp-rows">{s.rows.map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.label === t('analisis.posicion') ? capital(r.value) : r.value}</dd></div>)}</dl>}
       {s.metrics && <MetricLines metrics={s.metrics} matchId={one} onEvidence={onEvidence} />}
       {statements.length > 0 && <div className="rp-lines">{statements.map((x) => {
         const k = statementKey(x.id), text = textOf(edits, k, x.text), off = hidden.has(k), changed = (report.params.review_edits as string[] | undefined)?.includes(k)
@@ -89,19 +89,22 @@ function Editable({ text, computed, edited, editing, label, onSave, extra, child
 }
 
 function MetricLines({ metrics, matchId, onEvidence }: { metrics: MetricValue[]; matchId?: Id; onEvidence: (r: EvidenceRequest) => void }) {
-  return (
+  // Con qué minutos se hacen las tasas es lo mismo para casi todas: se dice una vez, debajo.
+  const rate = commonText(metrics.flatMap((m) => (m.rate?.value != null && m.rate.label) || []))
+  return (<>
     <table className="table rp-metrics">
       <thead className="sr-only"><tr><th>{t('analisis.col_metrica')}</th><th>{t('analisis.col_valor')}</th><th>{t('analisis.col_de')}</th><th>{t('analisis.col_estado')}</th></tr></thead>
       <tbody>{metrics.map((m) => (
         <tr key={m.id}>
           <th scope="row">{matchId ? <Link to={`/partido/${matchId}/datos?metrica=${m.id}`}>{m.name}</Link> : m.name}</th>
           <td className="right"><Figure metric={m} onEvidence={onEvidence} /></td>
-          <td className="num small">{fmtRatio(m)}</td>
+          <td className="num small">{[fmtRatio(m), fmtRate(m.rate, rate)].filter(Boolean).join(' · ')}</td>
           <td className="small"><MetricStatusTag status={m.status} /><span className="xs muted rp-why">{m.reason ?? fmtCoverage(m.coverage)}</span></td>
         </tr>
       ))}</tbody>
     </table>
-  )
+    {rate && <p className="xs muted">{t('analisis.comparar_tasas', { texto: rate })}</p>}
+  </>)
 }
 
 function Clips({ ids, title, onEvidence }: { ids: Id[]; title: string; onEvidence: (r: EvidenceRequest) => void }) {

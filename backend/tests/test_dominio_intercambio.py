@@ -277,3 +277,51 @@ def test_documentacion_al_dia(client, conn, m):
     assert set(sample) == set(exported) and all(set(sample[k][0]) <= set(exported[k][0]) for k in ("videos", "periods", "segments", "events"))
     assert set(sample["match"]) <= set(exported["match"])
     assert counts(send(client, m, json.dumps(sample), "json")) == (1, 0, 0, 0)
+
+
+# ── Datos que no se podrían guardar o volver a enviar ────────────────────────────────────────
+
+
+def test_infinitos_y_formas_raras_se_quedan_en_su_fila(client, conn, m):
+    r = send(client, m, "tipo;t;confianza\nPase;2;0,5\nPase;3;inf\nPase;nan;\n")
+    assert counts(r) == (1, 0, 0, 2) and [(e["row"], e["field"], e["value"]) for e in r["errors"]] == [(3, "confidence", "inf"), (4, "t", "nan")]
+    bad = ['"evidence": {"cosa": NaN}', '"evidence": {"merged_external_ids": 5}', '"evidence": [1]', '"confidence": Infinity', '"notes": "media cara \\ud83d"',
+           '"period_id": ["x"]', '"player_id": {"a": 1}', '"team_id": ["x"]', '"video_id": ["x"]', '"type_label": {"a": 1}', '"links": [{"kind": "same_play", "to": ["x"]}]',
+           '"participants": [{"player_id": ["x"]}]', '"sightings": [{"video": "b.mp4", "t": "nunca"}]', '"taxonomy_id": "futbol-base", "taxonomy_version": "nan"',
+           '"player_number": 1e400', '"player_number": 8.5', f'"player_number": {"9" * 400}', '"attrs": {"pressure": {"a": 1}}', '"external_id": ["x"]']
+    for extra in bad:
+        r = send(client, m, f'[{{"type": "touch", "t": 5, {extra}}}, {{"type": "touch", "t": 6}}]', "json", create_players=True)
+        assert counts(r) == (1, 0, 0, 1) and r["errors"][0]["row"] == 1 and r["errors"][0]["message"], extra
+    found = client.get("/api/events", params={"match_id": m.id})
+    assert found.status_code == 200 and found.json()["total"] == 1 + len(bad)
+
+
+def test_una_celda_mala_no_tumba_la_importacion(client, conn, m):
+    r = send(client, m, "tipo;t;dorsal\nPase;2;8\nPase;3;nan\nPase;4;inf\nPase;5;6\n", create_players=True)
+    assert counts(r) == (2, 0, 0, 2) and [(e["row"], e["field"]) for e in r["errors"]] == [(3, "player_number"), (4, "player_number")]
+    # Un CSV con enlaces importado dos veces: la segunda no cambia nada y tampoco falla.
+    text = 'tipo;t;external_id;links\nPase;20;a;"[{""kind"": ""same_play"", ""to"": ""b""}]"\nPase;21;b;\n'
+    assert counts(send(client, m, text))[0] == 2 and counts(send(client, m, text)) == (0, 0, 2, 0)
+
+
+@pytest.mark.parametrize("vocabulary", ['{"types": [{"id": "zz", "outcomes": 3}]}', "[1]", '{"types": "abc"}', '{"attributes": {"x": 1}}', '{"outcomes": {"x": NaN}}', "7"])
+def test_vocabulario_mal_formado(client, conn, m, vocabulary):
+    r = client.post(f"/api/matches/{m.id}/events/import", json={"format": "json", "content": f'{{"vocabulary": {vocabulary}, "events": [{{"type": "zz", "t": 1}}]}}'})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "taxonomia_no_valida" and "vocabulario" in r.json()["error"]["message"]
+
+
+def test_vocabulario_incompleto_se_completa(client, conn, m):
+    r = send(client, m, '{"vocabulary": {"types": [{"id": "zz"}, {"label": "sin id"}]}, "events": [{"type": "zz", "t": 1}]}', "json")
+    assert counts(r) == (1, 0, 0, 0) and events.load(conn, match_ids=[m.id])[0]["type_label"] == "Zz"
+
+
+def test_por_la_api_tampoco_entran_y_uno_antiguo_no_bloquea_la_lista(client, conn, m):
+    url, head = f"/api/matches/{m.id}/events", {"content-type": "application/json"}
+    for extra in ('"evidence": {"a": NaN}', '"confidence": Infinity', '"notes": "\\ud83d"', '"attrs": {"pressure": "\\ud83d"}', '"evidence": {"merged_external_ids": [1]}'):
+        r = client.post(url, content=f'{{"type": "touch", "t": 5, "asset_id": "{m.asset["id"]}", {extra}}}', headers=head)
+        assert r.status_code == 422 and r.json()["error"]["message"], (extra, r.text)
+    assert client.post("/api/players", content=f'{{"project_id": "{m.project_id}", "name": "Ada \\ud83d"}}', headers=head).status_code == 422
+    e = events.create(conn, m.id, {"asset_id": m.asset["id"], "type": "touch", "t": 5.0})
+    conn.execute("UPDATE events SET evidence='{\"a\":Infinity,\"b\":[1,NaN]}' WHERE id=?", (e["id"],))      # como lo dejaba una versión anterior
+    assert client.get("/api/events", params={"match_id": m.id}).json()["events"][0]["evidence"] == {"a": None, "b": [1, None]}
+    assert client.get(f"/api/events/{e['id']}").status_code == 200

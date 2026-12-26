@@ -82,6 +82,22 @@ def goals(events: list[db.Row]) -> list[db.Row]:
     return out
 
 
+def sequences_of(saved: list[db.Row], events: list[db.Row], own_team: str | None) -> list[db.Row]:
+    """Secuencias que cuentan en un partido: las guardadas y los eventos Fase con inicio y fin (`event`), en orden de vídeo.
+
+    Sin equipo son del tuyo, que es de quien habla quien etiqueta «Ataque»: contarlas para los dos daría el mismo ataque a ambos."""
+    found = [{**s, "event": None} for s in saved if s["review_status"] in COUNTED and s["phase"] in PHASES]
+    kept = list(found)
+    for e in events:
+        phase = e["attrs"].get("phase")
+        if e["type"] != "phase" or phase not in PHASES or not e["t_end"] or e["t_end"] <= e["t"]:
+            continue
+        if not any(s["phase"] == phase and s["asset_id"] == e["asset_id"] and s["t_start"] < e["t_end"] and e["t"] < s["t_end"] for s in kept):
+            found.append({k: e[k] for k in ("id", "match_id", "asset_id", "team_id", "t_end", "tags", "notes", "clock", "source")}
+                         | {"phase": phase, "t_start": e["t"], "title": "", "event_ids": [], "outcome": None, "event": e})
+    return sorted(({**s, "team_id": s["team_id"] or own_team} for s in found), key=lambda s: (s["asset_id"], s["t_start"], s["id"]))
+
+
 def same_moment(a: db.Row, b: db.Row, window_s: float) -> bool:
     gap = seconds_between(a, b)
     return gap is not None and abs(gap) <= window_s
@@ -277,22 +293,49 @@ class MatchScope:
 
     @cached_property
     def phases(self) -> dict[str, PeriodTime]:
-        """Minutos de cada fase según las secuencias y los eventos Fase del equipo (o sin equipo)."""
+        """Minutos de cada fase según las secuencias del equipo."""
         team = self.team_id or self.own_team
         found: dict[str, list[PeriodTime]] = {p: [] for p in PHASES}
         for s in self.all_sequences:
-            if s["team_id"] is None or team is None or s["team_id"] == team:
+            if team is None or s["team_id"] == team:
                 found[s["phase"]].append(self.tl.video_to_period(s["asset_id"], [(s["t_start"], s["t_end"])]))
-        for e in self.counted:
-            phase = e["attrs"].get("phase")
-            if e["type"] == "phase" and phase in found and e["t_end"] and (e["team_id"] is None or team is None or e["team_id"] == team):
-                found[phase].append(self.tl.video_to_period(e["asset_id"], [(e["t"], e["t_end"])]))
         return {p: pt_union(v) for p, v in found.items()}
 
     @cached_property
     def all_sequences(self) -> list[db.Row]:
-        rows = db.rows(self.conn, "SELECT * FROM sequences WHERE match_id=? ORDER BY t_start", (self.id,))
-        return [s for s in rows if s["review_status"] in COUNTED and s["phase"] in PHASES]
+        """Secuencias guardadas y eventos Fase con inicio y fin, que son la forma de marcarlas en el editor."""
+        return sequences_of(db.rows(self.conn, "SELECT * FROM sequences WHERE match_id=?", (self.id,)), self.counted, self.own_team)
+
+    @cached_property
+    def score_marks(self) -> list[tuple[db.Row, tuple[int, int] | None]]:
+        """Goles y eventos Marcador en orden de partido. Los segundos fijan el marcador: (local, visitante)."""
+        order = {p["id"]: p["ord"] for p in self.tl.periods if p["kind"] != "PENS"}
+        marks: list[tuple[db.Row, tuple[int, int] | None]] = [(e, None) for e in goals(self.counted)]
+        for e in self.counted:
+            pair = e["attrs"].get("score_for"), e["attrs"].get("score_against")
+            if e["type"] == "score_change" and None not in pair:
+                away = (e["team_id"] or self.own_team or self.team_id) == self.match["away_team_id"]
+                home_away = pair[::-1] if away else pair
+                marks.append((e, (int(home_away[0]), int(home_away[1]))))
+        return sorted((m for m in marks if m[0]["clock"]["period_id"] in order), key=lambda m: (order[m[0]["clock"]["period_id"]], m[0]["clock"]["period_s"] or 0.0))
+
+    def _next_score(self, score: tuple[int, int], mark: tuple[db.Row, tuple[int, int] | None]) -> tuple[int, int]:
+        e, fixed = mark
+        return fixed or (score[0] + (e["team_id"] == self.match["home_team_id"]), score[1] + (e["team_id"] == self.match["away_team_id"]))
+
+    @cached_property
+    def goal_gap(self) -> tuple[tuple[int, int], str] | None:
+        """Goles que separan lo etiquetado del resultado guardado, (local, visitante), y cómo se dice. None si cuadra o no se sabe."""
+        saved = self.match["score_home"], self.match["score_away"]
+        if None in saved or not (self.counted or self._coverage_rows) or any(fixed is None and e["team_id"] not in self.sides for e, fixed in self.score_marks):
+            return None
+        tagged = (0, 0)
+        for mark in self.score_marks:
+            tagged = self._next_score(tagged, mark)
+        if tagged == saved:
+            return None
+        fix = "faltan goles por etiquetar" if tagged[0] <= saved[0] and tagged[1] <= saved[1] else "corrige uno de los dos"
+        return (saved[0] - tagged[0], saved[1] - tagged[1]), f"{self.match['title']}: el resultado guardado es {saved[0]}–{saved[1]} y los goles etiquetados dan {tagged[0]}–{tagged[1]}: {fix}."
 
     @cached_property
     def score_states(self) -> tuple[dict[str, PeriodTime], str | None]:
@@ -302,39 +345,26 @@ class MatchScope:
         if team not in self.sides or len(self.sides) < 2:
             return {}, f"{name}: no se sabe qué equipo es el tuyo, así que no hay marcador a favor o en contra."
         order = {p["id"]: p["ord"] for p in self.tl.periods if p["kind"] != "PENS"}
-        marks = []
-        for e in goals(self.counted):
-            if e["clock"]["period_id"] in order:
-                marks.append((e, None))
-        for e in self.counted:
-            a = e["attrs"]
-            if e["type"] == "score_change" and a.get("score_for") is not None and a.get("score_against") is not None and e["clock"]["period_id"] in order:
-                ours = (e["team_id"] or self.own_team or team) == team
-                marks.append((e, (a["score_for"], a["score_against"]) if ours else (a["score_against"], a["score_for"])))
+        marks, side = self.score_marks, self.sides.index(team)
         if any(e["clock"]["period_s"] is None or (fixed is None and e["team_id"] not in self.sides) for e, fixed in marks):
             return {}, f"{name}: hay goles sin minuto o sin equipo. Complétalos para filtrar por marcador."
-        marks.sort(key=lambda m: (order[m[0]["clock"]["period_id"]], m[0]["clock"]["period_s"]))
         out: dict[str, PeriodTime] = {s: {} for s in SCORE_STATES}
-        us = them = 0
-        pending = list(marks)
+        score = (0, 0)
         for pid in sorted(order, key=order.get):
             cursor = -FAR
-            here = [m for m in pending if m[0]["clock"]["period_id"] == pid]
-            for e, fixed in [*here, (None, None)]:
-                end = e["clock"]["period_s"] if e else FAR
-                state = "winning" if us > them else "losing" if us < them else "drawing"
+            for mark in [*(m for m in marks if m[0]["clock"]["period_id"] == pid), None]:
+                end = mark[0]["clock"]["period_s"] if mark else FAR
+                state = "winning" if score[side] > score[1 - side] else "losing" if score[side] < score[1 - side] else "drawing"
                 out[state].setdefault(pid, []).append((cursor, end))
                 cursor = end
-                if e and fixed:
-                    us, them = fixed
-                elif e:
-                    us, them = (us + 1, them) if e["team_id"] == team else (us, them + 1)
-        final = (self.match["score_home"], self.match["score_away"]) if self.venue == "home" else (self.match["score_away"], self.match["score_home"])
+                score = self._next_score(score, mark) if mark else score
+        final = self.match["score_home"], self.match["score_away"]
+        us, them = score[side], score[1 - side]
         if None in final:
             if not marks:
                 return {}, f"{name}: no hay goles etiquetados ni marcador final. Etiqueta los goles o escribe el resultado."
-        elif final != (us, them):
-            return {}, f"{name}: los goles etiquetados dan {us}–{them} y el resultado guardado es {final[0]}–{final[1]}. Corrige uno de los dos para filtrar por marcador."
+        elif final != score:
+            return {}, f"{name}: los goles etiquetados dan {us}–{them} y el resultado guardado es {final[side]}–{final[1 - side]}. Corrige uno de los dos para filtrar por marcador."
         return {s: {p: intervals.union(v) for p, v in t.items()} for s, t in out.items()}, None
 
     @cached_property
@@ -342,7 +372,7 @@ class MatchScope:
         """Por qué un filtro de tiempo no se puede aplicar aquí. Sin esos minutos no hay ni valor ni cero."""
         phase = self.query.get("phase")
         if phase and not pt_total(self.phases[phase]):
-            return f"{self.match['title']}: no hay secuencias etiquetadas de la fase «{PHASES[phase]}»."
+            return f"{self.match['title']}: no hay ninguna Fase «{PHASES[phase]}» marcada con inicio y fin."
         return self.score_states[1] if self.query.get("score_state") else None
 
     # ── Minutos ──
@@ -371,6 +401,17 @@ class MatchScope:
         return not self.time_filtered and {p["id"] for p in self.periods} >= {p["id"] for p in self.tl.periods if p["kind"] != "PENS"}
 
     @cached_property
+    def played_all(self) -> bool:
+        """¿Sus minutos declarados cubren el partido? Entonces también se sabe cuánto jugó en cada parte.
+
+        «90» es un partido completo aunque con el añadido durase 94: por eso basta con llegar a la duración nominal."""
+        declared = (self.participation or {}).get("minutes_declared")
+        regular = [p for p in self.tl.periods if p["kind"] != "PENS"]
+        if declared is None or self.stints is not None or self.whole_video or not regular:
+            return False
+        return declared * 60 >= min(sum(self.length(p) for p in regular), sum(p["nominal_s"] or self.length(p) for p in regular)) - EPS
+
+    @cached_property
     def played(self) -> tuple[float | None, str]:
         """(segundos jugados, origen). Para un equipo, lo que duraron las partes si se declaró."""
         if not self.player_id:
@@ -382,6 +423,8 @@ class MatchScope:
             return declared * 60, "declared"
         if self.stints is not None:
             return pt_total(self.stints), "stints"
+        if self.played_all:
+            return pt_total(pt_and(self.full, self.window)), "declared"
         return None, "none"
 
     # ── Revisión ──
@@ -428,10 +471,10 @@ class MatchScope:
         out = pt_union(pt_and(self.window, self._reviewed_by("self", f)) for f in families)
         return out if self.stints is None else pt_and(out, self.stints)
 
-    def coverage(self, time: PeriodTime, *, on_pitch: bool = True) -> Coverage:
-        """Compara unos minutos observados con los que habría que cubrir."""
-        seconds = pt_total(time)
+    def coverage(self, time: PeriodTime, *, on_pitch: bool = True, tracked: bool = False) -> Coverage:
+        """Compara unos minutos observados con los que habría que cubrir. `tracked`: se le vio a él, así que son suyos seguro."""
         full = pt_total(pt_and(self.full, self.window))
+        seconds = pt_total(pt_and(time, self.full))        # la ventana no tiene fin; lo que hay que cubrir, sí
         if self.whole_video:
             return Coverage(seconds, full, "vídeo completo: no hay partes marcadas", played_known=self.played[0] is not None or not self.player_id, bounded=self.match["kind"] != "match")
         if not self.player_id or not on_pitch:
@@ -441,9 +484,10 @@ class MatchScope:
             return Coverage(seconds, played if source == "declared" else pt_total(self.stints), "minutos jugados")
         if played is not None:
             # Solo consta el total: se cuenta lo que con seguridad coincide con su tiempo en el campo.
-            sure = max(0.0, seconds - max(0.0, full - played))
+            sure = seconds if tracked else max(0.0, seconds - max(0.0, full - played))
             return Coverage(min(sure, played), played, "minutos jugados declarados", per_minute=min(seconds, played) - sure <= 60.0)
-        return Coverage(seconds, full, "duración de las partes: no constan los minutos jugados", played_known=False)
+        known = (self.participation or {}).get("minutes_declared") is not None
+        return Coverage(seconds, full, f"duración de las partes: {'solo constan los minutos del partido entero' if known else 'no constan los minutos jugados'}", played_known=False)
 
     # ── Visión ──
     @cached_property
@@ -505,9 +549,9 @@ class Scope:
     def coverage(self, needs: Needs) -> Coverage:
         return self.coverage_of({p.id: p.reviewed(needs) for p in self.parts})
 
-    def coverage_of(self, times: dict[str, PeriodTime], *, on_pitch: bool = True) -> Coverage:
+    def coverage_of(self, times: dict[str, PeriodTime], *, on_pitch: bool = True, tracked: bool = False) -> Coverage:
         """Suma los minutos de cada partido. Los porcentajes nunca se promedian."""
-        items = [p.coverage(times.get(p.id, {}), on_pitch=on_pitch) for p in self.parts]
+        items = [p.coverage(times.get(p.id, {}), on_pitch=on_pitch, tracked=tracked) for p in self.parts]
         bases = list(dict.fromkeys(c.basis for c in items))
         return Coverage(sum(c.observed_s for c in items), sum(c.scope_s for c in items), "; ".join(bases) or "sin partidos",
                         all(c.per_minute for c in items), all(c.played_known for c in items), all(c.bounded for c in items))
@@ -519,6 +563,8 @@ class Scope:
             title = p.match["title"]
             if p.filter_problem:
                 out.append(p.filter_problem)
+            if p.goal_gap:
+                out.append(p.goal_gap[1])
             if p.whole_video and p.match["kind"] == "match":
                 out.append(f"{title}: no hay partes marcadas. Se usa el vídeo entero y no se puede saber qué parte del partido cubre.")
             usual = len(geometry.FORMATS[p.match["format"]]["periods"]) if p.match["format"] in geometry.FORMATS else 0

@@ -41,8 +41,12 @@ function MatchVideos({ matchId }: { matchId: Id }) {
   const [removing, setRemoving] = useState<VideoAsset | null>(null)
   const changed = () => { refreshMatch(matchId); refresh(['storage']) }
   const rename = useAction((b: { id: Id; label: string }) => api.updateAsset(b.id, { label: b.label }), { onSuccess: changed })
-  const remove = useAction((a: VideoAsset) => api.deleteAsset(a.id), {
-    onSuccess: (_, a) => { changed(); refresh(['clips'], ['jobs']); toast(t('biblioteca.borrado', { titulo: a.filename })); setRemoving(null) },
+  // Lo exportado son archivos aparte: no se van con el vídeo si no se pide.
+  const exports = useQuery({ queryKey: keys.exports({ match_id: matchId }), queryFn: () => api.exports({ match_id: matchId }), enabled: !!removing })
+  const made = exports.data?.filter((e) => (e.params.clips as { asset_id: Id }[] | undefined)?.some((c) => c.asset_id === removing?.id)) ?? []
+  const [alsoMade, setAlsoMade] = useState(false)
+  const remove = useAction(async (a: VideoAsset) => { await api.deleteAsset(a.id); if (alsoMade) await Promise.all(made.map((e) => api.deleteExport(e.id))) }, {
+    onSuccess: (_, a) => { changed(); refresh(['clips'], ['jobs'], ['exports']); toast(t('biblioteca.borrado', { titulo: a.filename })); setRemoving(null) },
   })
   if (detail.isError) return <ErrorBox error={detail.error} onRetry={() => void detail.refetch()} />
   if (!detail.data) return <Loading height={60} />
@@ -57,7 +61,7 @@ function MatchVideos({ matchId }: { matchId: Id }) {
             <span className="num small muted">{fmtBytes(a.size_bytes)}</span>
             <Input className="lib-file-label" defaultValue={a.label} placeholder={t('biblioteca.video_etiqueta_ejemplo')} aria-label={t('biblioteca.video_etiqueta', { nombre: a.filename })}
               onBlur={(e) => { const label = e.target.value.trim(); if (label !== a.label) rename.mutate({ id: a.id, label }) }} />
-            <Button size="sm" variant="ghost" icon={<Trash2 size={15} />} aria-label={t('biblioteca.video_borrar_de', { nombre: a.label || a.filename })} onClick={() => setRemoving(a)} />
+            <Button size="sm" variant="ghost" icon={<Trash2 size={15} />} aria-label={t('biblioteca.video_borrar_de', { nombre: a.label || a.filename })} onClick={() => { setAlsoMade(false); setRemoving(a) }} />
           </li>
         ))}
       </ul>
@@ -65,6 +69,7 @@ function MatchVideos({ matchId }: { matchId: Id }) {
         <div className="lib-confirm" ref={(el) => { el?.scrollIntoView?.({ block: 'nearest' }) }}><Notice tone="warn">
           <p><strong>{t('biblioteca.video_borrar', { nombre: removing.label || removing.filename })}</strong></p>
           <p>{t(removing.storage === 'linked' ? 'biblioteca.video_borrar_enlazado' : 'biblioteca.video_borrar_copia')} {t('biblioteca.video_borrar_texto')}</p>
+          {made.length > 0 && <Check label={tn('biblioteca.video_borrar_exportado', made.length)} checked={alsoMade} onChange={(e) => setAlsoMade(e.target.checked)} />}
           <div className="row wrap" style={{ marginTop: 8 }}>
             <Button size="sm" onClick={() => setRemoving(null)}>{t('biblioteca.borrar_no')}</Button>
             <Button size="sm" variant="danger" busy={remove.isPending} onClick={() => remove.mutate(removing)}>{t('biblioteca.video_borrar_si')}</Button>

@@ -14,7 +14,8 @@ import '@/features/library/library.css'
 import { UploadRow } from '@/features/library/UploadRow'
 import { useUploads } from '@/features/library/uploads'
 import { VideoPlayer, type PlayerHandle } from '@/features/player/VideoPlayer'
-import { clockAt } from '@/features/setup/clock'
+import { isPreparing, PrepareAgain, VideoTrouble } from '@/features/player/VideoTrouble'
+import { clockAt, isLive } from '@/features/setup/clock'
 import { SetupProvider, STEPS, useFrame, useSetup, type Setup, type Step } from '@/features/setup/context'
 import { FieldStep } from '@/features/setup/FieldStep'
 import { PeriodsStep, usePartMarks, type ActivePart } from '@/features/setup/PeriodsStep'
@@ -61,8 +62,12 @@ export function stepState(m: MatchDetail, step: Step, calibrated: boolean): { to
   const marked = m.segments.filter((s) => s.kind === 'play' && s.review_status !== 'proposed' && s.review_status !== 'rejected').length
   if (step === 'partes') return marked ? { tone: 'good', text: t('biblioteca.paso_hecho') } : { tone: 'idle', text: t('biblioteca.paso_pendiente') }
   if (step === 'equipos') {
-    const teams = !!m.home_team_id && !!m.away_team_id, directions = m.periods.length > 0 && m.periods.every((p) => p.home_attacks)
-    return teams && directions && m.own_side ? { tone: 'good', text: t('biblioteca.paso_hecho') } : teams || directions ? { tone: 'warn', text: t('biblioteca.paso_a_medias') } : { tone: 'idle', text: t('biblioteca.paso_pendiente') }
+    // El sentido solo se puede decir de lo que está en el vídeo: una parte sin grabar no deja el paso a medias.
+    const filmed = m.periods.filter((p) => m.segments.some((s) => s.kind === 'play' && s.period_id === p.id && isLive(s)))
+    const teams = !!m.home_team_id && !!m.away_team_id, directions = filmed.length > 0 && filmed.every((p) => p.home_attacks)
+    if (!teams && !directions) return { tone: 'idle', text: t('biblioteca.paso_pendiente') }
+    const missing = !teams ? 'equipos' : !m.own_side ? 'propio' : !directions ? 'sentido' : null
+    return missing ? { tone: 'warn', text: t(`biblioteca.paso_falta_${missing}`) } : { tone: 'good', text: t('biblioteca.paso_hecho') }
   }
   if (step === 'jugador') return m.main_player_id ? { tone: 'good', text: m.main_player_name ?? t('biblioteca.paso_hecho') } : { tone: 'idle', text: t('biblioteca.paso_pendiente') }
   if (step === 'campo') return calibrated ? { tone: 'good', text: t('biblioteca.paso_hecho') } : { tone: 'idle', text: t('biblioteca.paso_opcional') }
@@ -153,10 +158,10 @@ function Stage({ asset, setOverlay }: { asset: VideoAsset; setOverlay: (e: HTMLE
           <VideoPlayer ref={player} asset={asset} onFrame={(x) => useFrame.setState({ t: x })} onPlayState={(playing) => useFrame.setState({ playing })} initialTime={0}>
             {() => <div ref={setOverlay} className="cfg-overlay" />}
           </VideoPlayer>
-        ) : <div className="cfg-novideo"><Status tone={asset.status === 'error' ? 'bad' : 'busy'}>{asset.error?.message ?? t('biblioteca.video_preparando')}</Status>{asset.error?.usable && <p className="small muted">{asset.error.usable}</p>}</div>}
+        ) : <div className="cfg-novideo">{jobs.length || isPreparing(asset) ? <><Status tone={asset.status === 'error' ? 'bad' : 'busy'}>{asset.error?.message ?? t('biblioteca.video_preparando')}</Status>{asset.error?.usable && <p className="small muted">{asset.error.usable}</p>}</> : <VideoTrouble asset={asset} />}</div>}
       </div>
       {jobs.map((j) => <JobRow key={j.id} job={j} />)}
-      {asset.status === 'partial' && <Notice tone="warn">{asset.error?.message} {asset.error?.usable}</Notice>}
+      {asset.status === 'partial' && <Notice tone="warn" action={!jobs.length && <PrepareAgain asset={asset} size="sm" />}>{asset.error?.message} {asset.error?.usable}</Notice>}
       {asset.notices?.map((n) => <Notice key={n.code} tone="warn">{n.message}</Notice>)}
       {asset.origin === 'synthetic' && <Notice>{t('biblioteca.sintetico_ayuda')}</Notice>}
       {asset.play_url && <Transport />}

@@ -61,7 +61,7 @@ export function Component() {
                   <h2 id="principales">{t('analisis.principales')}</h2>
                   <Highlights metrics={main} onEvidence={setEvidence} />
                 </section>
-                <AssistantBox matchIds={[match.id]} playerId={subject.kind === 'player' ? subject.id : null} onEvidence={setEvidence} />
+                <AssistantBox matchIds={[match.id]} playerId={subject.kind === 'player' ? subject.id : null} team={subject.kind === 'team'} onEvidence={setEvidence} />
                 <section aria-label={t('analisis.por_areas')}>
                   <div className="st-areas" role="group" aria-label={t('analisis.por_areas')}>
                     {areas.map((a) => <button key={a.id} type="button" aria-pressed={a.id === area?.id} onClick={() => setParam('area', a.id)}>{a.label} <span className="num xs muted">{a.metrics.filter(hasValue).length}/{a.metrics.length}</span></button>)}

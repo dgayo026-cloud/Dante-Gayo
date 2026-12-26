@@ -28,6 +28,7 @@ import { useTrackWindows } from '@/features/editor/useTrackWindows'
 import { VirtualList } from '@/features/editor/VirtualList'
 import { byMatchOrder, mapTime } from '@/features/player/matchClock'
 import { fmtNumber, t, tn } from '@/i18n'
+import { usePlace } from '@/lib/session'
 import { Button, Chip, cx, Empty, Field, Kbd, Modal, Notice, Segmented, Select, Status, toast } from '@/ui'
 import { BLANK, crosses, matches, receptionWindow, tally, toggleFilter, UNSEEN, writtenAttributes, type Filter } from './receiving'
 import { Countdown, ReceptionBar } from './ReceptionBar'
@@ -35,19 +36,19 @@ import './receiving.css'
 
 export function Receiving({ match, tax, events }: { match: MatchDetail; tax: TaxonomyDef; events: MatchEvent[] }) {
   const people = usePeople(match)
-  const [playerId, setPlayerId] = useState<Id | null>(match.main_player_id)
+  const [place, setPlace] = usePlace(`recibir.${match.id}`, ['evento', 'jugador'])
+  const playerId = place.jugador ?? match.main_player_id, currentId = place.evento
   const type = typeOf(tax, 'reception')!
   const steps = useMemo(() => refineSteps(tax, type), [tax, type])
   const all = useMemo(() => events.filter((e) => e.type === 'reception' && e.player_id === playerId && e.review_status !== 'rejected' && e.asset_id)
     .sort(byMatchOrder(match, (e) => e.t)), [events, playerId, match])
   const [filter, setFilter] = useState<Filter>({})
   const list = useMemo(() => all.filter((e) => matches(e, filter)), [all, filter])
-  const [currentId, setCurrentId] = useState<Id | null>(null)
   // Al contestar, la actual puede dejar de cumplir el filtro: se queda en pantalla hasta pasar a otra.
   const current = all.find((e) => e.id === currentId) ?? list[0] ?? null
   const [checked, setChecked] = useState<Set<Id>>(new Set())
   const [view, setView] = useState<'list' | 'summary'>('list')
-  const picker = <PersonSelect aria-label={t('editor.jugador')} people={people} match={match} value={playerId} onChange={(id) => { setPlayerId(id); setCurrentId(null); setFilter({}); setChecked(new Set()) }} />
+  const picker = <PersonSelect aria-label={t('editor.jugador')} people={people} match={match} value={playerId} onChange={(id) => { setPlace({ jugador: id, evento: null }); setFilter({}); setChecked(new Set()) }} />
 
   if (!current) return (
     <div className="br-empty">
@@ -60,7 +61,7 @@ export function Receiving({ match, tax, events }: { match: MatchDetail; tax: Tax
   const filtered = Object.keys(filter).length > 0
   const toggle = (id: Id) => setChecked((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n })
   return (
-    <Study key={playerId} match={match} tax={tax} steps={steps} event={current} list={list} onGo={setCurrentId} onToggle={toggle} side={(goTo) => (
+    <Study key={playerId} match={match} tax={tax} steps={steps} event={current} list={list} onGo={(evento) => setPlace({ evento })} onToggle={toggle} side={(goTo) => (
       <aside className="br-side">
         <div className="br-side-head">
           {picker}

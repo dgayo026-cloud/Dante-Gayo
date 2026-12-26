@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import logging
+import sqlite3
 import sys
 from pathlib import Path
 
-from .errors import AppError
+from .errors import AppError, from_system
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,6 +19,17 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    except (sqlite3.DatabaseError, OSError) as exc:
+        message = from_system(exc).message if from_system(exc) else DAMAGED if type(exc) is sqlite3.DatabaseError else None
+        if message is None:
+            raise
+        print(message, file=sys.stderr)
+        return 1
+
+
+DAMAGED = """La base de datos está dañada o no es de Entre Líneas, así que no se ha abierto ni cambiado nada.
+Para volver a una copia: uv run entrelineas restaurar copia.zip --forzar
+Lo que hay ahora se aparta en otra carpeta, no se borra. Las copias están en la carpeta «copias» de los datos."""
 
 
 def _run(argv: list[str] | None) -> int:

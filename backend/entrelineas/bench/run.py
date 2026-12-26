@@ -310,6 +310,10 @@ NOTES = {
 }
 
 
+# Tablas que un caso añade a la suya, con su título en el informe.
+TABLES = {"resumen": "Resumen: media de los escenarios por configuración", "huecos": "Relleno de huecos de seguimiento, según su duración en segundos"}
+
+
 def report(data: dict[str, Any]) -> str:
     """docs/BENCHMARK.md: lo mismo que el JSON, para leer."""
     hw = data["equipo"]
@@ -323,12 +327,11 @@ def report(data: dict[str, Any]) -> str:
         if (case := data["casos"].get(name)) is None:
             continue
         out += [f"## {case['titulo']}", "", NOTES[name], "", f"Medido el {case['fecha']}, modo {case['modo']}, {str(case['segundos']).replace('.', ',')} s.", ""]
-        tables = case.get("tablas") or {"": case.get("filas") or []}
-        for title, rows in tables.items():
+        for title, rows in (("", case.get("filas")), *((title, case.get(key)) for key, title in TABLES.items())):
             if rows:
                 out += [*([f"### {title}", ""] if title else []), table(rows), ""]
         for k, v in case.items():
-            if k not in ("titulo", "modo", "fecha", "segundos", "filas", "tablas", "ok") and isinstance(v, (int, float, str)):
+            if k not in ("titulo", "modo", "fecha", "segundos", "filas", "ok") and isinstance(v, (int, float, str)):
                 out += [f"- {k.replace('_', ' ')}: {str(v).replace('.', ',') if isinstance(v, float) else v}"]
         out.append("")
     return "\n".join(out).rstrip() + "\n"

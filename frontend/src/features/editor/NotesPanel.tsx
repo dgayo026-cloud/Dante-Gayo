@@ -1,11 +1,12 @@
 /** Notas en un instante y dibujos del vídeo que se está viendo. */
 import { Pencil, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '@/api/client'
 import { useAction } from '@/api/queries'
 import type { AnnotationsState } from '@/features/annotations/useAnnotations'
 import { labelAt } from '@/features/player/matchClock'
 import { t, type TextKey } from '@/i18n'
+import { readSession, writeSession } from '@/lib/session'
 import { Button, Empty, ErrorBox, Textarea } from '@/ui'
 import { useEditor } from './context'
 import { cacheEvent, refreshSoon } from './edits'
@@ -14,8 +15,11 @@ const KINDS: Record<string, TextKey> = { arrow: 'editor.an_flecha', line: 'edito
 
 export function NotesPanel({ annotations, onDraw }: { annotations: AnnotationsState; onDraw: () => void }) {
   const ed = useEditor(), { match, asset, events, playerId } = ed
-  const [text, setText] = useState('')
-  const [at, setAt] = useState<number | null>(null)
+  // Lo escrito sin guardar sobrevive a cambiar de pestaña del panel, de pantalla o a recargar.
+  const key = `nota.${match.id}`, [draft] = useState(() => readSession<{ text: string; at: number | null; asset: string }>(key))
+  const [text, setText] = useState(draft?.text ?? '')
+  const [at, setAt] = useState<number | null>(draft?.asset === asset.id ? draft.at : null)
+  useEffect(() => writeSession(key, text.trim() ? { text, at, asset: asset.id } : null), [key, text, at, asset.id])
   // Una nota es un evento «etiqueta propia»: así sale en la cronología, se busca, se exporta y se deshace igual.
   const add = useAction(() => api.createEvent(match.id, { type: 'label', t: at ?? ed.time.t, asset_id: asset.id, player_id: playerId, notes: text.trim() }), { onSuccess: (e) => { cacheEvent(match.id, e); refreshSoon(match.id); setText(''); setAt(null) } })
   const notes = events.filter((e) => e.notes && e.review_status !== 'rejected').sort((a, b) => a.t - b.t)

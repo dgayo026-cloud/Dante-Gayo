@@ -5,16 +5,16 @@ import type { EventInput, EventTypeDef, Id, PresetDef, TaxonomyDef } from '@/api
 import { t } from '@/i18n'
 
 export interface TimeRange { start: number; end: number }
-export interface DraftContext { t: number; assetId: Id; playerId: Id | null; range?: TimeRange | null }
+export interface DraftContext { t: number; assetId: Id; playerId: Id | null; /** Equipo de una jugada sin jugador. */ teamId?: Id | null; range?: TimeRange | null }
 
 export function eventDraft(type: EventTypeDef, ctx: DraftContext, preset?: PresetDef): EventInput {
   const episode = type.kind === 'episode'
   // Con entrada y salida marcadas, un episodio ocupa ese rango. Un evento puntual sigue siendo el fotograma actual.
   const range = episode ? ctx.range : null
-  // El equipo no se manda: el servidor lo saca de la participación del jugador en este partido.
+  // Con jugador, el equipo no se manda: el servidor lo saca de su participación en este partido.
   return {
     type: type.id, asset_id: ctx.assetId, t: range?.start ?? ctx.t, t_end: range?.end ?? null,
-    player_id: ctx.playerId, outcome: preset?.outcome ?? null, attrs: { ...preset?.attrs },
+    player_id: ctx.playerId, ...(!ctx.playerId && ctx.teamId && { team_id: ctx.teamId }), outcome: preset?.outcome ?? null, attrs: { ...preset?.attrs },
   }
 }
 

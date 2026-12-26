@@ -44,7 +44,8 @@ export function Component() {
   const proposed = params.get('propuestas') === 'si'
   // En el móvil las capas no caben en una línea: la elegida tiene que quedar a la vista.
   const tab = useRef<HTMLButtonElement>(null)
-  useEffect(() => tab.current?.scrollIntoView({ block: 'nearest', inline: 'center' }), [layer])
+  // Con llaves: en los navegadores donde scrollIntoView devuelve una promesa, React la tomaría por la función de limpieza y la pantalla se caería.
+  useEffect(() => { void tab.current?.scrollIntoView({ block: 'nearest', inline: 'center' }) }, [layer])
   const types = typesOf(layer, tax)
 
   const pitch = useQuery({

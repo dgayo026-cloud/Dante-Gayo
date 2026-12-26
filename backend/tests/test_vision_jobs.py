@@ -17,7 +17,7 @@ from entrelineas.jobs import core
 from entrelineas.media import service
 from entrelineas.synth.coded import read_stamp
 from entrelineas.synth.scenarios import Insert, Scenario, build
-from entrelineas.vision import jobs, profiles
+from entrelineas.vision import jobs, profiles, teams
 from entrelineas.vision import samples as smp
 from entrelineas.vision.detect import find_grass, to_detections
 
@@ -211,6 +211,31 @@ def test_analizar_otro_rato_suma_y_respeta_lo_confirmado(lab, make):
     # Pedir otra vez el primer rato no recalcula: ya está dentro del activo.
     seen = len(lab.detector.frames)
     assert lab.track(t_start=0.0, t_end=4.0)["result"]["run_id"] == second and len(lab.detector.frames) == seen
+
+
+def test_repetir_un_rato_no_cambia_de_equipo_al_resto(lab, monkeypatch):
+    """El número de cada grupo de color depende de cuánta gente se ve en el trozo: el 0 de un análisis puede ser el rival del 0 de otro."""
+    conn, classify = lab.conn, teams.classify
+    first = lab.track()["result"]["run_id"]
+    before = {t["id"]: t["team_id"] for t in lab.tracks(first, "player")}
+
+    def renumbered(info, seconds):
+        labels, groups = classify(info, seconds)
+        for x in labels:
+            x.cluster = None if x.cluster is None else len(groups) - 1 - x.cluster
+        return labels, [{**g, "cluster": len(groups) - 1 - g["cluster"]} for g in groups]
+    monkeypatch.setattr(teams, "classify", renumbered)
+    second = lab.track(t_start=2.0, t_end=4.0)["result"]["run_id"]
+    shirts = {}
+    for t in lab.tracks(second, "player"):
+        shirts.setdefault("roja" if t["color"]["rgb"][0] > t["color"]["rgb"][2] + 60 else "blanca", set()).add(t["team_id"])
+        assert before.get(t["id"], t["team_id"]) == t["team_id"]
+    assert [t for t in lab.tracks(second, "player") if t["t_end"] <= 2.0] and shirts == {"roja": {lab.m.home["id"]}, "blanca": {lab.m.away["id"]}}
+    # Si la persona dice que era al revés, cambia el vídeo entero y no solo el último trozo.
+    db.update(conn, "teams", lab.m.home["id"], {"color_primary": "#e1e1e1"})
+    db.update(conn, "teams", lab.m.away["id"], {"color_primary": "#cd3c28"})
+    teams.remap(conn, second)
+    assert {t["team_id"] for t in lab.tracks(second, "player") if t["color"]["rgb"][0] > t["color"]["rgb"][2] + 60} == {lab.m.away["id"]}
 
 
 def test_lo_excluido_por_la_persona_no_se_analiza(lab):

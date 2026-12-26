@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from math import hypot
 from statistics import median
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..db import Row
 from . import derived
@@ -26,6 +26,12 @@ PLACE_IT = "Marca dónde ocurre en el campo, o el dato a mano en el evento, y el
 NO_DIMS = "Falta declarar el largo y el ancho reales del campo. Sin ellos no hay metros."
 
 Test = Callable[[Row, Row], bool]
+
+
+class Asks(NamedTuple):
+    base: Test          # acciones a las que se les hace la pregunta
+    key: str            # atributo con la respuesta
+    without: str        # cómo se llaman las que no la tienen
 
 
 # ── Reglas compartidas ───────────────────────────────────────────────────────────────────────
@@ -76,15 +82,27 @@ def outcome_groups(events: list[Row], labels: dict[str, str]) -> list[Row]:
 
 
 def count(id: str, area: str, name: str, definition: str, select: Test, families: tuple[str, ...], *, unit: str = "acciones",
-          split: Callable[[Row], str | None] | None = None, labels: dict[str, str] | None = None, maybe: Test | None = None, **card: Any) -> None:
-    """Recuento de eventos, con desglose opcional. `maybe`: acciones que contarían si se supiera su resultado."""
+          split: Callable[[Row], str | None] | None = None, labels: dict[str, str] | None = None, maybe: Test | None = None, asks: Asks | None = None, **card: Any) -> None:
+    """Recuento de eventos, con desglose opcional. `maybe`: acciones que contarían si se supiera su resultado.
+
+    `asks`: la pregunta que hay que haber contestado en cada acción. Una sin contestar no es un «no»: rebaja el dato a parcial y, si son
+    todas, no hay dato, y las acciones que devuelve son las que faltan por contestar."""
     def compute(s: Scope) -> Result:
         found = [e for e in s.mine if select(e, s.criteria)]
         rows = group(found, split, labels) if split and labels else []
         unknown = sum(1 for e in s.mine if maybe(e, s.criteria) and not known(e)) if maybe else None
-        return Result(len(found), found, numerator=len(found), breakdown=rows, unknown=unknown)
+        out = Result(len(found), found, numerator=len(found), breakdown=rows, unknown=unknown)
+        if asks:
+            pool = [e for e in s.mine if asks.base(e, s.criteria)]
+            blank = [e for e in pool if e["attrs"].get(asks.key) in (None, "unknown")]
+            reach = gaps(asks.without, len(pool) - len(blank), len(pool), "Contéstalo en cada jugada.")
+            out.missing, out.doubt, out.unknown = reach["missing"], reach["doubt"], reach["unknown"] + (unknown or 0)
+            if out.missing:
+                out.events, out.n = blank, 0
+        return out
 
-    add(Metric(id, area, name, unit, definition, compute, needs=reviewed_self(*families), rate=True, select=select, pool=maybe or select, **{"inputs": ("eventos etiquetados",), **card}))
+    add(Metric(id, area, name, unit, definition, compute, needs=reviewed_self(*families), rate=True, select=select, pool=maybe or (asks.base if asks else select),
+               **{"inputs": ("eventos etiquetados",), **card}))
 
 
 def share(id: str, area: str, name: str, definition: str, base: Test, won: Callable[[Row], bool], families: tuple[str, ...], *,
@@ -125,12 +143,12 @@ def flagged(id: str, area: str, name: str, definition: str, base: Test, key: str
 # ── Participación ────────────────────────────────────────────────────────────────────────────
 
 
-def touch_types(s: Scope) -> set[str]:
-    """Tipos con contacto con el balón, incluidos los de los vocabularios propios."""
+def touch_types(s: Scope) -> dict[str, int]:
+    """Tipos con contacto con el balón, incluidos los de los vocabularios propios, con su puesto en la paleta."""
     from ..domain import taxonomy
 
     definitions = taxonomy.for_project(s.conn, s.parts[0].match["project_id"]) if s.parts else [taxonomy.base()]
-    return {t["id"] for d in definitions for t in d["types"] if t.get("touch")}
+    return {x: i for i, x in enumerate(dict.fromkeys(t["id"] for d in definitions for t in d["types"] if t.get("touch")))}
 
 
 def _touches(s: Scope) -> list[Row]:
@@ -139,7 +157,9 @@ def _touches(s: Scope) -> list[Row]:
 
 
 def _chains(events: list[Row], gap_s: float) -> list[list[Row]]:
-    """Agrupa acciones seguidas del mismo jugador separadas menos de `gap_s`, aunque haya otras en medio."""
+    """Agrupa acciones seguidas del mismo jugador separadas menos de `gap_s`, aunque haya otras en medio.
+
+    La primera de cada grupo es la jugada que se abre: así la cifra y los vídeos que enseña son los mismos."""
     chains: list[list[Row]] = []
     last: dict[tuple, list[Row]] = {}
     for e in sorted(events, key=lambda e: (e["match_id"], e["clock"]["period_id"], e["clock"]["period_s"] or 0.0)):
@@ -158,18 +178,21 @@ def _chains(events: list[Row], gap_s: float) -> list[list[Row]]:
         "Momentos etiquetados en que el jugador toca el balón (recepción, control, pase, conducción, tiro, recuperación…). Dos etiquetas casi simultáneas son un toque. No es el número real de contactos: solo lo etiquetado.",
         inputs=("eventos con balón",), needs=reviewed_self(*TOUCH_FAMILIES), rate=True, criteria=("same_touch_s",))
 def _touch_count(s: Scope) -> Result:
-    found = _touches(s)
-    units = [chain[0] for chain in _chains(found, s.criteria["same_touch_s"])]
-    return Result(len(units), found, units=units, numerator=len(units), breakdown=group(found, lambda e: e["type"], {e["type"]: e["type_label"] for e in found}))
+    chains = _chains(_touches(s), s.criteria["same_touch_s"])
+    found = [chain[0] for chain in chains]
+    # Un toque con dos etiquetas va aparte («Recepción y pase»): así el desglose suma los toques y no se confunde con el total de pases.
+    order = touch_types(s)
+    kinds = {chain[0]["id"]: {e["type"]: e["type_label"] for e in sorted(chain, key=lambda e: (e["type"] == "loss", order[e["type"]]))} for chain in chains}
+    names = {"+".join(k): " y ".join(filter(None, (", ".join([*k.values()][:-1]), [*k.values()][-1]))).capitalize() for k in kinds.values()}
+    return Result(len(found), found, numerator=len(found), breakdown=group(found, lambda e: "+".join(kinds[e["id"]]), names))
 
 
 @metric("interventions", "participation", "Intervenciones", "intervenciones",
         "Jugadas en que participa con balón: toques seguidos del mismo jugador con una pausa corta entre ellos cuentan como una sola.",
         inputs=("eventos con balón",), needs=reviewed_self(*TOUCH_FAMILIES), rate=True, criteria=("intervention_gap_s",))
 def _interventions(s: Scope) -> Result:
-    found = _touches(s)
-    units = [chain[0] for chain in _chains(found, s.criteria["intervention_gap_s"])]
-    return Result(len(units), found, units=units, numerator=len(units))
+    found = [chain[0] for chain in _chains(_touches(s), s.criteria["intervention_gap_s"])]
+    return Result(len(found), found, numerator=len(found))
 
 
 count("receptions", "participation", "Recepciones", "Balones recibidos y etiquetados como Recepción, se controlen o no.", of_type("reception"), ("participation",),
@@ -178,10 +201,11 @@ share("reception_control_pct", "participation", "Recepciones controladas", "Rece
       of_type("reception"), ok, ("participation",), labels={"success": "Controladas", "fail": "No controladas"},
       numerator="Recepciones logradas", denominator="Recepciones con resultado conocido", higher_is_better=True)
 count("receptions_half_turn", "participation", "Recepciones perfiladas", "Recepciones con orientación corporal Perfilado, marcada a mano.",
-      lambda e, _: e["type"] == "reception" and e["attrs"].get("body") == "half_turn", ("participation",), unit="recepciones", inputs=("orientación corporal marcada",), higher_is_better=True)
+      lambda e, _: e["type"] == "reception" and e["attrs"].get("body") == "half_turn", ("participation",), unit="recepciones", inputs=("orientación corporal marcada",), higher_is_better=True,
+      asks=Asks(of_type("reception"), "body", "Recepciones sin orientación corporal marcada"))
 count("receptions_under_pressure", "participation", "Recepciones bajo presión", "Recepciones con presión Cercana o Encima, marcada a mano.",
       lambda e, _: e["type"] == "reception" and e["attrs"].get("pressure") in ("near", "tight"), ("participation",), unit="recepciones", inputs=("presión marcada",),
-      split=lambda e: e["attrs"].get("pressure"), labels={"near": "Cercana", "tight": "Encima"})
+      split=lambda e: e["attrs"].get("pressure"), labels={"near": "Cercana", "tight": "Encima"}, asks=Asks(of_type("reception"), "pressure", "Recepciones sin presión marcada"))
 share("scan_pct", "participation", "Mira antes de recibir", "Recepciones en que marcaste que miró por encima del hombro, entre las que se ve si lo hizo. Es revisión de vídeo hecha a mano, no una medición.",
       of_type("reception"), lambda e: e["attrs"]["scan"] == "yes", ("participation",), is_known=lambda e: e["attrs"].get("scan") in ("yes", "no"),
       split=lambda e: e["attrs"].get("scan"), labels={"yes": "Miró", "no": "No miró"}, numerator="Recepciones con mirada previa", denominator="Recepciones en que se ve",
@@ -201,7 +225,8 @@ count("runs", "participation", "Desmarques", "Desmarques etiquetados.", of_type(
 count("losses", "participation", "Pérdidas", "Eventos Pérdida. Un pase fallado no suma aquí si no lo marcas también como pérdida.", of_type("loss"), ("participation",),
       unit="pérdidas", split=lambda e: e["derived"].get("zone"), labels=derived.THIRDS, higher_is_better=False)
 count("dangerous_losses", "participation", "Pérdidas peligrosas", "Pérdidas que marcaste como peligrosas.",
-      lambda e, _: e["type"] == "loss" and e["attrs"].get("danger") is True, ("participation",), unit="pérdidas", inputs=("«Peligrosa» marcado",), higher_is_better=False)
+      lambda e, _: e["type"] == "loss" and e["attrs"].get("danger") is True, ("participation",), unit="pérdidas", inputs=("«Peligrosa» marcado",), higher_is_better=False,
+      asks=Asks(of_type("loss"), "danger", "Pérdidas sin decir si fueron peligrosas"))
 
 
 # ── Pase ─────────────────────────────────────────────────────────────────────────────────────
@@ -225,13 +250,14 @@ for _id, _name, _key, _text, _criteria in (
 ):
     flagged(_id, "pass", _name, _text, is_pass, _key, ("pass",), PASS_RESULTS, criteria=(*_criteria, *PASS_CRITERIA))
 
-for _id, _name, _key, _text in (
-    ("passes_vertical", "Pases verticales", "vertical", "Pases completados que marcaste como verticales."),
-    ("passes_line_break", "Pases que rompen línea", "line_break", "Pases completados que marcaste como «Rompe línea rival». Solo a mano: exige ver la línea rival en el vídeo y que el pase la cruce entre dos jugadores."),
-    ("passes_key", "Pases clave", "key", "Pases completados que marcaste como clave porque la acción acaba en tiro."),
+for _id, _name, _key, _asked, _text in (
+    ("passes_vertical", "Pases verticales", "vertical", "Vertical", "Pases completados que marcaste como verticales."),
+    ("passes_line_break", "Pases que rompen línea", "line_break", "Rompe línea rival", "Pases completados que marcaste como «Rompe línea rival». Solo a mano: exige ver la línea rival en el vídeo y que el pase la cruce entre dos jugadores."),
+    ("passes_key", "Pases clave", "key", "Clave", "Pases completados que marcaste como clave porque la acción acaba en tiro."),
 ):
     count(_id, "pass", _name, _text, lambda e, c, k=_key: is_pass(e, c) and ok(e) and e["attrs"].get(k) is True, ("pass",), unit="pases",
-          inputs=(f"«{_name}» marcado a mano",), criteria=PASS_CRITERIA, higher_is_better=True, maybe=lambda e, c, k=_key: is_pass(e, c) and e["attrs"].get(k) is True)
+          inputs=(f"«{_name}» marcado a mano",), criteria=PASS_CRITERIA, higher_is_better=True, maybe=lambda e, c, k=_key: is_pass(e, c) and e["attrs"].get(k) is True,
+          asks=Asks(lambda e, c: is_pass(e, c) and ok(e), _key, f"Pases completados sin contestar «{_asked}»"))
 share("cross_pct", "pass", "Centros completados %", "Centros que toca un compañero entre los de resultado conocido.", lambda e, _: e["type"] == "pass" and e["attrs"].get("cross") is True, ok, ("pass",),
       labels=PASS_RESULTS, numerator="Centros completados", denominator="Centros con resultado conocido", inputs=("«Centro» marcado", "resultado"), higher_is_better=True)
 share("pass_forward_pct", "pass", "Pases hacia delante %", "Pases hacia delante entre los que tienen dirección conocida, se completen o no.", is_pass, lambda e: e["derived"]["direction"] == "forward", ("pass",),
@@ -252,7 +278,7 @@ def _pass_length(s: Scope) -> Result:
 
 
 @metric("pass_destinations", "pass", "Destino de los pases", "pases", "Pases con final conocido, según el tercio y el carril donde acaban.",
-        inputs=("fin del pase", "sentido de ataque"), needs=reviewed_self("pass"), criteria=("third_own_end", "third_final_start", "lane_outer", "lane_half", *PASS_CRITERIA))
+        inputs=("fin del pase", "sentido de ataque"), needs=reviewed_self("pass"), rate=True, criteria=("third_own_end", "third_final_start", "lane_outer", "lane_half", *PASS_CRITERIA))
 def _pass_destinations(s: Scope) -> Result:
     pool = [e for e in s.mine if is_pass(e, s.criteria)]
     placed = [e for e in pool if e["attack_end_x"] is not None]
@@ -268,7 +294,7 @@ def receivers(e: Row) -> list[Row]:
 
 
 @metric("pass_receivers", "pass", "Receptores frecuentes", "receptores", "Compañeros distintos que recibieron sus pases completados, y cuántos cada uno.",
-        inputs=("receptor marcado en el pase",), needs=reviewed_self("pass"), criteria=PASS_CRITERIA)
+        inputs=("receptor marcado en el pase",), needs=reviewed_self("pass"), grows=True, criteria=PASS_CRITERIA)
 def _pass_receivers(s: Scope) -> Result:
     done = [e for e in s.mine if is_pass(e, s.criteria) and ok(e)]
     named = [e for e in done if receivers(e)]
@@ -295,14 +321,14 @@ ORIGINS = {"open": "Juego abierto", "set_piece": "Balón parado", "penalty": "Pe
 
 
 @metric("goals", "attack", "Goles", "goles", "Tiros y penaltis con resultado Gol. El mismo penalti etiquetado como Tiro y como Penalti cuenta una vez. Los goles en propia puerta se registran con un evento Marcador y no suman aquí.",
-        inputs=("tiros con resultado",), needs=reviewed_self("attack"), rate=True, higher_is_better=True, select=lambda e, _: e["type"] in ("shot", "penalty") and e["outcome"] == "goal")
+        inputs=("tiros con resultado",), needs=reviewed_self("attack"), rate=True, goals="own", higher_is_better=True, select=lambda e, _: e["type"] in ("shot", "penalty") and e["outcome"] == "goal")
 def _goals(s: Scope) -> Result:
     found = [g for p in s.parts for g in goals(p.mine)]
     return Result(len(found), found, numerator=len(found), breakdown=group(found, goal_origin, ORIGINS), unknown=sum(1 for e in s.mine if e["type"] in ("shot", "penalty") and not known(e)))
 
 
 @metric("penalties", "attack", "Penaltis lanzados", "penaltis", "Penaltis etiquetados como Penalti o como Tiro con saque de penalti. Van fuera de tiros, puntería y conversión.",
-        inputs=("eventos etiquetados",), needs=(("self", ("attack", "set_piece")),), select=lambda e, _: is_penalty(e))
+        inputs=("eventos etiquetados",), needs=(("self", ("attack", "set_piece")),), rate=True, select=lambda e, _: is_penalty(e))
 def _penalties(s: Scope) -> Result:
     found: list[Row] = []
     for e in sorted((e for e in s.mine if is_penalty(e)), key=lambda e: e["type"] != "shot"):
@@ -312,7 +338,7 @@ def _penalties(s: Scope) -> Result:
 
 
 @metric("assists", "attack", "Asistencias", "asistencias", "Pases marcados como asistencia, más los goles en que figura como asistente si su pase no está marcado.",
-        inputs=("«Asistencia» en el pase o asistente en el gol",), needs=reviewed_self("pass", "attack"), rate=True, criteria=("assist_window_s",), higher_is_better=True)
+        inputs=("«Asistencia» en el pase o asistente en el gol",), needs=reviewed_self("pass", "attack"), rate=True, goals="own", criteria=("assist_window_s",), higher_is_better=True)
 def _assists(s: Scope) -> Result:
     found = [e for e in s.mine if e["type"] == "pass" and e["attrs"].get("assist") is True]
     # El gol dice quién asistió, no desde dónde: con filtro de zona o presión solo valen los pases.
@@ -404,7 +430,7 @@ RIVAL_SHOTS = (("rival", ("attack",)),)
 
 
 @metric("shots_faced", "goalkeeping", "Tiros a puerta recibidos", "tiros", "Tiros y penaltis del rival que acaban en gol o parada mientras está en el campo. Hay que etiquetar los tiros del rival.",
-        inputs=("tiros del rival con resultado",), needs=RIVAL_SHOTS, subjects=("player", "team"), filters=("period", "phase", "score_state", "venue", "rival"), rate=True, **GK)
+        inputs=("tiros del rival con resultado",), needs=RIVAL_SHOTS, subjects=("player", "team"), filters=("period", "phase", "score_state", "venue", "rival"), rate=True, goals="rival", **GK)
 def _shots_faced(s: Scope) -> Result:
     found = []
     for part in s.parts:
@@ -419,7 +445,7 @@ count("saves", "goalkeeping", "Paradas", "Paradas etiquetadas. Las que no tienen
 
 @metric("save_pct", "goalkeeping", "Paradas %", "%", "Paradas entre paradas más goles recibidos mientras está en el campo. Incluye penaltis.",
         numerator="Paradas", denominator="Paradas + goles recibidos", inputs=("paradas", "goles del rival"), needs=(("self", ("goalkeeping",)), *RIVAL_SHOTS),
-        subjects=("player", "team"), filters=("period", "phase", "score_state", "venue", "rival"), higher_is_better=True, **GK)
+        subjects=("player", "team"), filters=("period", "phase", "score_state", "venue", "rival"), goals="rival", higher_is_better=True, **GK)
 def _save_pct(s: Scope) -> Result:
     saved = [e for e in s.mine if e["type"] == "save" and e["outcome"] != "fail"]
     conceded = [g for p in s.parts for g in goals(p.rival_events)]
@@ -440,11 +466,13 @@ share("gk_distribution_pct", "goalkeeping", "Distribución completada %", "Distr
 # ── Avanzadas ────────────────────────────────────────────────────────────────────────────────
 
 count("receptions_between_lines", "advanced", "Recepciones entre líneas", "Recepciones que marcaste entre líneas. Solo a mano: hay que ver las dos líneas rivales.",
-      lambda e, _: e["type"] == "reception" and e["attrs"].get("between_lines") is True, ("participation",), unit="recepciones", inputs=("«Entre líneas» marcado",), higher_is_better=True)
+      lambda e, _: e["type"] == "reception" and e["attrs"].get("between_lines") is True, ("participation",), unit="recepciones", inputs=("«Entre líneas» marcado",), higher_is_better=True,
+      asks=Asks(of_type("reception"), "between_lines", "Recepciones sin contestar «Entre líneas»"))
 flagged("carries_progressive", "advanced", "Conducciones progresivas", "Conducciones logradas que acercan el balón a la portería rival lo que fija el criterio de progresión.", of_type("carry"), "progressive", ("participation",),
         {"success": "Logradas", "fail": "Falladas"}, criteria=("progressive_own_third", "progressive_middle_third", "progressive_final_third", "progressive_min_fraction"))
 count("passes_target", "advanced", "Pases al pie y al espacio", "Pases según el destino marcado a mano.", lambda e, c: is_pass(e, c) and e["attrs"].get("target") in ("feet", "space"), ("pass",), unit="pases",
-      split=lambda e: e["attrs"].get("target"), labels={"feet": "Al pie", "space": "Al espacio"}, inputs=("destino marcado",), criteria=PASS_CRITERIA)
+      split=lambda e: e["attrs"].get("target"), labels={"feet": "Al pie", "space": "Al espacio"}, inputs=("destino marcado",), criteria=PASS_CRITERIA,
+      asks=Asks(is_pass, "target", "Pases sin destino marcado"))
 
 
 @metric("lane_changes", "advanced", "Pases que cambian de carril", "pases", "Pases completados que empiezan y acaban en carriles distintos.",
@@ -457,7 +485,7 @@ def _lane_changes(s: Scope) -> Result:
 
 
 @metric("second_assists", "advanced", "Segundas asistencias", "pases", "Pases completados a quien da después la asistencia, dentro de la ventana de asistencia.",
-        inputs=("receptor del pase", "asistencia marcada en el pase siguiente"), needs=(("team", ("pass",)),), criteria=("assist_window_s", *PASS_CRITERIA), higher_is_better=True)
+        inputs=("receptor del pase", "asistencia marcada en el pase siguiente"), needs=(("team", ("pass",)),), rate=True, criteria=("assist_window_s", *PASS_CRITERIA), higher_is_better=True)
 def _second_assists(s: Scope) -> Result:
     found = []
     for part in s.parts:
@@ -473,21 +501,20 @@ def _second_assists(s: Scope) -> Result:
         numerator="Toques en el último tercio", denominator="Toques con zona conocida", inputs=("zona o ubicación",), needs=reviewed_self(*TOUCH_FAMILIES), criteria=("third_final_start", "same_touch_s"))
 def _final_third_share(s: Scope) -> Result:
     chains = _chains(_touches(s), s.criteria["same_touch_s"])
-    placed = [(next(e["derived"]["zone"] for e in ch if e["derived"].get("zone")), ch) for ch in chains if any(e["derived"].get("zone") for e in ch)]
-    final = sum(1 for zone, _ in placed if zone == "final_third")
-    events = [e for _, ch in placed for e in ch]
-    return Result(100 * final / len(placed) if placed else None, events, n=len(placed), numerator=final, denominator=len(placed),
+    placed = [e for ch in chains if (e := next((e for e in ch if e["derived"].get("zone")), None))]
+    final = sum(1 for e in placed if e["derived"]["zone"] == "final_third")
+    return Result(100 * final / len(placed) if placed else None, placed, numerator=final, denominator=len(placed),
                   **gaps("Toques sin zona conocida", len(placed), len(chains), PLACE_IT))
 
 
 share("shot_accuracy", "advanced", "Puntería", "Tiros a puerta entre tiros con resultado conocido, sin penaltis.", is_shot, lambda e: e["outcome"] in ON_TARGET, ("attack",), labels=SHOT_RESULTS,
       numerator="Tiros a puerta", denominator="Tiros con resultado conocido", higher_is_better=True)
 share("shot_conversion", "advanced", "Conversión", "Goles entre tiros con resultado conocido, sin penaltis.", is_shot, lambda e: e["outcome"] == "goal", ("attack",), labels=SHOT_RESULTS,
-      numerator="Goles", denominator="Tiros con resultado conocido", higher_is_better=True)
+      numerator="Goles", denominator="Tiros con resultado conocido", goals="own", higher_is_better=True)
 count("shot_origin", "advanced", "Origen de los tiros", "Tiros con el origen marcado, en juego abierto o a balón parado. Penaltis aparte.", lambda e, _: is_shot(e) and e["attrs"].get("restart") is not None, ("attack",),
-      unit="tiros", split=goal_origin, labels=ORIGINS, inputs=("«Saque» marcado en el tiro",))
+      unit="tiros", split=goal_origin, labels=ORIGINS, inputs=("«Saque» marcado en el tiro",), asks=Asks(is_shot, "restart", "Tiros sin origen marcado"))
 count("shot_body_part", "advanced", "Tiros por superficie", "Tiros en que se ve con qué remata.", lambda e, _: is_shot(e) and e["attrs"].get("body_part") not in (None, "unknown"), ("attack",), unit="tiros",
-      split=lambda e: e["attrs"].get("body_part"), labels=BODY_PARTS, inputs=("superficie marcada",))
+      split=lambda e: e["attrs"].get("body_part"), labels=BODY_PARTS, inputs=("superficie marcada",), asks=Asks(is_shot, "body_part", "Tiros sin superficie marcada"))
 
 
 def _shot_measure(index: int, what: str) -> Callable[[Scope], Result]:
@@ -515,7 +542,7 @@ for _id, _name, _kind in (("duel_aerial_pct", "Duelos aéreos ganados %", "aeria
 
 
 def _where(id: str, name: str, unit: str, text: str, select: Test, area: str, family: str) -> None:
-    @metric(id, area, name, unit, text, inputs=("ubicación o zona marcada", "sentido de ataque"), needs=reviewed_self(family), criteria=("third_own_end", "third_final_start", "lane_outer", "lane_half"))
+    @metric(id, area, name, unit, text, inputs=("ubicación o zona marcada", "sentido de ataque"), needs=reviewed_self(family), rate=True, criteria=("third_own_end", "third_final_start", "lane_outer", "lane_half"))
     def compute(s: Scope) -> Result:
         pool = [e for e in s.mine if select(e, s.criteria)]
         placed = [e for e in pool if e["derived"].get("zone")]
@@ -544,19 +571,20 @@ def _loss_response(s: Scope) -> Result:
 
 
 @metric("events_by_type", "context", "Eventos por tipo", "eventos", "Todo lo etiquetado, incluidas tus etiquetas propias, por tipo.", inputs=("eventos etiquetados",),
-        needs=(("self", ("*",)),), select=lambda e, _: True)
+        needs=(("self", ("*",)),), grows=True, select=lambda e, _: True)
 def _events_by_type(s: Scope) -> Result:
     found = s.mine
     return Result(len(found), found, numerator=len(found), breakdown=group(found, lambda e: e["type"], {e["type"]: e["type_label"] for e in found}))
 
 
 def _context(id: str, name: str, text: str, key: Callable[[Scope, Row], str | None], labels: dict[str, str] | Callable[[Scope], dict[str, str]], inputs: tuple[str, ...]) -> None:
-    @metric(id, "context", name, "toques", f"Etiquetas con balón repartidas por {text}, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.",
-            inputs=inputs, needs=reviewed_self(*TOUCH_FAMILIES), filters=EVENT_FILTERS)
+    @metric(id, "context", name, "toques", f"Los mismos toques de «Toques confirmados» repartidos por {text}, con el tamaño de cada muestra. Para comparar otras métricas usa el filtro equivalente.",
+            inputs=inputs, needs=reviewed_self(*TOUCH_FAMILIES), filters=EVENT_FILTERS, grows=True, criteria=("same_touch_s",))
     def compute(s: Scope) -> Result:
-        found = _touches(s)
-        names = labels(s) if callable(labels) else labels
-        rows = group(found, lambda e: key(s, e), names, other="Sin dato")
+        chains = _chains(_touches(s), s.criteria["same_touch_s"])
+        found, names = [chain[0] for chain in chains], labels(s) if callable(labels) else labels
+        where = {chain[0]["id"]: next((k for e in chain if (k := key(s, e)) in names), None) for chain in chains}
+        rows = group(found, lambda e: where[e["id"]], names, other="Sin dato")
         blind = next((r["n"] for r in rows if r["key"] == "unknown"), 0)
         return Result(len(found), found, numerator=len(found), breakdown=rows, **gaps(f"Toques sin {text}", len(found) - blind, len(found)))
 
@@ -581,7 +609,7 @@ def _period_names(s: Scope) -> dict[str, str]:
 
 _context("by_period", "Toques por parte", "parte", lambda s, e: s.part_of(e).tl.period_by_id[e["clock"]["period_id"]]["kind"], _period_names, ("partes marcadas",))
 _context("by_score", "Toques por marcador", "marcador en ese momento", _score, SCORE_STATES, ("goles etiquetados", "resultado"))
-_context("by_phase", "Toques por fase", "fase del juego", _phase, PHASES, ("secuencias o eventos Fase",))
+_context("by_phase", "Toques por fase", "fase del juego", _phase, PHASES, ("eventos Fase con inicio y fin",))
 _context("by_zone", "Toques por zona", "tercio", lambda s, e: e["derived"].get("zone"), derived.THIRDS, ("ubicación o zona", "sentido de ataque"))
 _context("by_pressure", "Toques por presión", "tipo de presión", lambda s, e: e["attrs"].get("pressure"), {k: v for k, v in PRESSURES.items() if k != "any"}, ("presión marcada",))
 _context("by_venue", "Toques en casa y fuera", "sede", lambda s, e: s.part_of(e).venue, {"home": "Local", "away": "Visitante"}, ("equipos del partido",))

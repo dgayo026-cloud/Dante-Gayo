@@ -6,10 +6,11 @@ import sqlite3
 from functools import cached_property
 
 from .. import db
-from ..clocks import COUNTED, Timeline
+from ..clocks import Timeline
 from ..domain import events as events_mod
 from ..domain.text import fold
 from ..metrics import criteria as criteria_mod
+from ..metrics.scope import sequences_of
 
 
 class Source:
@@ -34,12 +35,13 @@ class Source:
 
     @cached_property
     def sequences(self) -> list[db.Row]:
-        """Secuencias revisadas, con su reloj."""
+        """Las mismas secuencias que cuentan las métricas, con su reloj: guardadas o marcadas como Fase con inicio y fin."""
         found = []
-        for m in self.match_ids:
-            for s in db.rows(self.conn, "SELECT * FROM sequences WHERE match_id=? ORDER BY asset_id, t_start, id", (m,)):
-                if s["review_status"] in COUNTED:
-                    found.append({**s, "clock": self.timelines[m].locate(s["asset_id"], s["t_start"]).as_dict()})
+        for m in self.matches:
+            saved = db.rows(self.conn, "SELECT * FROM sequences WHERE match_id=?", (m["id"],))
+            own = {"home": m["home_team_id"], "away": m["away_team_id"]}.get(m["own_side"])
+            for s in sequences_of(saved, [e for e in self.events if e["match_id"] == m["id"]], own):
+                found.append({**s, "clock": self.timelines[m["id"]].locate(s["asset_id"], s["t_start"]).as_dict()})
         return found
 
     def clips(self, ids: list[str]) -> list[db.Row]:

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { api } from '@/api/client'
 import type { AnalysisProfile, Segment } from '@/api/types'
 import { JobRow } from '@/features/jobs/JobRow'
+import { ReplaceConfirmed } from '@/features/jobs/ReplaceConfirmed'
 import { relevantJobs } from '@/features/jobs/useJobs'
 import { fmtNumber, t } from '@/i18n'
 import { fmtTime } from '@/lib/time'
@@ -32,6 +33,7 @@ export function AnalysisLauncher({ tracked }: { tracked: boolean }) {
   const { match, asset } = useSetup()
   const hardware = useQuery({ queryKey: ['hardware'], queryFn: api.hardware, staleTime: 60_000 })
   const [chosen, setChosen] = useState<string>()
+  const [replace, setReplace] = useState(false)
   const hasPlay = match.segments.some((s) => s.kind === 'play' && s.asset_id === asset?.id && isLive(s))
   const [scope, setScope] = useState<Scope>(hasPlay ? 'play' : 'all')
   const now = useFrame((s) => (scope === 'here' ? s.t : 0))
@@ -72,7 +74,8 @@ export function AnalysisLauncher({ tracked }: { tracked: boolean }) {
             {t('biblioteca.analisis_rango', { desde: fmtTime(range.t_start), hasta: fmtTime(range.t_end) })}{' '}
             {cost ? t('biblioteca.analisis_coste', { tiempo: cost, donde: profile.cost.measured_on ?? t('biblioteca.este_equipo') }) : t('biblioteca.analisis_sin_medir')}
           </p>
-          <Button disabled={!profile.available} busy={start.isPending} onClick={() => start.mutate({ kind: 'tracking', profile: profile.id, ...range })}>{t('biblioteca.analisis_empezar')}</Button>
+          {tracked && <ReplaceConfirmed assetId={asset.id} checked={replace} onChange={setReplace} />}
+          <Button disabled={!profile.available} busy={start.isPending} onClick={() => start.mutate({ kind: 'tracking', profile: profile.id, ...range, ...(tracked && replace && { replace_confirmed: true }) })}>{t('biblioteca.analisis_empezar')}</Button>
           <p className="xs muted">{t('biblioteca.analisis_mientras')}</p>
         </>
       )}

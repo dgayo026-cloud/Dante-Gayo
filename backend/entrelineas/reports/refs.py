@@ -5,6 +5,7 @@ Una frase con cifra lleva siempre en `refs` los eventos, secuencias, clips o mé
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -37,6 +38,8 @@ def clip_ref(c: Row, label: str | None = None) -> Ref:
 
 
 def sequence_ref(s: Row) -> Ref:
+    if s["event"]:                          # marcada como Fase en el editor: lo que se abre es ese evento
+        return event_ref(s["event"])
     return ref("sequence", s["id"], f"{s['clock']['label']} · {s['title'] or PHASES.get(s['phase'], 'Secuencia')}", s["match_id"], s["asset_id"], s["t_start"])
 
 
@@ -85,12 +88,21 @@ def listing(items: list[str], limit: int = 8) -> str:
     """«a, b y c». Con más de `limit`, corta y dice cuántos faltan: los enlaces llevan todos."""
     if len(items) > limit:
         return f"{', '.join(items[:limit])} y {len(items) - limit} más"
-    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} y {items[-1]}" if items else ""
+    return _joined(items, "e" if items and re.match(r"\W*h?[ií](?![aeou])", items[-1], re.IGNORECASE) else "y")
+
+
+def either(items: list[str]) -> str:
+    """«a, b o c»."""
+    return _joined(items, "u" if items and re.match(r"\W*h?[oó]", items[-1], re.IGNORECASE) else "o")
+
+
+def _joined(items: list[str], word: str) -> str:
+    return f"{', '.join(items[:-1])} {word} {items[-1]}" if len(items) > 1 else "".join(items)
 
 
 def moments(events: list[Row], titles: dict[str, str] | None = None) -> str:
-    """Minutos de una lista de eventos. Con varios partidos, cada minuto va con el suyo."""
-    several = titles and len({e["match_id"] for e in events}) > 1
+    """Minutos de una lista de eventos. Si se miran varios partidos (`titles`), cada minuto va con el suyo, aunque todos sean del mismo."""
+    several = titles and len(titles) > 1
     return listing([f"{e['clock']['label']} ({titles[e['match_id']]})" if several else e["clock"]["label"] for e in events])
 
 
@@ -111,18 +123,12 @@ def trait(e: Row, key: str) -> Any:
 
 
 def following(events: list[Row], anchor: Row, window_s: float) -> list[Row]:
-    """Eventos posteriores a `anchor` en el mismo vídeo y la misma parte, dentro de la ventana.
+    """Eventos desde `anchor` en el mismo vídeo y la misma parte, dentro de la ventana. `events` va por orden de tiempo.
 
-    `events` va en el orden de domain.events.load. Dos etiquetas en el mismo instante se leen en ese orden.
+    Entra también lo etiquetado en el mismo instante: entre dos etiquetas iguales de tiempo no hay orden que valga.
     """
-    out, passed = [], False
-    for e in events:
-        if e["id"] == anchor["id"]:
-            passed = True
-        elif passed and e["match_id"] == anchor["match_id"] and e["asset_id"] == anchor["asset_id"] \
-                and e["clock"]["period_id"] == anchor["clock"]["period_id"] and 0 <= e["t"] - anchor["t"] <= window_s:
-            out.append(e)
-    return out
+    return [e for e in events if e["id"] != anchor["id"] and e["match_id"] == anchor["match_id"] and e["asset_id"] == anchor["asset_id"]
+            and e["clock"]["period_id"] == anchor["clock"]["period_id"] and 0 <= e["t"] - anchor["t"] <= window_s]
 
 
 def seconds_between(a: Row, b: Row) -> str:

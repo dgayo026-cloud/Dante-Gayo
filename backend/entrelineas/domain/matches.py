@@ -146,8 +146,7 @@ def detail(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
 
     match = db.get(conn, "matches", match_id)
     one = (match_id,)
-    undo = db.one(conn, "SELECT label FROM change_groups WHERE match_id=? AND undone=0 ORDER BY seq DESC LIMIT 1", one)
-    redo = db.one(conn, "SELECT label FROM change_groups WHERE match_id=? AND undone=1 ORDER BY seq LIMIT 1", one)
+    undo, redo = journal.next_steps(conn, match_id)
     jobs = db.rows(conn, "SELECT * FROM jobs WHERE match_id=? ORDER BY status IN ('running','queued') DESC, created_at DESC, rowid DESC LIMIT 40", one)
     return {
         **summaries(conn, [match])[0],
@@ -160,7 +159,7 @@ def detail(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
             ORDER BY t.id IS NOT :home, t.id IS NOT :away, t.name""", {"home": match["home_team_id"], "away": match["away_team_id"], "id": match_id}),
         "jobs": [job_view(j) for j in jobs],
         "can_undo": undo is not None, "can_redo": redo is not None,
-        "undo_label": undo["label"] if undo else None, "redo_label": redo["label"] if redo else None,
+        "undo_label": undo, "redo_label": redo,
     }
 
 
@@ -234,6 +233,7 @@ def update(conn: sqlite3.Connection, match_id: str, patch: db.Row) -> None:
             if old[side] and new[side] and old[side] not in teams:
                 for table in TEAM_TABLES:
                     conn.execute(f"UPDATE {table} SET team_id=? WHERE match_id=? AND team_id=?", (new[side], match_id, old[side]))
+                journal.replace_team(conn, match_id, old[side], new[side])
         if (old["format"], old["kind"]) != (new["format"], new["kind"]):
             _swap_default_periods(conn, old, new)
         player = new["main_player_id"]

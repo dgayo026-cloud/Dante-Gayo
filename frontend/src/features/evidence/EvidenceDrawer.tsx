@@ -51,7 +51,13 @@ function Drawer({ request, onClose }: { request: EvidenceRequest; onClose: () =>
   const first = Math.max(0, items?.findIndex((i) => i.asset_id) ?? 0)
   const at = Math.min(Math.max(index, first), Math.max(0, (items?.length ?? 1) - 1))
 
-  useEffect(() => { setIndex(0); setSaving(false); panel.current?.focus() }, [request])
+  /** El dato que abrió el panel. Al cerrarlo, quien va con el teclado sigue donde estaba y no al principio de la página. */
+  const opener = useRef<Element | null>(null)
+  useEffect(() => {
+    if (!panel.current?.contains(document.activeElement)) opener.current = document.activeElement
+    setIndex(0); setSaving(false); panel.current?.focus()
+  }, [request])
+  useEffect(() => () => { if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus() }, [])
   useEffect(() => {
     // Un diálogo abierto encima (guardar, borrar…) se queda con su propia tecla.
     const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) onClose() }

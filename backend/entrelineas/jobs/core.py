@@ -27,11 +27,12 @@ from typing import Any
 
 from .. import db
 from ..config import Settings
-from ..errors import AppError
+from ..errors import AppError, from_system
 from ..ids import new_id, now_iso
 
 STALE_AFTER_S = 45.0
 HEARTBEAT_EVERY_S = 5.0
+QUIET_S = 300.0         # sin escribir en este tiempo, un archivo a medias es de alguien que ya no está
 
 
 class Canceled(Exception):
@@ -51,9 +52,10 @@ JOB_MODULES = [
     "entrelineas.media.jobs",       # ingest
     "entrelineas.media.export_jobs",  # export_clip, export_montage
     "entrelineas.vision.jobs",      # cuts, tracking, proposals, calibration_motion
+    "entrelineas.backup",           # backup
 ]
 LANES = {
-    "media": ("ingest", "export_clip", "export_montage", "cuts"),
+    "media": ("ingest", "export_clip", "export_montage", "cuts", "backup"),
     "analysis": ("tracking", "proposals", "calibration_motion"),
 }
 
@@ -265,6 +267,36 @@ def alive_file(settings: Settings, lane: str) -> Path:
     return settings.tmp_dir / f"proceso-{lane}.vivo"
 
 
+def sign_of_life(settings: Settings, lane: str) -> None:
+    alive_file(settings, lane).write_text(f"{lane}-{os.getpid()}", encoding="ascii")
+
+
+def running_lanes(settings: Settings) -> list[str]:
+    """Carriles con un proceso abierto sobre esta carpeta de datos, trabaje o no."""
+    out = []
+    for lane in LANES:
+        try:
+            path = alive_file(settings, lane)
+            if time.time() - path.stat().st_mtime < STALE_AFTER_S and not _gone(path.read_text(encoding="ascii")):
+                out.append(lane)
+        except (OSError, ValueError):       # sin archivo, o borrado mientras se miraba
+            continue
+    return out
+
+
+def sweep(conn: sqlite3.Connection, settings: Settings) -> None:
+    """Al arrancar: archivos a medias de procesos que murieron. Se respeta lo que alguien pueda estar escribiendo ahora mismo."""
+    alive = {r["id"] for r in db.rows(conn, "SELECT id FROM jobs WHERE status IN ('queued','running')")}
+    old = time.time() - QUIET_S
+    for path in [*settings.tmp_dir.iterdir(), *settings.backups_dir.glob("*.parcial")]:
+        try:
+            abandoned = path.name not in alive if path.name.startswith("job_") else path.stat().st_mtime < old
+            if abandoned:
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+        except OSError:         # otro proceso se ha adelantado, o no hay permiso: no es motivo para no abrir
+            continue
+
+
 def run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> db.Row:
     """Ejecuta un trabajo ya reclamado y deja su estado final. No propaga errores del trabajo."""
     with heartbeat(settings, row["id"]):
@@ -285,9 +317,9 @@ def _run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> d
     except AppError as exc:
         status, error, message = "error", exc.as_dict(), exc.message
     except Exception as exc:  # noqa: BLE001 - se registra y se muestra; el proceso sigue vivo
-        status = "error"
-        message = "El trabajo falló por un error inesperado."
-        error = {"code": "inesperado", "message": message, "detail": f"{type(exc).__name__}: {exc}",
+        status, known = "error", from_system(exc)
+        message = known.message if known else "El trabajo falló por un error inesperado."
+        error = {"code": known.code if known else "inesperado", "message": message, "detail": f"{type(exc).__name__}: {exc}",
                  "trace": traceback.format_exc()[-4000:]}
     if conn.in_transaction:
         conn.execute("ROLLBACK")

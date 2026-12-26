@@ -10,6 +10,7 @@ import { ImportDialog } from './ImportDialog'
 import { EditMatchDialog } from './MatchDialogs'
 import { nextStep, scoreLine } from './MatchRow'
 import { suggestTitle } from './title'
+import { isVideoFile } from './useFileDrop'
 
 vi.mock('@/api/client', async (original) => ({ ...(await original<typeof import('@/api/client')>()), uploadAsset: vi.fn(() => Promise.resolve({})) }))
 
@@ -22,11 +23,20 @@ describe('título sugerido', () => {
     ['VID_20250302_113000.mp4', 'Partido del 2 de marzo de 2025', '2025-03-02'],
     ['IMG_0042.MOV', 'IMG_0042', null],
     ['/Volumes/Disco/amistoso.mp4', 'Amistoso', null],
+    ['PXL_20250302_183015123.mp4', 'Partido del 2 de marzo de 2025', '2025-03-02'],
+    ['WhatsApp Video 2025-03-02 at 18.30.15.mp4', 'Partido del 2 de marzo de 2025', '2025-03-02'],
+    ['VID_20250302_113000 derbi.mp4', 'Derbi', '2025-03-02'],
+    ['IMG_20250302_1130 segunda parte.mkv', 'Segunda parte', '2025-03-02'],
   ])('%s', (file, title, date) => { expect(suggestTitle(file)).toEqual({ title, date }) })
   it('no toma por fecha un número imposible', () => { expect(suggestTitle('partido 20251345.mp4').date).toBeNull() })
   it('sigue al tipo de vídeo', () => { expect(suggestTitle('VID_20250302.mp4', 'training').title).toBe('Entrenamiento del 2 de marzo de 2025') })
 })
 
+it('admite lo mismo que el servidor, también lo que graba una videocámara', () => {
+  const ok = (name: string) => isVideoFile(new File(['x'], name))
+  expect(['a.mp4', 'a.MOV', 'a.mkv', 'a.webm', '00012.MTS', 'a.avi'].every(ok)).toBe(true)
+  expect(['a.txt', 'a.mp3', 'mp4'].some(ok)).toBe(false)
+})
 it('la temporada va de agosto a julio', () => {
   expect(seasonOf('2025-03-02')).toBe('2024-25')
   expect(seasonOf('2025-08-20')).toBe('2025-26')
@@ -41,6 +51,7 @@ it('sin marcador no inventa un 0-0', () => {
 it('propone lo siguiente que toca', () => {
   expect(nextStep(match({ n_assets: 0 }))).toBeNull()
   expect(nextStep(match())?.to).toBe('configurar')
+  expect(nextStep(match({ main_player_id: 'yo' }))).toEqual({ to: 'editor', label: 'Empezar a etiquetar' })
   expect(nextStep(match({ n_events: 8 }))?.to).toBe('editor')
   expect(nextStep(match({ n_events: 8, n_open_reviews: 3 }))).toEqual({ to: 'revision', label: 'Revisar 3 propuestas' })
 })
@@ -138,6 +149,17 @@ describe('vídeos de un partido', () => {
     expect(api.deleteAsset).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Borrar vídeo' }))
     await waitFor(() => expect(api.deleteAsset).toHaveBeenCalledWith('v2'))
+  })
+  it('cuenta lo exportado con ese vídeo y solo lo borra si se marca', async () => {
+    const made = (id: string, ...assets: string[]) => ({ id, params: { clips: assets.map((a) => ({ id: a, asset_id: a })) } })
+    vi.spyOn(api, 'exports').mockResolvedValue([made('e1', 'v1', 'v2'), made('e2', 'v1'), { id: 'informe', params: {} }] as never)
+    const drop = vi.spyOn(api, 'deleteExport').mockResolvedValue(undefined as never)
+    fireEvent.click(await screen.findByRole('button', { name: 'Borrar el vídeo dos.mp4' }))
+    const also = await screen.findByLabelText(/Borrar también el archivo que exportaste/)
+    expect((also as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(also)
+    fireEvent.click(screen.getByRole('button', { name: 'Borrar vídeo' }))
+    await waitFor(() => expect(drop.mock.calls).toEqual([['e1']]))
   })
   it('guarda el nombre al salir del campo, solo si cambia', async () => {
     const name = await screen.findByLabelText('Nombre para una.mp4')

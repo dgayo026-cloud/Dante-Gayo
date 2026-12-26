@@ -19,13 +19,17 @@ export function FindInVideo({ playerId, name }: { playerId: Id; name: string }) 
   const { match, asset, player } = useSetup()
   const [mode, setMode] = useState<Mode>('idle')
   const [box, setBox] = useState<Box | null>(null)
-  const [picked, setPicked] = useState<{ track_id: Id; t: number } | null>(null)
+  const [picked, setPicked] = useState<{ track_id: Id; t: number; box: Box | null } | null>(null)
   const runs = useQuery({ queryKey: keys.derived(match.id, 'runs'), queryFn: () => api.runs(match.id) })
   const path = useQuery({ queryKey: keys.derived(match.id, 'path', playerId), queryFn: () => api.playerPath(match.id, playerId) })
-  const tracked = runs.data?.some((r) => r.asset_id === asset?.id && r.kind === 'tracking' && r.is_active) ?? false
+  const tracking = runs.data?.filter((r) => r.asset_id === asset?.id && r.kind === 'tracking' && r.is_active && r.profile !== 'manual') ?? []
+  const tracked = tracking.length > 0
+  const analysed = (time: number) => tracking.some((r) => r.t_start <= time && time <= r.t_end)
+  /** Un segundo dentro del primer tramo analizado: en el borde aún puede no haber nadie. */
+  const goAnalysed = () => { const first = Math.min(...tracking.map((r) => r.t_start)); player.current?.seek(first + 1) }
 
   const preview = useQuery({
-    queryKey: keys.derived(match.id, 'preview', asset?.id, picked, playerId), enabled: !!picked && !!asset, retry: false,
+    queryKey: keys.derived(match.id, 'preview', asset?.id, picked?.track_id, picked?.t, playerId), enabled: !!picked && !!asset, retry: false,
     queryFn: () => api.previewLink(asset!.id, { track_id: picked!.track_id, player_id: playerId, t: picked!.t }),
   })
   const reset = () => { setMode('idle'); setBox(null); setPicked(null) }
@@ -36,7 +40,7 @@ export function FindInVideo({ playerId, name }: { playerId: Id; name: string }) 
   })
   if (!asset?.play_url) return null
 
-  const start = (m: Mode) => { player.current?.pause(); setBox(null); setPicked(null); setMode(m) }
+  const start = (m: Mode) => { player.current?.pause(); setBox(null); setPicked(null); setMode(m); if (m === 'pick' && !analysed(player.current?.time() ?? 0)) goAnalysed() }
   const spans = path.data?.flatMap((p) => p.spans.filter((s) => s.status === 'confirmed').map((s) => ({ ...s, asset_id: p.asset_id }))) ?? []
   const here = spans.filter((s) => s.asset_id === asset.id)
   const others = [...new Set(preview.data?.conflicts.filter((c) => c.player_id !== playerId).map((c) => c.player_name ?? '?'))]
@@ -60,9 +64,11 @@ export function FindInVideo({ playerId, name }: { playerId: Id; name: string }) 
       {mode === 'pick' && !picked && (
         <>
           <Notice action={<Button size="sm" onClick={reset}>{t('comun.cancelar')}</Button>}>{t('biblioteca.senalar_tocar_ayuda', { nombre: name })}</Notice>
-          <PickOverlay assetId={asset.id} matchId={match.id} onPick={(track_id, time) => setPicked({ track_id, t: time })} onMiss={() => toast(t('biblioteca.senalar_nadie'), { tone: 'warn' })} />
+          <PickOverlay assetId={asset.id} matchId={match.id} onPick={(track_id, time, at) => setPicked({ track_id, t: time, box: at })}
+            onMiss={(time) => (analysed(time) ? toast(t('biblioteca.senalar_nadie'), { tone: 'warn' }) : toast(t('biblioteca.senalar_sin_analizar'), { tone: 'warn', action: { label: t('biblioteca.senalar_ir_analizado'), run: goAnalysed } }))} />
         </>
       )}
+      {picked?.box && <Chosen box={picked.box} at={picked.t} />}
       {picked && (preview.isError ? <Notice tone="bad" action={<Button size="sm" onClick={reset}>{t('comun.cancelar')}</Button>}>{preview.error.message}</Notice> : preview.data && (
         <Notice tone={preview.data.conflicts.length ? 'warn' : 'info'}>
           <p>{t('biblioteca.senalar_alcance', { nombre: name, desde: fmtTime(preview.data.t_start), hasta: fmtTime(preview.data.t_end), s: Math.round(preview.data.seconds) })}</p>
@@ -74,6 +80,7 @@ export function FindInVideo({ playerId, name }: { playerId: Id; name: string }) 
           </div>
         </Notice>
       ))}
+      {picked && preview.data && <div ref={showAnswer} />}
       {mode === 'draw' && (
         <>
           <Notice>{t(box ? 'biblioteca.senalar_caja_lista' : 'biblioteca.senalar_dibujar_ayuda', { nombre: name })}</Notice>
@@ -90,8 +97,17 @@ export function FindInVideo({ playerId, name }: { playerId: Id; name: string }) 
   )
 }
 
+/** La pregunta puede salir por debajo de lo que se ve: se lleva a la vista en cuanto llega. */
+const showAnswer = (end: HTMLDivElement | null) => { end?.scrollIntoView?.({ block: 'nearest' }) }
+
+/** La persona elegida sigue marcada mientras se decide: si no, hay que contestar de memoria. */
+function Chosen({ box: b, at }: { box: Box; at: number }) {
+  const here = useFrame((s) => Math.abs(s.t - at) < 0.05)
+  return here ? <StageOverlay><div className="cfg-box mine" style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }} /></StageOverlay> : null
+}
+
 /** Cajas de las pistas en el fotograma parado. Cada una es un botón; tocar fuera pregunta al servidor por si hay alguien cerca. */
-function PickOverlay({ assetId, matchId, onPick, onMiss }: { assetId: Id; matchId: Id; onPick: (trackId: Id, t: number) => void; onMiss: () => void }) {
+function PickOverlay({ assetId, matchId, onPick, onMiss }: { assetId: Id; matchId: Id; onPick: (trackId: Id, t: number, box: Box | null) => void; onMiss: (t: number) => void }) {
   const { t: time, playing } = useFrame()
   const window = useQuery({
     queryKey: keys.derived(matchId, 'pick', assetId, time), enabled: !playing, placeholderData: keepPreviousData, gcTime: 10_000,
@@ -103,11 +119,11 @@ function PickOverlay({ assetId, matchId, onPick, onMiss }: { assetId: Id; matchI
         if (e.target !== e.currentTarget) return
         const r = e.currentTarget.getBoundingClientRect()
         const hit = await api.pickTrack(assetId, { t: time, x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }).catch(() => null)
-        if (hit?.track) onPick(hit.track.id, time); else onMiss()
+        if (hit?.track) onPick(hit.track.id, time, hit.box); else onMiss(time)
       }}>
         {!playing && boxesAt(window.data, time).map((b) => (
           <button key={b.id} type="button" className="cfg-box" style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }}
-            aria-label={t('biblioteca.senalar_persona', { nombre: b.name ?? t('biblioteca.senalar_sin_nombre') })} title={b.name ?? undefined} onClick={() => onPick(b.id, time)} />
+            aria-label={t('biblioteca.senalar_persona', { nombre: b.name ?? t('biblioteca.senalar_sin_nombre') })} title={b.name ?? undefined} onClick={() => onPick(b.id, time, b)} />
         ))}
       </div>
     </StageOverlay>

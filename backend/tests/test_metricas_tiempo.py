@@ -253,16 +253,31 @@ def test_secuencias_que_acaban_en_tiro_y_llegan_al_area(conn, make):
     assert (box["numerator"], box["denominator"], box["unknown"], box["value"]) == (1, 2, 2, 50.0)
 
 
+def test_las_fases_marcadas_en_el_editor_son_secuencias(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    m.review_all(scope="team", team=m.home)
+    mine = [m.tag("phase", at(1, 5), team=m.home, t_end=at(1, 5) + 20, attrs={"phase": "attack"}),
+            m.tag("phase", at(1, 10), who=None, t_end=at(1, 10) + 40, attrs={"phase": "attack"})]                   # sin equipo: es del tuyo
+    m.tag("phase", at(1, 15), team=m.away, t_end=at(1, 15) + 30, attrs={"phase": "attack"})
+    m.tag("phase", at(1, 20), team=m.home, attrs={"phase": "attack"})                                            # sin fin no hay secuencia
+    v = m.ask("sequences", "sequence_duration", team_id=m.home)
+    assert (v["sequences"]["value"], v["sequence_duration"]["value"]) == (2, 30.0)
+    assert set(v["sequences"]["event_ids"]) == {e["id"] for e in mine}
+    m.tag("pass", at(1, 5) + 5, "success")
+    m.tag("pass", at(1, 7), "success")
+    assert m.ask("passes", phase="attack")["value"] == 1
+
+
 def test_sin_secuencias_marcadas_no_hay_cero(conn, make):
     m = match_with_player(conn, make, stints=FULL)
     m.review_all(scope="all")
     v = m.ask("sequences", "sequence_duration", team_id=m.home)
-    assert {(x["value"], x["status"]) for x in v.values()} == {(None, "pending")} and "Marca las secuencias" in v["sequences"]["reason"]
+    assert {(x["value"], x["status"]) for x in v.values()} == {(None, "pending")} and "Marca en el editor una Fase" in v["sequences"]["reason"]
     other = match_with_player(conn, make, project_id=m.s.project_id, player=m.player, stints=FULL, title="Con secuencias")
     db.insert(conn, "sequences", {"match_id": other.id, "asset_id": other.asset, "phase": "attack", "team_id": other.home, "t_start": at(1, 5), "t_end": at(1, 6)})
     other.review_all(scope="all")
     both, = engine.compute(conn, {"match_ids": [m.id, other.id], "player_id": m.player["id"], "metric_ids": ["sequences"]})["metrics"]
-    assert (both["value"], both["status"]) == (1, "partial") and "Sin secuencias marcadas en: " + m.s.match["title"] in both["reason"]
+    assert (both["value"], both["status"]) == (1, "partial") and "Sin ninguna Fase marcada en: " + m.s.match["title"] in both["reason"]
 
 
 def test_recuperacion_tras_perdida(conn, make):

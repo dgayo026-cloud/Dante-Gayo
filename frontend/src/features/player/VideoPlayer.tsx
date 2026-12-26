@@ -7,9 +7,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
 import type { VideoAsset } from '@/api/types'
-import { t as text } from '@/i18n'
 import { frameAt, seekPoint } from '@/lib/time'
-import { Status } from '@/ui'
+import { VideoTrouble } from './VideoTrouble'
 
 export interface PlayerHandle {
   play(): void; pause(): void; toggle(): void
@@ -62,6 +61,8 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   live.current = p
   const [box, setBox] = useState<VideoBox>({ left: 0, top: 0, width: 0, height: 0 })
   const [failed, setFailed] = useState(false)
+  // Al volver a prepararlo cambia la dirección o el estado: se prueba otra vez.
+  useEffect(() => { setFailed((f) => { if (f) video.current?.load(); return false }) }, [p.asset.play_url, p.asset.status])
 
   const table = useRef(frames)
   table.current = frames
@@ -176,7 +177,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         onPlay={() => { landed.current = false; p.onPlayState?.(true) }} onPause={() => p.onPlayState?.(false)} onEnded={() => p.onEnded?.()} onError={() => setFailed(true)}
         onSeeked={settle}
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }} />
-      {(failed || !p.asset.play_url) && <div role="alert" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 24, background: 'var(--bg)' }}><Status tone="warn">{text(p.asset.play_url ? 'editor.video_no_carga' : 'editor.video_sin_copia')}</Status></div>}
+      {(failed || !p.asset.play_url) && <div style={{ position: 'absolute', inset: 0, zIndex: 1, display: 'grid', placeItems: 'center', padding: 24, overflow: 'auto', background: 'var(--bg)' }}><VideoTrouble asset={p.asset} /></div>}
       {p.children && box.width > 0 && <div style={{ position: 'absolute', left: box.left, top: box.top, width: box.width, height: box.height, pointerEvents: 'none' }}>{p.children(box)}</div>}
     </div>
   )

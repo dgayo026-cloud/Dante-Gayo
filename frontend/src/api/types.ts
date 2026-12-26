@@ -127,7 +127,9 @@ export interface ReviewCoverage {
 
 // ── Taxonomía y eventos ──
 export type ReviewStatus = 'proposed' | 'confirmed' | 'corrected' | 'rejected' | 'deferred'
-export interface AttrDef { label: string; type: 'enum' | 'bool' | 'text' | 'number' | 'list'; options?: { id: string; label: string }[]; derivable?: boolean }
+export interface AttrDef { label: string; type: 'enum' | 'bool' | 'text' | 'number' | 'list'; options?: { id: string; label: string }[]; derivable?: boolean
+  /** En un `bool`: además de sí y no admite "unknown", «No se ve» (distinto de no tener valor, que es sin contestar). */
+  unknown?: boolean }
 export interface EventTypeDef {
   id: string; family: string; label: string; kind: 'point' | 'episode'; key?: string
   touch?: boolean; has_end_location?: boolean; secondary?: string; outcomes: string[]; attributes: string[]
@@ -195,6 +197,8 @@ export interface Annotation {
 }
 export interface ChangeGroup {
   id: Id; seq: number; label: string; author: string; created_at: Iso; undone: boolean
+  /** Ya no se puede deshacer ni rehacer: depende de algo que se borró. Deshacer pasa al paso anterior. */
+  stuck?: boolean
   changes: { entity: string; entity_id: Id; before: Record<string, unknown> | null; after: Record<string, unknown> | null }[]
 }
 export interface ImportResult {
@@ -303,6 +307,8 @@ export interface MetricValue {
   /** Minutos que respaldan el valor. `scope_min` = lo que habría que cubrir. */
   coverage: { observed_min: number | null; scope_min: number | null; ratio: number | null; basis: string }
   rate: { value: number | null; per_min: number; label: string } | null
+  /** Porcentaje o cociente con pocas acciones detrás (criterio `small_sample_n`): vale, pero `reason` lo avisa. */
+  small_sample?: boolean
   sources: { manual: number; auto: number; import: number }
   proposed: number | null
   event_ids: Id[]

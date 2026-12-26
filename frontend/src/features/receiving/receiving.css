@@ -42,4 +42,5 @@
   .br-main { display: contents; } .br-stage.ed-stage { order: 0; } .br-bar { order: 0; } .br-head-row { order: 0; }
   .br-ask { max-height: none; overflow: visible; grid-template-columns: minmax(0, 1fr); } .br .kbd { display: none; }
   .br-side { border-left: 0; }
+  .br-count { min-width: 0; padding: 0 8px; font-size: 1rem; } .br-stage .ed-over { align-items: flex-end; padding-right: 8px; } /* centrada taparía el nombre sobre el jugador */
 }

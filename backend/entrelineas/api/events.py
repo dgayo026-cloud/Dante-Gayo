@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .. import db
 from ..domain import events, exchange, taxonomy
@@ -16,6 +17,7 @@ from .deps import Conn
 
 router = APIRouter(tags=["eventos"])
 Texts = Annotated[list[str] | None, Query()]
+Number = Annotated[float, Field(allow_inf_nan=False)]
 
 
 # ── Vocabularios ─────────────────────────────────────────────────────────────────────────────
@@ -69,28 +71,28 @@ class EventPatch(BaseModel):
     """`Partial<EventInput>`. Los campos calculados que mande la interfaz se ignoran."""
 
     type: str | None = None
-    t: float | None = None
-    t_end: float | None = None
+    t: Number | None = None
+    t_end: Number | None = None
     asset_id: str | None = None
-    clip_start: float | None = None
-    clip_end: float | None = None
+    clip_start: Number | None = None
+    clip_end: Number | None = None
     period_id: str | None = None
     team_id: str | None = None
     player_id: str | None = None
     participants: list[dict[str, Any]] | None = None
     outcome: str | None = None
-    img_x: float | None = None
-    img_y: float | None = None
-    field_x: float | None = None
-    field_y: float | None = None
-    field_end_x: float | None = None
-    field_end_y: float | None = None
+    img_x: Number | None = None
+    img_y: Number | None = None
+    field_x: Number | None = None
+    field_y: Number | None = None
+    field_end_x: Number | None = None
+    field_end_y: Number | None = None
     location_source: Literal["manual", "calibrated"] | None = None
     attrs: dict[str, Any] | None = None
     tags: list[str] | None = None
     notes: str | None = None
     source: Literal["manual", "auto", "import"] | None = None
-    confidence: float | None = None
+    confidence: Number | None = None
     review_status: str | None = None
     evidence: dict[str, Any] | None = None
     is_replay: bool | None = None
@@ -104,7 +106,25 @@ class EventPatch(BaseModel):
 
 class EventInput(EventPatch):
     type: str
-    t: float
+    t: Number
+
+
+class EventList(JSONResponse):
+    """La lista de eventos. Un número no finito guardado por una versión anterior sale como null: no la deja sin leer."""
+
+    def render(self, content: Any) -> bytes:
+        try:
+            return super().render(content)
+        except ValueError:
+            return super().render(_finite(content))
+
+
+def _finite(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
 
 
 class Bulk(BaseModel):
@@ -138,7 +158,7 @@ def list_events(conn: Conn, filters: Filters, match_id: Texts = None, limit: Ann
     found = events.load(conn, filters={**filters, "match_id": match_id})
     page = found[offset:] if limit is None else found[offset:offset + limit]
     # Son datos planos: serializarlos directamente evita que FastAPI recorra miles de eventos campo a campo.
-    return JSONResponse({"total": len(found), "events": page})
+    return EventList({"total": len(found), "events": page})
 
 
 @router.get("/events/{event_id}")

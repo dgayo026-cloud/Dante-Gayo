@@ -6,6 +6,8 @@ import { keys, refresh } from '@/api/queries'
 import type { MatchDetail, Participation, Player, Role } from '@/api/types'
 import { t, tn } from '@/i18n'
 import { Button, ErrorBox, Field, Input, Loading, Select } from '@/ui'
+import { LooseNotice } from '@/features/editor/LooseEvents'
+import { Proposals } from '@/features/jobs/Proposals'
 import { ROLES } from '@/features/library/roles'
 import { FindInVideo } from './FindInVideo'
 import { TimeField } from './TimeField'
@@ -22,9 +24,11 @@ export function PlayerStep() {
       {players.isPending ? <Loading height={80} /> : players.isError ? <ErrorBox error={players.error} onRetry={() => void players.refetch()} /> : (
         <ChoosePlayer players={players.data} current={match.main_player_id} busy={follow.isPending} onChoose={(p) => follow.mutate({ player: p })} onCreate={(name) => follow.mutate({ name })} />
       )}
+      <LooseNotice key={match.main_player_id} matchId={match.id} player={match.main_player_id ? { id: match.main_player_id, name: match.main_player_name ?? '' } : null} />
       {main && <ParticipationForm key={main.id} part={main} match={match} />}
       {match.main_player_id && <FindInVideo playerId={match.main_player_id} name={match.main_player_name ?? ''} />}
-      <OtherPlayers players={players.data ?? []} onFollow={(p) => follow.mutate({ player: p })} />
+      <Proposals match={match} />
+      {players.data && <OtherPlayers players={players.data} onFollow={(p) => follow.mutate({ player: p })} />}
     </div>
   )
 }

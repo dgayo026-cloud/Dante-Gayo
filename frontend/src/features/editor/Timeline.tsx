@@ -11,6 +11,8 @@ import { Button, cx } from '@/ui'
 import { bandsOf, drawTimeline, readTimelinePalette, type Band, type Span, type TimelineModel, type TimelinePalette } from './drawTimeline'
 import { clampView, follow, hitEvent, tOf, xOf, zoomAt, type TimelineEvent, type View } from './timelineView'
 
+/** Intervalo que se abre al tocarlo. */
+export interface TimelineItem { kind: 'control' | 'sequence'; id: Id }
 export interface TimelineHandle { zoom(factor: number): void; fit(): void }
 export interface TimelineProps {
   model: TimelineModel
@@ -19,13 +21,14 @@ export interface TimelineProps {
   range: Span | null
   onSeek: (t: number) => void
   onSelect: (id: Id) => void
+  onItem: (item: TimelineItem) => void
   onRange: (r: Span | null) => void
   onClipEdges: (id: Id, clip: Span) => void
   toolbar?: ReactNode
 }
 
 type Drag =
-  | { kind: 'press'; x: number; t: number; zone: 'range' | 'pan'; hit: TimelineEvent | null; view: View }
+  | { kind: 'press'; x: number; t: number; zone: 'range' | 'pan'; hit: TimelineEvent | null; item: TimelineItem | null; view: View }
   | { kind: 'pan'; x: number; view: View }
   | { kind: 'range'; from: number }
   | { kind: 'range-edge'; fixed: number }
@@ -47,7 +50,7 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
   live.current = { ...p, view, width }
 
   const bands = useMemo(() => bandsOf(model, {
-    parts: t('editor.fila_partes'), reviewed: t('editor.fila_revisado'), control: t('editor.fila_balon'), presence: t('editor.fila_seguimiento'), events: t('editor.fila_eventos'),
+    parts: t('editor.fila_partes'), reviewed: t('editor.fila_revisado'), control: t('editor.fila_balon'), sequences: t('editor.fila_secuencias'), presence: t('editor.fila_seguimiento'), events: t('editor.fila_eventos'),
   }), [model])
   const height = bands.at(-1)!.top + bands.at(-1)!.height + 2
 
@@ -130,9 +133,11 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
     const band = bands.find((b) => y >= b.top && y < b.top + b.height + 3)
     const row = band && model.rows.find((q) => `row:${q.family}` === band.id)
     const selected = row?.events.find((q) => q.id === p.selectedId)
+    const idAt = <S extends Span & { id: Id }>(items: S[]) => items.findLast((s) => s.start <= at && at < s.end)?.id
+    const item = band?.id === 'control' ? idAt(model.control) : band?.id === 'sequences' ? idAt(model.sequences) : undefined
     const near = (time_: number) => Math.abs(xOf(view, width, time_) - x) <= EDGE
     return {
-      x, at, band, event: row ? hitEvent(row.events, view, width, x) : null, selected,
+      x, at, band, item: item ? { kind: band!.id === 'control' ? 'control' as const : 'sequence' as const, id: item } : null, event: row ? hitEvent(row.events, view, width, x) : null, selected,
       clipEdge: selected && (near(selected.clipStart) ? 'start' as const : near(selected.clipEnd) ? 'end' as const : null),
       rangeEdge: p.range && band?.id === 'ruler' ? (near(p.range.start) ? p.range.end : near(p.range.end) ? p.range.start : null) : null,
     }
@@ -144,12 +149,12 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
     const at = locate(e)
     if (at.selected && at.clipEdge) { const clip = { start: at.selected.clipStart, end: at.selected.clipEnd }; drag.current = { kind: 'clip', edge: at.clipEdge, event: at.selected, clip }; setClipDraft(clip) }
     else if (at.rangeEdge !== null) drag.current = { kind: 'range-edge', fixed: at.rangeEdge }
-    else drag.current = { kind: 'press', x: at.x, t: at.at, zone: at.band?.id === 'ruler' || e.shiftKey ? 'range' : 'pan', hit: at.event, view }
+    else drag.current = { kind: 'press', x: at.x, t: at.at, zone: at.band?.id === 'ruler' || e.shiftKey ? 'range' : 'pan', hit: at.event, item: at.item, view }
   }
 
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current, at = locate(e)
-    if (!d) { setHover({ x: at.x, t: at.at, event: at.event, note: noteAt(model, at.band, at.at) }); track.current!.style.cursor = at.clipEdge || at.rangeEdge !== null ? 'ew-resize' : at.event ? 'pointer' : 'default'; return }
+    if (!d) { setHover({ x: at.x, t: at.at, event: at.event, note: noteAt(model, at.band, at.at) }); track.current!.style.cursor = at.clipEdge || at.rangeEdge !== null ? 'ew-resize' : at.event || at.item ? 'pointer' : 'default'; return }
     setHover(null)
     if (d.kind === 'press') {
       if (Math.abs(at.x - d.x) < 4) return
@@ -168,7 +173,7 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
   const onPointerUp = () => {
     const d = drag.current
     drag.current = null
-    if (d?.kind === 'press') { if (d.hit) p.onSelect(d.hit.id); else p.onSeek(d.t) }
+    if (d?.kind === 'press') { if (d.hit) p.onSelect(d.hit.id); else if (d.item) p.onItem(d.item); else p.onSeek(d.t) }
     if (d?.kind === 'clip') { setClipDraft(null); if (d.clip.start !== d.event.clipStart || d.clip.end !== d.event.clipEnd) p.onClipEdges(d.event.id, d.clip) }
   }
 
@@ -207,6 +212,7 @@ function noteAt(m: TimelineModel, band: Band | undefined, at: number): string {
   if (band?.id === 'parts') return inside(m.segments)?.label ?? t('editor.fuera_de_partes')
   if (band?.id === 'reviewed') return inside(m.coverage)?.label ?? t('editor.sin_revisar')
   if (band?.id === 'control') { const c = inside(m.control); return c ? t(`editor.control_${c.who}`) : '' }
+  if (band?.id === 'sequences') return inside(m.sequences)?.label ?? ''
   if (band?.id === 'presence') return inside(m.gaps)?.reason ?? (inside(m.presence) ? t('editor.jugador_visible') : t('editor.sin_seguimiento'))
   return ''
 }

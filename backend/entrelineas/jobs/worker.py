@@ -31,7 +31,7 @@ def run_forever(lane: str, settings: Settings | None = None, parent_pid: int | N
             break  # la API que nos lanzó ya no existe
         if time.monotonic() - last_recover > 10:
             core.recover_stale(conn)
-            core.alive_file(settings, lane).touch()
+            core.sign_of_life(settings, lane)
             last_recover = time.monotonic()
         row = core.claim_next(conn, worker_id, core.LANES[lane])
         if row is None:

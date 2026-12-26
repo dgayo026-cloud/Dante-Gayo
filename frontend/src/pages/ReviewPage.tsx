@@ -5,9 +5,10 @@ import { api } from '@/api/client'
 import { keys } from '@/api/queries'
 import type { MatchDetail } from '@/api/types'
 import { useTaxonomy } from '@/features/editor/taxonomy'
+import { Proposals, useProposals } from '@/features/jobs/Proposals'
 import { ReviewDesk } from '@/features/review/ReviewDesk'
 import { t, tn } from '@/i18n'
-import { Button, Empty, ErrorBox, Loading } from '@/ui'
+import { Button, cx, Empty, ErrorBox, Loading } from '@/ui'
 import { useMatchContext } from './AppShell'
 import '@/features/editor/editor.css'
 
@@ -26,18 +27,21 @@ export function Component() {
   return <ReviewDesk match={match} tax={tax.taxonomy} items={items.data} itemsKey={itemsKey} deferred={deferred} onDeferred={setDeferred} />
 }
 
-/** Bandeja vacía: puede ser que esté todo respondido o que nunca se haya analizado. No es lo mismo. */
+/** Bandeja vacía: puede estar todo respondido, no haberse analizado, no haberse buscado jugadas o no haber salido ninguna. No es lo mismo. */
 function NothingPending({ match, onDeferred }: { match: MatchDetail; onDeferred: () => void }) {
   const runs = useQuery({ queryKey: keys.derived(match.id, 'runs'), queryFn: () => api.runs(match.id) })
+  const p = useProposals(match)
   const later = useQuery({ queryKey: keys.derived(match.id, 'review', 'deferred'), queryFn: () => api.reviewItems(match.id, { status: 'deferred' }) })
   if (runs.isPending) return <Loading height={160} />
   if (runs.isError) return <div className="rv-empty"><ErrorBox error={runs.error} onRetry={() => void runs.refetch()} /></div>
-  const analysed = runs.data.some((r) => r.status === 'done' && r.is_active)
+  const state = !p.tracked.length ? 'sin_analisis' : p.job || !p.last ? 'sin_propuestas' : !p.last.proposed ? 'nada_encontrado' : 'vacia'
   return (
     <div className="rv-empty">
-      <Empty title={t(analysed ? 'editor.rv_vacia' : 'editor.rv_sin_analisis')}
-        action={<Link className="btn primary" to={`/partido/${match.id}/editor`}>{t('editor.rv_ir_editor')}</Link>}>
-        {t(analysed ? 'editor.rv_vacia_ayuda' : 'editor.rv_sin_analisis_ayuda')}
+      <Empty title={t(`editor.rv_${state}`)}
+        action={<>{state !== 'sin_analisis' && <Proposals match={match} primary />}<div className="row wrap">
+          {state === 'sin_analisis' && <Link className="btn primary" to={`/partido/${match.id}/configurar?paso=jugador`}>{t('editor.rv_analizar')}</Link>}
+          <Link className={cx('btn', state === 'vacia' && 'primary')} to={`/partido/${match.id}/editor`}>{t('editor.rv_ir_editor')}</Link></div></>}>
+        {t(`editor.rv_${state}_ayuda`)}
       </Empty>
       {!!later.data?.length && <p className="small">{tn('editor.rv_hay_aplazados', later.data.length)} <Button size="sm" onClick={onDeferred}>{t('editor.rv_ver_aplazados')}</Button></p>}
     </div>

@@ -3,3 +3,5 @@
 .job-line .status { flex: none; } .job-line .num { white-space: nowrap; }
 @media (max-width: 760px) { .job-line { flex-wrap: wrap; } .job-line .num { margin-left: auto; } .job-line .truncate { order: 5; flex: 1 0 100%; } }
 .job-detail { display: block; margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.job-propose { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.job-propose > .job-row { align-self: stretch; }

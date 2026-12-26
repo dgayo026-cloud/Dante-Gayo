@@ -10,6 +10,8 @@ import csv
 import hashlib
 import io
 import json
+import logging
+import math
 import re
 import sqlite3
 from operator import itemgetter
@@ -20,7 +22,9 @@ from ..clocks import Timeline
 from ..errors import AppError
 from ..ids import now_iso
 from . import events, taxonomy
-from .text import fold, slug
+from .text import fold, slug, storable
+
+log = logging.getLogger("entrelineas.importar")
 
 SCHEMA = "entrelineas-eventos"
 VERSION = 1
@@ -172,12 +176,15 @@ def _read_json(content: str) -> tuple[list[tuple[int, dict]], dict]:
         data = json.loads(content.removeprefix("\ufeff"))
     except json.JSONDecodeError as exc:
         raise _unreadable(f"El JSON tiene un error de formato en la línea {exc.lineno}, columna {exc.colno}.") from exc
+    except (ValueError, RecursionError) as exc:     # un número de miles de cifras, o listas dentro de listas sin fin
+        raise _unreadable("El JSON no se puede leer: tiene un número o una anidación desmesurados.") from exc
     vocabulary = {}
     if isinstance(data, dict):
         if data.get("schema", SCHEMA) != SCHEMA:
             raise _unreadable("El archivo no es de eventos de Entre Líneas.")
         _check_version(data.get("version", VERSION))
         vocabulary, data = data.get("vocabulary") or {}, data.get("events")
+        taxonomy.check_shape(vocabulary)
     if not isinstance(data, list):
         raise _unreadable("Falta la lista «events» con los eventos.")
     out = []
@@ -251,13 +258,42 @@ class _Bad(Exception):
         self.field, self.message, self.value = field, message, value
 
 
+# Lo que da Python al tropezar con un dato de otro tipo. `_check_shape` lo evita; esto es la red para lo que se le escape.
+_SURPRISES = (ValueError, TypeError, OverflowError, KeyError, AttributeError)
+
+
+def _check_shape(raw: dict[str, Any]) -> None:
+    """Un valor suelto donde va un valor suelto, y todo se puede guardar. Las listas las mira cada campo."""
+    for key, value in raw.items():
+        if not storable(value):
+            raise _Bad(key, "Lleva un número que no es finito o un carácter roto.")
+        if key in COLUMNS and key not in NESTED and key not in ("attrs", "tags") and isinstance(value, list | dict):
+            raise _Bad(key, "Tiene que ser un texto o un número, no una lista ni un objeto.", value)
+
+
 def _number(value: Any, field: str) -> float:
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        return float(value)
     try:
-        return float(str(value).strip().replace(",", "."))
-    except ValueError:
-        raise _Bad(field, f"«{value}» no es un número.", value) from None
+        number = float(value if isinstance(value, int | float) and not isinstance(value, bool) else str(value).strip().replace(",", "."))
+    except (ValueError, OverflowError):
+        number = math.nan
+    if not math.isfinite(number):
+        raise _Bad(field, f"«{_short(value)}» no es un número.", value)
+    return number
+
+
+def _short(value: Any) -> Any:
+    """Un valor malo, tal como se enseña en el aviso de su fila."""
+    if value is None or (isinstance(value, int | float) and abs(value) < 1e15):
+        return value
+    text = str(value).encode("utf-8", "replace").decode()
+    return text if len(text) <= 80 else f"{text[:79]}…"
+
+
+def _shirt(value: Any) -> int:
+    number = _number(value, "player_number")
+    if not (number.is_integer() and 0 <= number <= 999):
+        raise _Bad("player_number", f"El dorsal «{_short(value)}» tiene que ser un número entero de 0 a 999.", value)
+    return int(number)
 
 
 def parse_seconds(value: Any, field: str = "t") -> float:
@@ -307,13 +343,15 @@ def _nested(value: Any, field: str) -> Any:
     value = value or NESTED[field]()
     if not isinstance(value, NESTED[field]) or (isinstance(value, list) and not all(isinstance(x, dict) for x in value)):
         raise _Bad(field, "Tiene que ser una lista de objetos." if NESTED[field] is list else "Tiene que ser un objeto con campos.")
+    if not storable(value) or (isinstance(value, list) and any(isinstance(v, list | dict) for x in value for v in x.values())):
+        raise _Bad(field, "Uno de sus valores no es un texto ni un número que se pueda guardar.")
     return value
 
 
 def _attribute(attr: dict[str, Any], value: Any, field: str) -> Any:
     """Valor de un atributo con su tipo. Las opciones se admiten por identificador o por nombre."""
     if attr["type"] == "bool":
-        return _flag(value, field)
+        return taxonomy.UNKNOWN if attr.get("unknown") and fold(value) in (taxonomy.UNKNOWN, "no se ve") else _flag(value, field)
     if attr["type"] == "number":
         number = _number(value, field)
         return int(number) if number.is_integer() else number
@@ -368,6 +406,9 @@ class _Import:
         if asset_id is not None and asset_id not in self.ctx.assets:
             raise AppError("video_no_valido", "El vídeo elegido no es de este partido.", status=422)
 
+    def fail(self, row: int, field: str | None, message: str, value: Any = None) -> None:
+        self.errors.append({"row": row, "field": field, "message": message, "value": _short(value)})
+
     def warn(self, row: int, field: str | None, message: str) -> None:
         self.warnings.append({"row": row, "field": field, "message": message})
 
@@ -376,14 +417,25 @@ class _Import:
         self.by_id = {r["id"]: r for r in db.rows(self.conn, "SELECT * FROM events WHERE match_id=?", (mid,))}
         self.by_external = {r["external_id"]: r for r in self.by_id.values() if r["external_id"]}
         self.absorbed = {x for r in self.by_id.values() for x in r["evidence"].get("merged_external_ids", [])}
-        self._learn_types(records)
         done: dict[str, str] = {}      # identificador en el archivo -> evento
         links: list[tuple[int, str, dict]] = []
+        readable = []
         for n, raw in records:
+            try:
+                _check_shape(raw)
+                readable.append((n, raw))
+            except _Bad as bad:
+                self.fail(n, bad.field, bad.message, bad.value)
+        self._learn_types(readable)
+        for n, raw in readable:
             try:
                 event_id = self._one(ch, n, raw, done)
             except _Bad as bad:
-                self.errors.append({"row": n, "field": bad.field, "message": bad.message, "value": bad.value})
+                self.fail(n, bad.field, bad.message, bad.value)
+                continue
+            except _SURPRISES as exc:
+                log.warning("fila %s de la importación sin entender", n, exc_info=True)
+                self.fail(n, None, f"No se entiende esta fila: algún campo no tiene el tipo que le toca ({type(exc).__name__}).")
                 continue
             for key in (raw.get("id"), raw.get("external_id")):
                 if key and event_id:
@@ -399,7 +451,7 @@ class _Import:
     def _learn_types(self, records: list[tuple[int, dict]]) -> None:
         """Los tipos que el proyecto no conoce se guardan como propios, con los atributos y resultados que traen."""
         vocabulary = self.ctx.vocabulary
-        given = {t["id"]: t for t in self.file_vocabulary.get("types") or []}
+        given = {t.get("id"): {k: v for k, v in t.items() if v is not None} for t in self.file_vocabulary.get("types") or []}
         base = taxonomy.base()
         attributes = dict(self.file_vocabulary.get("attributes") or {})
         fresh: dict[str, dict] = {}
@@ -410,12 +462,12 @@ class _Import:
                 continue
             tid = taxonomy.CUSTOM + (slug(text.removeprefix(taxonomy.CUSTOM)) or "sin_nombre")
             if tid not in fresh:
-                label = raw.get("type_label") or text.removeprefix(taxonomy.CUSTOM).replace("_", " ").strip()
-                fresh[tid] = dict(given.get(text) or {"id": tid, "label": label[:1].upper() + label[1:], "family": "context", "kind": "point", "outcomes": [], "attributes": []})
+                label = str(raw.get("type_label") or "") or text.removeprefix(taxonomy.CUSTOM).replace("_", " ").strip()
+                fresh[tid] = {"id": tid, "label": label[:1].upper() + label[1:], "family": "context", "kind": "point", "outcomes": [], "attributes": [], **given.get(text, {})}
                 self.warn(n, "type", f"El tipo «{text}» no existe. Se crea como tipo propio «{fresh[tid]['label']}».")
             if text not in given:
                 t = fresh[tid]
-                if raw.get("outcome") and raw["outcome"] not in t["outcomes"]:
+                if raw.get("outcome") and str(raw["outcome"]) not in t["outcomes"]:
                     t["outcomes"] = [*t["outcomes"], str(raw["outcome"])]
                 for a, value in (raw["attrs"] if isinstance(raw.get("attrs"), dict) else {}).items():
                     if value is not None and a not in t["attributes"]:
@@ -439,20 +491,22 @@ class _Import:
             return None
         # Huella de la fila tal como vino: si no ha cambiado, lo corregido después en la aplicación manda.
         digest = hashlib.sha256(json.dumps(raw, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]
-        if current and "evidence" not in raw and current["evidence"].get("import_row") == digest:
-            self.skipped += 1
-            return current["id"]
-
         for key in NESTED:
             if key in raw:
                 raw[key] = _nested(raw[key], key)
+        if current and "evidence" not in raw and current["evidence"].get("import_row") == digest:
+            self.skipped += 1
+            return current["id"]
+        for s in raw.get("sightings") or []:
+            s["t"] = parse_seconds(s.get("t"), "sightings")
+            s |= {k: None if s.get(k) is None else parse_seconds(s[k], "sightings") for k in ("clip_start", "clip_end")}
         if not isinstance(raw.get("attrs") or {}, dict):
             raise _Bad("attrs", "Tiene que ser un objeto con los atributos y su valor.")
         data = self._data(ch, n, raw, current)
         row, problems = events.prepare(self.ctx, data, current)
         if problems:
             for p in problems[1:]:
-                self.errors.append({"row": n, "field": p.field, "message": p.message, "value": p.value})
+                self.fail(n, *p)
             raise _Bad(*problems[0])
 
         seen = {} if "evidence" in raw else {"evidence": {**row["evidence"], "import_row": digest}}
@@ -616,7 +670,7 @@ class _Import:
         players, here = self.ctx.players, self.ctx.participations
         if player_id in players:
             return player_id
-        shirt = None if number is None else int(_number(number, "player_number"))
+        shirt = None if number is None else _shirt(number)
         if name:
             found = [p for p in players.values() if fold(p["name"]) == fold(name)]
         elif shirt is not None:
@@ -652,4 +706,4 @@ class _Import:
             if other is None or other == asset_id:
                 self.warn(n, "sightings", "Se omite la segunda cámara de esta jugada: su vídeo no está en el partido.")
             elif not db.one(self.conn, "SELECT id FROM event_sightings WHERE event_id=? AND asset_id=?", (event_id, other)):
-                ch.insert("event_sightings", {"event_id": event_id, "asset_id": other, "t": parse_seconds(s.get("t"), "sightings"), "clip_start": s.get("clip_start"), "clip_end": s.get("clip_end")})
+                ch.insert("event_sightings", {"event_id": event_id, "asset_id": other, "t": s["t"], "clip_start": s["clip_start"], "clip_end": s["clip_end"]})

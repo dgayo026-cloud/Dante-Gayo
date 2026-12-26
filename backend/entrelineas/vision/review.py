@@ -1,6 +1,7 @@
 """Bandeja de revisión: qué conviene mirar, por qué y qué pasa al responder.
 
-Orden: `impact × (0,5 + uncertainty / 2)`. Un asunto casi seguro baja, pero no desaparece.
+Orden: primero el peso que se enseña (alto, medio o bajo, según `impact`) y, dentro de cada uno, `impact × (0,5 + uncertainty / 2)`.
+Un asunto casi seguro baja entre los de su peso, pero no desaparece.
 
 * `impact` (0–1) = peso del asunto × peso del jugador × extensión.
     - asunto: cuánto cambian los datos si está mal (`KIND_WEIGHT` y, en los eventos, `EVENT_WEIGHT`);
@@ -15,6 +16,7 @@ aplicó: si ese grupo se deshace, el asunto vuelve a estar abierto (`sync`), y s
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from typing import Any
 
 from .. import db, journal
@@ -26,6 +28,9 @@ from . import identity, paths
 
 KIND_WEIGHT = {"identity_ambiguous": .95, "identity_lost": .85, "identity_proposal": .75, "out_of_frame": .5, "duplicate": .8, "cut": .7, "low_calibration": .65}
 EVENT_WEIGHT = {"goal": 1.0, "shot": .95, "loss": .85, "recovery": .8, "reception": .75, "pass": .7}
+# Los mismos cortes que `level` en features/review/review.ts: si la lista dice «Peso alto», va antes que «Peso medio».
+WEIGHT_ORDER = "(impact>=0.66)+(impact>=0.33) DESC, impact*(0.5+uncertainty/2) DESC"
+MAX_TWINS = 3               # posibles repeticiones que se preguntan por evento: con miles de jugadas juntas, todas las parejas no caben
 OUTCOME = {"accept": "resolved", "correct": "resolved", "merge": "resolved", "reject": "dismissed", "defer": "deferred", "reopen": "open"}
 IDENTITY = ("identity_lost", "identity_ambiguous", "identity_proposal", "out_of_frame")
 SEGMENT_TITLE = {"replay": "¿Es una repetición?", "closeup": "¿Es un primer plano?", "no_field": "¿Se deja de ver el campo?"}
@@ -128,21 +133,26 @@ def _event_items(desk: _Desk, events: list[dict[str, Any]]) -> list[_Found]:
     return out
 
 
-def _duplicate_items(desk: _Desk, events: list[dict[str, Any]]) -> list[_Found]:
+def _duplicate_items(desk: _Desk, events: list[dict[str, Any]], check: Callable[[], None]) -> list[_Found]:
     """Dos eventos del mismo tipo, casi a la vez y sin nada que los distinga. También entre cámaras sincronizadas."""
     tol = desk.limits["proposal_tolerance_s"]
     linked = {(r["from_id"], r["to_id"]) for r in db.rows(desk.conn, "SELECT from_id, to_id FROM event_links WHERE match_id=?", (desk.match["id"],))}
-    placed = sorted(((*desk.timeline.to_reference(e["asset_id"], e["t"]), e) for e in events if e["asset_id"] and not e["is_replay"] and not e["clock"]["in_replay"]), key=lambda x: (x[0], x[1]))
+    placed = sorted(((*desk.timeline.to_reference(e["asset_id"], e["t"]), e) for e in events if e["asset_id"] and not e["is_replay"] and not e["clock"]["in_replay"]),
+                    key=lambda x: (x[2]["type"], x[0], x[1]))
     out = []
     for i, (asset, t, a) in enumerate(placed):
-        for other, u, b in placed[i + 1:]:
-            if other != asset or u - t > tol + EPS:
+        check()
+        twins = 0
+        for j in range(i + 1, len(placed)):
+            other, u, b = placed[j]
+            if a["type"] != b["type"] or other != asset or u - t > tol + EPS or twins == MAX_TWINS:
                 break
             untouched = a["review_status"] == b["review_status"] == "proposed" and a["run_id"] == b["run_id"]
-            if a["type"] != b["type"] or untouched or (a["id"], b["id"]) in linked or (b["id"], a["id"]) in linked:
+            if untouched or (a["id"], b["id"]) in linked or (b["id"], a["id"]) in linked:
                 continue
             if any(a[k] and b[k] and a[k] != b[k] for k in ("player_id", "team_id")):
                 continue
+            twins += 1
             same = bool(a["player_id"]) and a["player_id"] == b["player_id"]
             keep, extra = sorted((a, b), key=lambda e: (e["review_status"] == "proposed", e["source"] == "auto", e["created_at"]))
             who = a["player_name"] or b["player_name"]
@@ -208,12 +218,14 @@ def sync(conn: sqlite3.Connection, match_id: str) -> None:
 _SEEN: dict[tuple[str, str], int] = {}      # (base, partido) → revisión con la que se calculó la bandeja en este proceso
 
 
-def rebuild(conn: sqlite3.Connection, match_id: str) -> int:
-    """Vuelve a calcular los asuntos pendientes respetando lo respondido y lo aplazado. Devuelve cuántos quedan abiertos."""
+def rebuild(conn: sqlite3.Connection, match_id: str, *, check: Callable[[], None] = lambda: None) -> int:
+    """Vuelve a calcular los asuntos pendientes respetando lo respondido y lo aplazado. Devuelve cuántos quedan abiertos.
+
+    `check` se llama a menudo y corta lanzando: un trabajo cancelado no espera a que acabe la bandeja."""
     from ..domain import events as domain
     desk = _Desk(conn, match_id)
     events = domain.load(conn, match_ids=[match_id])
-    found = [*_event_items(desk, events), *_duplicate_items(desk, events)]
+    found = [*_event_items(desk, events), *_duplicate_items(desk, events, check)]
     for asset_id in desk.timeline.assets:
         found += [*_identity_items(desk, asset_id), *_cut_items(desk, asset_id, events), *_calibration_items(desk, asset_id)]
     set_aside = {e["id"] for e in events if e["review_status"] == "deferred"}
@@ -221,6 +233,7 @@ def rebuild(conn: sqlite3.Connection, match_id: str) -> int:
         sync(conn, match_id)
         old = {r["dedupe_key"]: r for r in db.rows(conn, "SELECT * FROM review_items WHERE match_id=?", (match_id,))}
         for key, (title, text, item) in {f[2]["dedupe_key"]: f for f in found}.items():
+            check()
             item["payload"] |= {"title": title, "description": text}
             row = old.pop(key, None)
             if row and row["status"] in ("resolved", "dismissed"):
@@ -257,7 +270,7 @@ def items(conn: sqlite3.Connection, match_id: str, status: str | None = None, ki
     """ReviewItem de types.ts, en orden de prioridad. Se recalcula solo si el partido ha cambiado desde la última vez."""
     if _SEEN.get(_place(conn, match_id)) != db.get(conn, "matches", match_id)["revision"]:
         rebuild(conn, match_id)
-    rows = db.rows(conn, f"SELECT * FROM review_items WHERE match_id=? {'AND status=?' if status else ''} {'AND kind=?' if kind else ''} ORDER BY impact*(0.5+uncertainty/2) DESC, t_start, id",
+    rows = db.rows(conn, f"SELECT * FROM review_items WHERE match_id=? {'AND status=?' if status else ''} {'AND kind=?' if kind else ''} ORDER BY {WEIGHT_ORDER}, t_start, id",
                    (match_id, *([status] if status else []), *([kind] if kind else [])))
     return views(conn, match_id, rows)
 

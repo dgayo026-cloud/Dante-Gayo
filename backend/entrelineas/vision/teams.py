@@ -206,36 +206,47 @@ def _decide(votes: dict[int, dict[str, float]], declared: dict[int, str], cluste
     return declared         # lo dicho a mano no lo aclara: queda el color declarado o, sin él, preguntar
 
 
-def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
-    """Asigna los grupos de color de un análisis a los equipos del partido y lo guarda en sus pistas.
+def families(stats: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """Los grupos de color del análisis y, aparte, los de cada análisis anterior del que conserva pistas. Sus números no se repiten."""
+    return [stats.get("groups") or [], *(stats.get("inherited_groups") or [])]
 
-    Manda lo que haya dicho la persona (equipo puesto a mano en una pista, o jugador confirmado); si no, el color declarado.
-    Se puede repetir cuando cambie cualquiera de las dos cosas: no toca las pistas con equipo puesto a mano."""
-    run = db.get(conn, "analysis_runs", run_id)
-    match = db.get(conn, "matches", run["match_id"])
-    groups = run["stats"].get("groups") or []
-    teams = [g["cluster"] for g in groups if g["kind"] == "team"]
-    sides = {s: match[f"{s}_team_id"] for s in ("home", "away")}
-    colors = {s: (db.find(conn, "teams", tid) or {}).get("color_primary") if tid else None for s, tid in sides.items()}
-    mapping = {k: sides[s] for k, s in match_teams(groups, colors["home"], colors["away"]).items() if sides[s]}
 
+def _votes(rows: list[db.Row], groups: list[dict[str, Any]], sides: dict[str, str | None]) -> dict[int, dict[str, float]]:
+    """{grupo: {equipo: segundos}} según lo que ha dicho la persona, por parecido de color: sirve para pistas de cualquier análisis."""
     votes: dict[int, dict[str, float]] = {}
-    for r in db.rows(conn, """SELECT t.color, CASE WHEN t.team_conf=1.0 THEN t.t_end - t.t_start ELSE min(l.t_end, t.t_end) - max(l.t_start, t.t_start) END AS s, t.team_id, t.team_conf, coalesce(p.team_id, j.team_id) AS player_team FROM tracks t
-            LEFT JOIN identity_links l ON l.track_id=t.id AND l.status='confirmed'
-            LEFT JOIN players j ON j.id=l.player_id
-            LEFT JOIN participations p ON p.match_id=t.match_id AND p.player_id=l.player_id
-            WHERE t.asset_id=? AND t.cls='player' AND (t.team_conf=1.0 OR l.id IS NOT NULL)""", (run["asset_id"],)):
+    for r in rows:
         team = r["team_id"] if r["team_conf"] == 1.0 else r["player_team"]
-        if not r["color"] or team not in sides.values() or len(teams) != 2:
+        if not r["color"] or team not in sides.values() or len(groups) != 2:
             continue
-        # Las pistas de análisis anteriores votan por parecido de color: sus números de grupo no son los de este.
         lab = rgb_to_lab(r["color"]["rgb"])
-        d = {g["cluster"]: float(distance(lab, rgb_to_lab(g["rgb"]))) for g in groups if g["cluster"] in teams}
+        d = {g["cluster"]: float(distance(lab, rgb_to_lab(g["rgb"]))) for g in groups}
         k = min(d, key=d.get)
         if d[k] < SAME_COLOR and max(d.values()) - d[k] > SAME_COLOR / 2:
             votes.setdefault(k, {}).setdefault(team, 0.0)
             votes[k][team] += r["s"]
-    mapping = _decide(votes, mapping, teams, [t for t in sides.values() if t])
+    return votes
+
+
+def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
+    """Asigna los grupos de color de un análisis a los equipos del partido y lo guarda en sus pistas.
+
+    Manda lo que haya dicho la persona (equipo puesto a mano en una pista, o jugador confirmado); si no, el color declarado.
+    Se puede repetir cuando cambie cualquiera de las dos cosas: no toca las pistas con equipo puesto a mano. Las pistas que vienen
+    de un análisis anterior se deciden con los grupos de aquel: el número de grupo cambia de un análisis a otro."""
+    run = db.get(conn, "analysis_runs", run_id)
+    match = db.get(conn, "matches", run["match_id"])
+    sides = {s: match[f"{s}_team_id"] for s in ("home", "away")}
+    colors = {s: (db.find(conn, "teams", tid) or {}).get("color_primary") if tid else None for s, tid in sides.items()}
+    said = db.rows(conn, """SELECT t.color, CASE WHEN t.team_conf=1.0 THEN t.t_end - t.t_start ELSE min(l.t_end, t.t_end) - max(l.t_start, t.t_start) END AS s, t.team_id, t.team_conf, coalesce(p.team_id, j.team_id) AS player_team FROM tracks t
+            LEFT JOIN identity_links l ON l.track_id=t.id AND l.status='confirmed'
+            LEFT JOIN players j ON j.id=l.player_id
+            LEFT JOIN participations p ON p.match_id=t.match_id AND p.player_id=l.player_id
+            WHERE t.asset_id=? AND t.cls='player' AND (t.team_conf=1.0 OR l.id IS NOT NULL)""", (run["asset_id"],))
+    mapping: dict[int, str] = {}
+    for groups in families(run["stats"]):
+        teams = [g for g in groups if g["kind"] == "team"]
+        declared = {k: sides[s] for k, s in match_teams(groups, colors["home"], colors["away"]).items() if sides[s]}
+        mapping |= _decide(_votes(said, teams, sides), declared, [g["cluster"] for g in teams], [t for t in sides.values() if t])
 
     with db.tx(conn):
         for r in db.rows(conn, "SELECT id, color, team_id FROM tracks WHERE run_id=? AND cls='player' AND team_conf<1.0", (run_id,)):

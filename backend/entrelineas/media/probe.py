@@ -9,7 +9,7 @@ from typing import Any
 from ..errors import AppError
 from . import ffmpeg
 
-ACCEPTED = "MP4, MOV o MKV"
+ACCEPTED = "MP4, MOV, MKV, MTS o AVI"
 MP4_BOXES = (b"ftyp", b"mdat", b"moov", b"wide", b"free", b"skip")  # con qué puede empezar un MP4 o MOV de verdad
 HDR = {"arib-std-b67": "HLG", "smpte2084": "PQ"}
 
@@ -39,6 +39,10 @@ def inspect(path: Path) -> dict[str, Any]:
     v = videos[0]
     if not v.get("width") or not v.get("height") or v.get("codec_name") in (None, "none", "unknown"):
         raise NotUsable("codec_desconocido", "No se reconoce el formato de la imagen de este vídeo. Conviértelo a MP4 (H.264) y vuelve a importarlo.")
+    if data.get("format", {}).get("format_name") == "avi" and (v.get("has_b_frames") or v["codec_name"] in ("h264", "hevc")):
+        # El contenedor solo numera las imágenes según se guardaron. Si no van en su orden, cada versión de FFmpeg les pone un instante distinto.
+        raise NotUsable("avi_sin_instantes", "Este AVI no dice en qué instante va cada imagen, así que las etiquetas no caerían en su sitio. "
+                        "Conviértelo a MP4 (H.264) y vuelve a importarlo.")
     audio = next((s for s in streams if s.get("codec_type") == "audio" and s.get("codec_name") not in (None, "none", "unknown")), None)
     fmt = data.get("format", {})
     rotation, sar = _rotation(v), _sar(v)
@@ -52,7 +56,7 @@ def inspect(path: Path) -> dict[str, Any]:
         "probe": {
             "container": fmt.get("format_name", ""), "container_start_s": float(fmt.get("start_time") or 0),
             "stream": v["index"], "audio_stream": audio["index"] if audio else None, "sar": sar,
-            "hdr": HDR.get(v.get("color_transfer", "")),
+            "hdr": HDR.get(v.get("color_transfer", "")), "interlaced": v.get("field_order") in ("tt", "bb", "tb", "bt"),
             "declared_duration_s": _number(v.get("duration")) or _number(fmt.get("duration")),
         },
     }

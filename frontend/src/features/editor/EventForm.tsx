@@ -8,12 +8,13 @@ import type { ChangeGroup, EventInput, MatchEvent } from '@/api/types'
 import { labelAt } from '@/features/player/matchClock'
 import { fmtNumber, t, type TextKey } from '@/i18n'
 import { fmtTime } from '@/lib/time'
-import { Button, Check as CheckBox, Chip, ErrorBox, Loading, Segmented, Select, Status, toast, type Tone } from '@/ui'
+import { Button, Check as CheckBox, Chip, ErrorBox, Field, Loading, Segmented, Select, Status, toast, type Tone } from '@/ui'
 import { DraftText, ListInput } from './AttrInput'
 import { useEditor } from './context'
 import { saveEvent, stepHistory } from './edits'
 import { EventFields, TypeSelect } from './EventFields'
 import { MiniPitch, type FieldPoint } from './MiniPitch'
+import { sequenceName, useSequences } from './SequenceDialog'
 import { typeOf } from './taxonomy'
 import { neighbour } from './timelineView'
 
@@ -94,6 +95,7 @@ export function EventForm({ event, onDelete }: { event: MatchEvent; onDelete: (e
       </section>
 
       <Links event={event} />
+      <InSequence event={event} />
 
       <section className="ed-block">
         <h4>{t('editor.procedencia')}</h4>
@@ -159,6 +161,27 @@ function Links({ event }: { event: MatchEvent }) {
         </div>
       )}
     </section>
+  )
+}
+
+/** En qué secuencia está. Solo se ofrece si hay alguna cerca: se crean con un rango o eligiendo varias jugadas en la lista. */
+function InSequence({ event }: { event: MatchEvent }) {
+  const { match } = useEditor()
+  const all = useSequences(match.id).filter((s) => s.asset_id === event.asset_id), mine = all.find((s) => s.event_ids.includes(event.id))
+  const near = all.filter((s) => s === mine || (s.t_start - 30 <= event.t && event.t <= s.t_end + 30))
+  const move = useAction(async (id: string) => {
+    if (mine) await api.updateSequence(mine.id, { event_ids: mine.event_ids.filter((x) => x !== event.id) })
+    const to = all.find((s) => s.id === id)
+    // La secuencia crece si hace falta: una jugada suya no puede quedar fuera de su tiempo.
+    if (to) await api.updateSequence(to.id, { event_ids: [...to.event_ids, event.id], t_start: Math.min(to.t_start, event.t), t_end: Math.max(to.t_end, event.t_end ?? event.t) })
+  }, { onSettled: () => refreshMatch(match.id) })
+  if (!near.length) return null
+  return (
+    <Field label={t('editor.sec_pertenece')}>{(p) => (
+      <Select {...p} value={mine?.id ?? ''} disabled={move.isPending} onChange={(e) => move.mutate(e.target.value)}>
+        <option value="">{t('editor.sec_ninguna')}</option>{near.map((s) => <option key={s.id} value={s.id}>{s.clock.label} · {sequenceName(s)}</option>)}
+      </Select>
+    )}</Field>
   )
 }
 

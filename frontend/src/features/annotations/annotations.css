@@ -10,3 +10,4 @@
 .an-color.on { box-shadow: 0 0 0 2px var(--ink); }
 .an-seconds.input { width: 52px; min-height: 28px; padding: 2px 6px; }
 .an-text-input.input { min-height: 28px; max-width: 200px; padding: 2px 8px; }
+@media (max-width: 760px) { .an-bar > .xs.grow { display: none; } } /* la barra cabe en dos líneas */

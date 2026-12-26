@@ -13,14 +13,17 @@ from functools import lru_cache
 from importlib import resources
 from typing import Any
 
+from pydantic import BaseModel, ValidationError
+
 from .. import db
 from ..errors import AppError, Conflict, NotFound
 from ..ids import new_id
-from .text import fold, slug
+from .text import fold, slug, storable
 
 CUSTOM = "custom:"
 IMPORTED = "Tipos importados"
 ATTR_TYPES = ("enum", "bool", "text", "number", "list")
+UNKNOWN = "unknown"     # «No se ve»: lo que se ha mirado y el vídeo no enseña. Sin contestar es no tener valor
 
 
 @lru_cache(maxsize=1)
@@ -88,7 +91,9 @@ def value_problem(attr: dict[str, Any], value: Any) -> str | None:
         options = [o["id"] for o in attr.get("options", [])]
         return None if value in options else f"«{value}» no es una opción de «{label}». Opciones: {', '.join(options)}."
     if kind == "bool":
-        return None if isinstance(value, bool) else f"«{label}» solo admite sí o no."
+        if attr.get("unknown") and value == UNKNOWN:
+            return None
+        return None if isinstance(value, bool) else f"«{label}» solo admite sí o no{', o que no se ve' if attr.get('unknown') else ''}."
     if kind == "number":
         return None if isinstance(value, int | float) and not isinstance(value, bool) else f"«{label}» tiene que ser un número."
     if kind == "list":
@@ -172,9 +177,56 @@ def _name(name: str) -> str:
     return name.strip()
 
 
+class _Option(BaseModel):
+    id: str | None = None
+    label: str | None = None
+
+
+class _Attribute(_Option):
+    type: str | None = None
+    options: list[_Option] | None = None
+    unknown: bool | None = None
+
+
+class _Type(_Option):
+    family: str | None = None
+    kind: str | None = None
+    key: str | None = None
+    secondary: str | None = None
+    outcomes: list[str] | None = None
+    attributes: list[str] | None = None
+
+
+class _Preset(_Option):
+    type: str | None = None
+    outcome: str | None = None
+    attrs: dict[str, Any] | None = None
+
+
+class _Definition(BaseModel):
+    """Qué forma tiene que traer un vocabulario escrito fuera. Lo que significa lo comprueba `normalize`."""
+
+    families: list[_Option] | None = None
+    attributes: dict[str, _Attribute] | None = None
+    types: list[_Type] | None = None
+    presets: list[_Preset] | None = None
+    outcomes: dict[str, str] | None = None
+
+
+def check_shape(definition: Any) -> None:
+    try:
+        _Definition.model_validate(definition)
+    except ValidationError as exc:
+        where = ".".join(str(x) for x in exc.errors()[0]["loc"]) or "vocabulary"
+        raise AppError("taxonomia_no_valida", f"El vocabulario no tiene la forma esperada: revisa «{where}».", [{"campo": where, "motivo": "No tiene la forma esperada."}], status=422) from exc
+    if not storable(definition):
+        raise AppError("taxonomia_no_valida", "El vocabulario lleva un número que no es finito o un carácter roto.", status=422)
+
+
 def normalize(definition: dict[str, Any], series_id: str, name: str, version: int) -> dict[str, Any]:
     """Definición completa y autosuficiente. Los tipos nuevos reciben id `custom:…`; los que ya están en la
     base se admiten como referencia, con su significado original y, si se quiere, otra tecla."""
+    check_shape(definition)
     problems: list[dict[str, str]] = []
 
     def bad(field: str, reason: str) -> None:

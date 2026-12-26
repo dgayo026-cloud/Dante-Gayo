@@ -2,6 +2,8 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { api } from '@/api/client'
 import { keys } from '@/api/queries'
+import { LooseNotice } from '@/features/editor/LooseEvents'
+import { Proposals } from '@/features/jobs/Proposals'
 import { t } from '@/i18n'
 import { Button, ErrorBox, Loading, Status, type Tone } from '@/ui'
 import { useSetup } from './context'
@@ -33,8 +35,10 @@ export function SummaryStep() {
   )
   return (
     <div className="col">
+      <LooseNotice matchId={match.id} player={match.main_player_id ? { id: match.main_player_id, name: match.main_player_name ?? '' } : null} />
       {now.length > 0 && <section><h4>{t('biblioteca.resumen_ya')}</h4><ul className="cfg-ready">{now.map(row)}</ul></section>}
       {later.length > 0 && <section><h4>{t('biblioteca.resumen_falta')}</h4><p className="small muted">{t('biblioteca.resumen_falta_texto')}</p><ul className="cfg-ready">{later.map(row)}</ul></section>}
+      <Proposals match={match} />
       <Link className="btn primary" to={`/partido/${match.id}/editor`}>{t('biblioteca.resumen_empezar')}</Link>
     </div>
   )

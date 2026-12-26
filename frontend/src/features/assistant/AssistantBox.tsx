@@ -16,7 +16,10 @@ import './assistant.css'
 
 const SUGGESTIONS = ['informes.pregunta_1', 'informes.pregunta_2', 'informes.pregunta_3', 'informes.pregunta_4', 'informes.pregunta_5', 'informes.pregunta_6', 'informes.pregunta_7'] as const
 
-export function AssistantBox({ matchIds, playerId, onEvidence }: { matchIds: Id[]; playerId: Id | null; onEvidence: (r: EvidenceRequest) => void }) {
+/** Frase con la que el servidor avisa de que la colección es solo una propuesta. Deja de ser verdad al guardarla. */
+const DRAFT = 'collection:draft'
+
+export function AssistantBox({ matchIds, playerId, team, onEvidence }: { matchIds: Id[]; playerId: Id | null; /** Hay un equipo elegido en los filtros. La pregunta no lo tiene en cuenta: se dice. */ team?: boolean; onEvidence: (r: EvidenceRequest) => void }) {
   const [text, setText] = useState('')
   const id = useId()
   const ask = useAction((question: string) => api.ask({ question, match_ids: matchIds, player_id: playerId }), { onError: () => undefined })
@@ -30,6 +33,7 @@ export function AssistantBox({ matchIds, playerId, onEvidence }: { matchIds: Id[
         <Input value={text} onChange={(e) => setText(e.target.value)} aria-labelledby={id} placeholder={t('informes.pregunta_1')} maxLength={500} />
         <Button type="submit" icon={<Search size={16} />} busy={ask.isPending} disabled={!text.trim()}>{t('comun.buscar')}</Button>
       </form>
+      {team && <p className="xs muted">{t('informes.solo_partido')}</p>}
       {ask.isError ? <ErrorBox error={ask.error} onRetry={() => send(text)} /> : ask.isPending ? <Loading height={90} /> : ask.data && (
         <Answer key={ask.submittedAt} answer={ask.data} matchIds={matchIds} playerId={playerId} onEvidence={onEvidence} onClose={() => { ask.reset(); setText('') }} />
       )}
@@ -50,7 +54,7 @@ function Answer({ answer, matchIds, playerId, onEvidence, onClose }: { answer: A
   const change = (next: EventFilters | null) => { setChanged(next); setSaved(next ? null : answer.created_collection_id) }
   const again = useQuery({ queryKey: ['evidence', 'filters', changed], enabled: !!changed, queryFn: async () => (await api.events({ ...changed, limit: 2000 })).events.filter((e) => e.counts) })
   const events = changed ? again.data : answer.events
-  const proposal = !changed && answer.statements.some((s) => s.id === 'collection:draft')
+  const proposal = !changed && answer.statements.some((s) => s.id === DRAFT)
   const save = useAction(async () => {
     // Una colección propuesta se guarda tal como se ha explicado; con otra pregunta, son los clips de las jugadas encontradas.
     if (proposal) return (await api.ask({ question: answer.question, match_ids: matchIds, player_id: playerId, create_collection: true })).created_collection_id
@@ -71,7 +75,7 @@ function Answer({ answer, matchIds, playerId, onEvidence, onClose }: { answer: A
         again.isError ? <ErrorBox error={again.error} onRetry={() => void again.refetch()} /> : !events ? <Loading height={60} /> : (
           <p className="row wrap">{tn('informes.jugadas_con_filtros', events.length)}<Button size="sm" variant="ghost" onClick={() => change(null)}>{t('informes.volver_respuesta')}</Button></p>
         )
-      ) : <div className="as-lines">{answer.statements.map((s, i, all) => <StatementLine key={s.id} statement={s} onEvidence={onEvidence} matchId={matchIds[0]} hideMatches hideRefs={sameRefs(s, all[i + 1])} />)}</div>}
+      ) : <div className="as-lines">{answer.statements.map((s, i, all) => <StatementLine key={s.id} statement={s} text={saved && s.id === DRAFT ? t('informes.coleccion_guardada') : undefined} onEvidence={onEvidence} matchId={matchIds[0]} hideMatches hideRefs={sameRefs(s, all[i + 1])} />)}</div>}
       {!!events?.length && (
         <div className="row wrap">
           <Button variant="primary" size="sm" onClick={() => onEvidence({ title, events })}>{tn('informes.ver_jugadas', events.length)}</Button>

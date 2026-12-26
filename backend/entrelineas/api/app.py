@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import sqlite3
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -13,7 +14,7 @@ from starlette.exceptions import HTTPException
 
 from .. import __version__
 from ..config import Settings, get_settings
-from ..errors import AppError
+from ..errors import AppError, from_system
 
 log = logging.getLogger("entrelineas.api")
 ROUTERS = ["system", "library", "media", "timeline", "events", "vision", "metrics", "clips", "reports", "assistant"]
@@ -26,7 +27,7 @@ REASONS = {
     "string_type": "Tiene que ser un texto.", "string_too_short": "Es demasiado corto.", "string_too_long": "Es demasiado largo.",
     "string_pattern_mismatch": "No tiene el formato esperado.", "int_type": "Tiene que ser un número entero.", "int_parsing": "Tiene que ser un número entero.",
     "int_from_float": "Tiene que ser un número entero.", "float_type": "Tiene que ser un número.", "float_parsing": "Tiene que ser un número.",
-    "finite_number": "Tiene que ser un número finito.", "bool_type": "Tiene que ser sí o no.", "bool_parsing": "Tiene que ser sí o no.",
+    "finite_number": "Tiene que ser un número finito.", "string_unicode": "Lleva un carácter roto que no se puede guardar.", "bool_type": "Tiene que ser sí o no.", "bool_parsing": "Tiene que ser sí o no.",
     "list_type": "Tiene que ser una lista.", "dict_type": "Tiene que ser un objeto.", "model_attributes_type": "Tiene que ser un objeto.",
     "model_type": "Tiene que ser un objeto.", "greater_than": "Tiene que ser mayor que {gt}.", "greater_than_equal": "Tiene que ser {ge} o más.",
     "less_than": "Tiene que ser menor que {lt}.", "less_than_equal": "Tiene que ser {le} o menos.", "too_short": "Hacen falta al menos {min_length} elementos.",
@@ -53,7 +54,8 @@ def _error(status: int, code: str, message: str, detail=None) -> JSONResponse:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title="Entre Líneas", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+    # Sin página de documentación: la de FastAPI pide sus archivos a internet, y esta aplicación no sale de la máquina.
+    app = FastAPI(title="Entre Líneas", version=__version__, docs_url=None, openapi_url="/api/openapi.json", redoc_url=None)
     app.state.settings = settings
     allowed = LOCAL_HOSTS | {settings.host}
 
@@ -88,6 +90,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _http(_: Request, exc: HTTPException):
         return _error(exc.status_code, f"http_{exc.status_code}", str(exc.detail))
 
+    @app.exception_handler(sqlite3.OperationalError)
+    @app.exception_handler(OSError)
+    async def _system(request: Request, exc: Exception):
+        known = from_system(exc)
+        return _error(known.status, known.code, known.message) if known else await _unexpected(request, exc)
+
+    @app.exception_handler(UnicodeEncodeError)
+    async def _broken_text(_: Request, exc: UnicodeEncodeError):
+        return _error(422, "texto_no_valido", "El texto lleva un carácter roto que no se puede guardar. Bórralo y vuelve a escribirlo.")
+
     @app.exception_handler(Exception)
     async def _unexpected(request: Request, exc: Exception):
         log.exception("error en %s %s", request.method, request.url.path)
@@ -104,7 +116,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async def spa(path: str):
             if path.startswith("api/"):
                 return _error(404, "no_encontrado", "Esa ruta no existe.")
-            target = (root / path).resolve()
+            try:
+                target = (root / path).resolve()
+            except ValueError:      # un byte nulo no puede ser parte de una ruta
+                return _error(404, "no_encontrado", "Esa ruta no existe.")
             if path and target.is_relative_to(root) and target.is_file():
                 return FileResponse(target, headers={"Cache-Control": "public, max-age=31536000, immutable"} if path.startswith("assets/") else None)
             return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})

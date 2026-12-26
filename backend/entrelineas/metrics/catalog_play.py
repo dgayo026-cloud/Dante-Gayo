@@ -136,15 +136,20 @@ def team_sequences(s: Scope) -> list[tuple[MatchScope, Row, PeriodTime]]:
     return out
 
 
+def tagged_phases(found: list[tuple[MatchScope, Row, PeriodTime]]) -> list[Row]:
+    """Los eventos Fase de estas secuencias, para abrir su vídeo."""
+    return [q["event"] for _, q, _ in found if q["event"]]
+
+
 def from_sequences(compute: Compute) -> Compute:
     """Una secuencia solo existe si alguien la marca: sin ninguna en el partido, haber revisado las acciones no da un cero."""
     def checked(s: Scope) -> Result:
         bare = [p.match["title"] for p in s.parts if not p.all_sequences]
         if len(bare) == len(s.parts):
-            return Result(None, coverage=s.coverage_of({}), doubt="Marca las secuencias en la línea de tiempo.")
+            return Result(None, coverage=s.coverage_of({}), doubt="Marca en el editor una Fase con su inicio y su fin.")
         r = compute(s)
         if bare:
-            r.doubt = " ".join(x for x in (r.doubt, f"Sin secuencias marcadas en: {', '.join(bare)}.") if x)
+            r.doubt = " ".join(x for x in (r.doubt, f"Sin ninguna Fase marcada en: {', '.join(bare)}.") if x)
         return r
     return checked
 
@@ -154,27 +159,27 @@ def events_in(part: MatchScope, time: PeriodTime, q: Row) -> list[Row]:
     return [e for e in part.counted if e["id"] in q["event_ids"] or (e["team_id"] == q["team_id"] and part.in_time(e, time))]
 
 
-@metric("sequences", "team", "Secuencias", "secuencias", "Secuencias etiquetadas del equipo, por fase.", inputs=("secuencias etiquetadas",), source="Secuencias confirmadas", needs=reviewed_self("context"), filters=TIME_FILTERS, subjects=TEAM)
+@metric("sequences", "team", "Secuencias", "secuencias", "Fases del equipo que marcas en el editor con inicio y fin, repartidas por tipo. Las que no tienen equipo cuentan como de tu equipo.", inputs=("eventos Fase con inicio y fin",), source="Secuencias confirmadas", needs=reviewed_self("context"), filters=TIME_FILTERS, subjects=TEAM, grows=True)
 @from_sequences
 def _sequences(s: Scope) -> Result:
     found = team_sequences(s)
     items = []
     for phase, label in PHASES.items():
-        n = sum(1 for _, q, _ in found if q["phase"] == phase)
-        if n:
-            items.append({"key": phase, "label": label, "value": n, "n": n})
-    return Result(len(found), n=len(found), numerator=len(found), breakdown=items)
+        here = [q for _, q, _ in found if q["phase"] == phase]
+        if here:
+            items.append({"key": phase, "label": label, "value": len(here), "n": len(here), "event_ids": [q["id"] for q in here if q["event"]]})
+    return Result(len(found), tagged_phases(found), n=len(found), numerator=len(found), breakdown=items)
 
 
-@metric("sequence_duration", "team", "Duración de las secuencias", "s", "Mediana de la duración de las secuencias etiquetadas.", inputs=("secuencias etiquetadas",), source="Secuencias confirmadas", needs=reviewed_self("context"), filters=TIME_FILTERS, subjects=TEAM)
+@metric("sequence_duration", "team", "Duración de las secuencias", "s", "Mediana de la duración de las secuencias.", inputs=("eventos Fase con inicio y fin",), source="Secuencias confirmadas", needs=reviewed_self("context"), filters=TIME_FILTERS, subjects=TEAM)
 @from_sequences
 def _sequence_duration(s: Scope) -> Result:
-    found = [q["t_end"] - q["t_start"] for _, q, _ in team_sequences(s)]
-    return Result(median(found) if found else None, n=len(found))
+    found = team_sequences(s)
+    return Result(median(q["t_end"] - q["t_start"] for _, q, _ in found) if found else None, tagged_phases(found), n=len(found))
 
 
 @metric("sequence_shot_pct", "team", "Secuencias que acaban en tiro", "%", "Secuencias de salida, ataque, transición ofensiva o balón parado con al menos un tiro o penalti del equipo dentro.",
-        numerator="Secuencias con tiro", denominator="Secuencias con balón", inputs=("secuencias etiquetadas", "tiros etiquetados"), source="Secuencias y tiros confirmados", needs=reviewed_self("context", "attack"), filters=TIME_FILTERS, subjects=TEAM, higher_is_better=True)
+        numerator="Secuencias con tiro", denominator="Secuencias con balón", inputs=("eventos Fase con inicio y fin", "tiros etiquetados"), source="Secuencias y tiros confirmados", needs=reviewed_self("context", "attack"), filters=TIME_FILTERS, subjects=TEAM, higher_is_better=True)
 @from_sequences
 def _sequence_shots(s: Scope) -> Result:
     pool = [x for x in team_sequences(s) if x[1]["phase"] in ("build_up", "attack", "transition_off", "set_piece")]
@@ -185,7 +190,7 @@ def _sequence_shots(s: Scope) -> Result:
 
 @metric("attacks_into_box_pct", "team", "Ataques que llegan al área", "%",
         "Secuencias de ataque o transición ofensiva con un pase completado o conducción al área, una llegada al área o una acción dentro de ella. Si ninguna acción de la secuencia tiene ubicación, no se sabe y va aparte.",
-        numerator="Ataques que llegan al área", denominator="Ataques en que se sabe", inputs=("secuencias etiquetadas", "ubicación de las acciones"), source="Secuencias y eventos confirmados", needs=reviewed_self("context", "pass", "attack"), filters=TIME_FILTERS, subjects=TEAM, higher_is_better=True)
+        numerator="Ataques que llegan al área", denominator="Ataques en que se sabe", inputs=("eventos Fase con inicio y fin", "ubicación de las acciones"), source="Secuencias y eventos confirmados", needs=reviewed_self("context", "pass", "attack"), filters=TIME_FILTERS, subjects=TEAM, higher_is_better=True)
 @from_sequences
 def _attacks_into_box(s: Scope) -> Result:
     pool = [x for x in team_sequences(s) if x[1]["phase"] in ("attack", "transition_off")]
@@ -201,7 +206,7 @@ def _attacks_into_box(s: Scope) -> Result:
 
 
 @metric("shot_sequence_origin", "advanced", "Origen de las secuencias de tiro", "secuencias", "Secuencias del equipo con tiro, según el tercio de su primera acción con zona conocida.",
-        inputs=("secuencias etiquetadas", "tiros", "ubicación"), source="Secuencias y eventos confirmados", needs=reviewed_self("context", "attack"), filters=TIME_FILTERS, subjects=TEAM)
+        inputs=("eventos Fase con inicio y fin", "tiros", "ubicación"), source="Secuencias y eventos confirmados", needs=reviewed_self("context", "attack"), filters=TIME_FILTERS, subjects=TEAM, grows=True)
 @from_sequences
 def _shot_sequence_origin(s: Scope) -> Result:
     starts, unplaced = [], 0
@@ -275,7 +280,7 @@ _delay("recovery_to_shot", "Tiempo entre recuperación y tiro", "Mediana de los 
 
 
 @metric("pass_connections", "team", "Conexiones de pase", "parejas", "Parejas de jugadores con al menos un pase completado entre ellos, contando los dos sentidos juntos. El desglose enseña las diez más frecuentes.",
-        inputs=("autor y receptor del pase",), needs=reviewed_self("pass"), subjects=TEAM)
+        inputs=("autor y receptor del pase",), needs=reviewed_self("pass"), grows=True, subjects=TEAM)
 def _pass_connections(s: Scope) -> Result:
     from .engine import connections_of
 

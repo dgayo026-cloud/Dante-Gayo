@@ -105,12 +105,16 @@ def import_from_path(match_id: str, body: FromPath, conn: Conn, cfg: Cfg) -> dic
 def _allowed(cfg: Settings, text: str) -> Path:
     """Ruta real, siguiendo enlaces simbólicos, y solo si acaba dentro de una carpeta de importación."""
     roots = [d.resolve() for d in cfg.import_dirs]
-    real = Path(text.strip().strip("\"'")).expanduser().resolve()
+    missing = AppError("ruta_no_encontrada", "No hay ningún archivo de vídeo en esa ruta. Revisa el nombre y la extensión.", status=404)
+    try:
+        real = Path(text.strip().strip("\"'")).expanduser().resolve()
+    except (RuntimeError, ValueError, OSError) as exc:      # «~alguien» que no existe, un byte nulo, un nombre demasiado largo
+        raise missing from exc
     if not any(real.is_relative_to(r) for r in roots):
         raise AppError("ruta_no_permitida", "Solo se puede importar desde las carpetas permitidas: " + (", ".join(str(r) for r in roots) or "ninguna")
                        + ". Mueve ahí el vídeo, súbelo, o añade tu carpeta en ENTRELINEAS_CARPETAS_IMPORTACION.", status=403)
     if not real.is_file():
-        raise AppError("ruta_no_encontrada", "No hay ningún archivo de vídeo en esa ruta. Revisa el nombre y la extensión.", status=404)
+        raise missing
     return real
 
 
@@ -192,7 +196,7 @@ def delete_asset(asset_id: str, conn: Conn, cfg: Cfg) -> None:
 @router.post("/assets/{asset_id}/process", status_code=202)
 def reprocess(asset_id: str, conn: Conn, cfg: Cfg) -> dict:
     row = db.get(conn, "video_assets", asset_id)
-    service.original_path(cfg, row)
+    service.find_original(cfg, row)
     job = core.enqueue(conn, "ingest", {"asset_id": asset_id, "force": True}, match_id=row["match_id"], asset_id=asset_id, dedupe_key=f"ingest:{asset_id}")
     return job_view(job)
 

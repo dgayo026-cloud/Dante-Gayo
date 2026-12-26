@@ -54,6 +54,16 @@ describe('preguntar', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Volver a la respuesta' }))
     expect(screen.queryByRole('link', { name: 'Abrir la colección' })).toBeNull()
   })
+  it('una colección propuesta deja de decir que no está guardada en cuanto se guarda', async () => {
+    const draft = { ...answer, statements: [{ id: 'collection:draft', text: 'Es una propuesta: la colección todavía no está guardada.', tone: 'neutral' as const, refs: [] }] }
+    vi.spyOn(api, 'ask').mockImplementation(async (b) => ({ ...draft, created_collection_id: b.create_collection ? 'c' : null }))
+    box()
+    await userEvent.type(screen.getByRole('textbox'), 'hazme una colección{Enter}')
+    expect(await screen.findByText(/todavía no está guardada/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar como colección' }))
+    expect(await screen.findByText('La colección ya está guardada.')).toBeTruthy()
+    expect(screen.queryByText(/todavía no está guardada/)).toBeNull()
+  })
   it('si no la entiende lo dice, sin inventar una respuesta', async () => {
     vi.spyOn(api, 'ask').mockResolvedValue({ ...answer, understood: false, interpretation: [], statements: [], events: [], suggestions: ['¿Qué pasó tras mis pérdidas?'] })
     box()

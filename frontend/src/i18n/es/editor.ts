@@ -4,7 +4,8 @@ export const editor = {
   // Pantalla
   sin_video: 'Este partido todavía no tiene vídeo', sin_video_ayuda: 'Añade el archivo que grabaste y vuelve aquí para etiquetar.', sin_video_accion: 'Añadir vídeo', sin_video_ver: 'Ver cómo va',
   video_preparando: 'El vídeo se está preparando', video_preparando_ayuda: 'En cuanto esté lista la copia para el navegador podrás empezar. No hace falta esperar al análisis.',
-  video_no_carga: 'El navegador no puede reproducir este vídeo. Ve a Configurar y crea una copia compatible.', video_sin_copia: 'Este vídeo aún no tiene una copia que se pueda ver aquí. Créala en Configurar.',
+  video_no_carga: 'El navegador no puede abrir este vídeo.', video_sin_copia: 'Este vídeo aún no tiene una copia que se pueda ver aquí.',
+  video_rehacer: 'Volver a preparar el vídeo', video_rehaciendo: 'Preparando el vídeo otra vez. Tus etiquetas no se tocan.', video_original_ayuda: 'Si recuperaste una copia de seguridad sin vídeos, trae también la carpeta «media» del equipo anterior.',
   panel: 'Panel del editor', pestana_eventos: 'Eventos', pestana_pistas: 'Seguimiento', pestana_notas: 'Notas', pestana_clips: 'Clips', mostrar_panel: 'Mostrar el panel', ocultar_panel: 'Ocultar el panel',
   que_video: 'Vídeo que se ve', video_n: 'Vídeo {n}', misma_jugada: 'mismo instante',
 
@@ -31,11 +32,11 @@ export const editor = {
   grupo_video: 'Vídeo', grupo_etiquetar: 'Etiquetar', grupo_matizar: 'Completar lo último', grupo_rangos: 'Entrada y salida', grupo_cronologia: 'Cronología', grupo_jugador: 'Jugador', grupo_general: 'General', grupo_revision: 'Revisión', grupo_recibir: 'Antes de recibir',
 
   // Etiquetado rápido
-  etiquetar: 'Etiquetar en este instante', jugador_activo_ayuda: 'Los eventos que etiquetes serán de este jugador', otros_tipos: 'Buscar tipo', mostrar_tipos: 'Mostrar los tipos', ocultar_tipos: 'Ocultar los tipos', preajuste: 'Preajuste',
+  elige_a_quien: 'Elige a quién sigues', elige_a_quien_ayuda: 'Las jugadas sin jugador ni equipo no cuentan en los datos', etiquetar: 'Etiquetar en este instante', jugador_activo_ayuda: 'Los eventos que etiquetes serán de este jugador', otros_tipos: 'Buscar tipo', mostrar_tipos: 'Mostrar los tipos', ocultar_tipos: 'Ocultar los tipos', preajuste: 'Preajuste',
   refinar_vacio_tactil: 'Toca una acción cuando ocurra; el vídeo no se para. Aquí saldrán las preguntas para completarla.',
   refinar_vacio: 'Pulsa la tecla de una acción cuando ocurra; el vídeo no se para. Aquí saldrán las preguntas para completarla. Todos los atajos:',
   episodio_abierto: 'En marcha. Para cerrarlo, otra vez', saltar: 'Saltar', cambiar_respuesta: 'Cambiar esta respuesta', sin_mas_preguntas: 'Guardado. No hay más preguntas.',
-  borrado: '{x} borrado', deshecho: 'Deshecho: {que}', rehecho: 'Rehecho: {que}', nada_que_deshacer: 'No hay nada que deshacer', nada_que_rehacer: 'No hay nada que rehacer',
+  borrado: '{x} borrado', deshecho: 'Deshecho: {que}', rehecho: 'Rehecho: {que}', nada_que_deshacer: 'No hay nada que deshacer', nada_que_rehacer: 'No hay nada que rehacer', deshacer_tarde: 'Después has hecho otros cambios. Con Ctrl + Z los deshaces de uno en uno, del último al primero.',
   paleta_escribe: 'Escribe para buscar', paleta_nada: 'Nada coincide con lo que has escrito.',
   medidor_ayuda: 'Tiempo etiquetando en este navegador, sin contar pausas de más de un minuto. Sirve para saber cuánto cuesta el trabajo a mano.', medidor_tiempo: 'Trabajo {t}', medidor_ritmo: '{n} por minuto', medidor_pronto: 'Midiendo el ritmo…', medidor_reiniciar: 'Poner el medidor a cero',
 
@@ -52,9 +53,22 @@ export const editor = {
   jugador_visible: 'Se le ve', sin_seguimiento: 'Sin seguimiento', sin_revisar: 'Sin revisar',
   tramo_break: 'Descanso', tramo_stoppage: 'Juego parado', tramo_replay: 'Repetición', tramo_closeup: 'Primer plano', tramo_no_field: 'No se ve el campo', tramo_excluded: 'Excluido',
 
+  // Balón y secuencias
+  fila_secuencias: 'Secuencias',
+  balon_marcar: 'Quién tiene el balón', balon_titulo: 'Quién tiene el balón', balon_quien: 'En este tramo lo tiene', quien_contested: 'Nadie: balón dividido', quien_out: 'Nadie: balón fuera o juego parado', quien_unknown: 'No se sabe', balon_sin_equipos: 'Para elegir un equipo, di antes quién juega en Configurar.', balon_pisa: 'Lo que guardes sustituye a lo que ya había marcado en este tramo.',
+  balon_guardado: 'Balón: {x}', balon_borrado: 'Tramo de balón borrado', balon_propuestos_uno: 'El análisis propone {n} tramo aquí dentro.', balon_propuestos_otros: 'El análisis propone {n} tramos aquí dentro.', balon_aceptar_uno: 'Confirmarlo', balon_aceptar_otros: 'Confirmar los {n}', balon_confirmados_uno: '{n} tramo de balón confirmado', balon_confirmados_otros: '{n} tramos de balón confirmados',
+  sec_unir: 'Unir como secuencia', sec_crear: 'Crear secuencia', sec_nueva: 'Nueva secuencia', sec_editar: 'Secuencia', sec_fase: 'Qué es', sec_elige_fase: 'Elige una', sec_final: 'Cómo acaba', sec_nombre: 'Nombre', sec_usar_rango: 'Usar el rango marcado', sec_jugadas_uno: '{n} jugada dentro', sec_jugadas_otros: '{n} jugadas dentro',
+  sec_creada: 'Secuencia creada', sec_guardada: 'Secuencia guardada', sec_borrada: 'Secuencia borrada', sec_pertenece: 'Secuencia', sec_ninguna: 'No es de ninguna secuencia',
+
   // Lista de eventos
   eventos: 'Eventos', n_eventos_uno: '{n} evento', n_eventos_otros: '{n} eventos', buscar_eventos: 'Buscar en notas, etiquetas y nombres', todos_los_tipos: 'Todos los tipos', toda_familia: '{x}: todo', solo_jugador: 'Solo del jugador activo',
   ver_vigentes: 'Vigentes', ver_propuestos: 'Por revisar', ver_rechazados: 'Rechazados', ver_todos: 'Todos los estados', filtro_vacio: 'Ningún evento cumple estos filtros', quitar_filtros: 'Quitar filtros',
+  mas_acciones: 'Traer o llevar eventos', exportar_csv: 'Descargar eventos (CSV)', exportar_json: 'Descargar eventos (JSON)', importar_eventos: 'Importar eventos…',
+  importar_titulo: 'Importar eventos', importar_ayuda: 'Un archivo CSV o JSON, como el que descargas de aquí. Primero lo compruebo; no se guarda nada hasta que lo confirmes.', importar_elegir: 'Elegir archivo', importar_boton: 'Importar', importar_n_uno: 'Importar {n} evento', importar_n_otros: 'Importar {n} eventos', importar_crear_jugadores: 'Crear los jugadores que falten',
+  importar_nuevas_uno: '{n} evento nuevo', importar_nuevas_otros: '{n} eventos nuevos', importar_cambian_uno: '{n} cambia', importar_cambian_otros: '{n} cambian', importar_fuera_uno: '{n} se queda fuera', importar_fuera_otros: '{n} se quedan fuera', importar_nada: 'No hay nada que importar en este archivo.',
+  importar_errores_uno: '{n} fila no se puede importar', importar_errores_otros: '{n} filas no se pueden importar', importar_avisos_uno: '{n} aviso', importar_avisos_otros: '{n} avisos', importar_fila: 'Fila {n}:', importados_uno: '{n} evento importado', importados_otros: '{n} eventos importados',
+  sueltas_pregunta_uno: '¿La jugada ya marcada es de {x}?', sueltas_pregunta_otros: '¿Las {n} jugadas ya marcadas son de {x}?', sueltas_ayuda: 'Se marcaron sin decir de quién eran y así no cuentan en los datos de nadie. Si solo son suyas algunas, déjalas y elígelas en la lista de eventos.', sueltas_si: 'Son de {x}', sueltas_no: 'Dejarlas sin jugador',
+  sueltas_aviso_uno: 'Hay {n} jugada sin jugador, y así no cuenta.', sueltas_aviso_otros: 'Hay {n} jugadas sin jugador, y así no cuentan.', sueltas_sin_jugador_uno: 'Hay {n} jugada marcada sin jugador. Elige a quién sigues para que cuente.', sueltas_sin_jugador_otros: 'Hay {n} jugadas marcadas sin jugador. Elige a quién sigues para que cuenten.', sueltas_asignadas_uno: '{n} jugada es ahora de {x}', sueltas_asignadas_otros: '{n} jugadas son ahora de {x}',
   sin_eventos: 'Aún no hay eventos', sin_eventos_ayuda_1: 'Dale al vídeo y pulsa', sin_eventos_ayuda_2: 'cuando reciba o', sin_eventos_ayuda_3: 'cuando pase. Se guardan en el instante exacto y luego los completas.',
   seleccionar_x: 'Seleccionar {x}', seleccionados_uno: '{n} seleccionado', seleccionados_otros: '{n} seleccionados', quitar_seleccion: 'Quitar selección',
   cambiar: 'Cambiar', cambiar_n_uno: 'Cambiar {n} evento', cambiar_n_otros: 'Cambiar {n} eventos', cambiar_ayuda: 'Solo cambia lo que rellenes. Lo demás se queda como está en cada evento.', dejar_igual: 'Dejar como está', anadir_etiqueta: 'Añadir etiqueta', aplicar_cambios: 'Aplicar cambios',
@@ -63,7 +77,7 @@ export const editor = {
   cambiados_uno: '{n} evento cambiado', cambiados_otros: '{n} eventos cambiados', fusionados_uno: '{n} evento fusionado', fusionados_otros: '{n} eventos fusionados en uno', clips_creados_uno: '{n} clip creado', clips_creados_otros: '{n} clips creados',
 
   // Ficha del evento
-  ficha_de: 'Ficha: {x}', lista: 'Lista', confirmar: 'Confirmar', rechazar: 'Rechazar', tipo: 'Tipo', jugador: 'Jugador', equipo: 'Equipo', resultado: 'Resultado', atributos: 'Detalles', participantes: 'Otros jugadores', sin_indicar: 'Sin indicar', sin_jugador: 'Sin jugador', sin_equipo: 'Sin equipo', no_apuntados: 'Otros jugadores del proyecto',
+  ficha_de: 'Ficha: {x}', lista: 'Lista', confirmar: 'Confirmar', rechazar: 'Rechazar', tipo: 'Tipo', jugador: 'Jugador', equipo: 'Equipo', resultado: 'Resultado', atributos: 'Detalles', participantes: 'Otros jugadores', sin_indicar: 'Sin indicar', sin_jugador: 'Sin jugador', sin_jugador_ni_equipo: 'Sin jugador ni equipo', propio_sin_jugador: 'Mi equipo ({x}), sin jugador', rival_sin_jugador: 'Rival ({x}), sin jugador', equipo_sin_jugador: '{x}, sin jugador', sin_equipo: 'Sin equipo', no_apuntados: 'Otros jugadores del proyecto',
   rol_receiver: 'Quién la recibe', rol_opponent: 'Rival', rol_player_off: 'Quién sale', rol_otro: 'Otro jugador',
   estado_proposed: 'Propuesto, sin revisar', estado_confirmed: 'Confirmado', estado_corrected: 'Corregido', estado_rejected: 'Rechazado', estado_deferred: 'Para luego',
   no_cuenta_repeticion: 'No cuenta en los datos: es una repetición', no_cuenta_fuera: 'No cuenta en los datos: está fuera de las partes o en un tramo excluido',
@@ -89,8 +103,8 @@ export const editor = {
   id_no_es_jugador: 'No es un jugador', id_pista_excluida: 'No se volverá a tener en cuenta', id_recuadro_ayuda: 'Vale para este fotograma. Marca algunos más, cada medio segundo, si quieres que el recorrido se una.', id_guardar_recuadro: 'Marcar aquí', id_marcado: '{x} marcado en este instante',
 
   // Seguimiento
-  analisis: 'Análisis del vídeo', analisis_tracking: 'Seguimiento', analisis_cuts: 'Cortes', analisis_proposals: 'Propuestas', analisis_ninguno: 'Sin análisis. Puedes etiquetar igual.', analisis_en_marcha: 'Análisis en marcha. Puedes seguir trabajando.', analisis_parar: 'Parar el análisis', analisis_nuevo: 'Analizar',
-  analisis_perfil: 'Cómo analizar', analisis_sin_perfil: 'Falta instalar un modelo de detección.', analisis_que: 'Qué analizar', analisis_solo_rango: 'Solo el rango marcado', analisis_coste: 'Tardará unos {n} min en este equipo.', analisis_seguir: 'Seguir a los jugadores', analisis_proponer: 'Proponer eventos', analisis_ayuda: 'Lo que salga son propuestas: tú decides en Revisión.',
+  analisis: 'Análisis del vídeo', analisis_tracking: 'Seguimiento', analisis_cuts: 'Cortes', analisis_proposals: 'Propuestas', analisis_ninguno: 'Sin análisis. Puedes etiquetar igual.', analisis_en_marcha: 'Análisis en marcha. Puedes seguir trabajando.', analisis_nuevo: 'Analizar',
+  analisis_perfil: 'Cómo analizar', analisis_sin_perfil: 'Falta instalar un modelo de detección.', analisis_que: 'Qué analizar', analisis_solo_rango: 'Solo el rango marcado', analisis_coste: 'Tardará unos {n} min en este equipo.', analisis_seguir: 'Seguir a los jugadores', analisis_ayuda: 'Lo que salga son propuestas: tú decides en Revisión.',
   pistas_sin_jugador: 'Sin jugador elegido', pistas_sin_jugador_ayuda: 'Elige un jugador para ver cuándo se le sigue y dónde se pierde.', pistas_nadie: 'Todavía no se ha señalado a este jugador en el vídeo. Párate donde se le vea y señálalo.', pistas_visible: 'Se le ve', pistas_fiable: 'Con buena calidad', pistas_calibrado: 'Con posición en el campo',
   pistas_tramos_uno: 'Se le ve en {n} tramo', pistas_tramos_otros: 'Se le ve en {n} tramos', pistas_huecos_uno: 'No se le ve en {n} tramo', pistas_huecos_otros: 'No se le ve en {n} tramos',
 
@@ -112,7 +126,9 @@ export const editor = {
   rv_usar_instante: 'Moverlo al instante que se ve', rv_instante_puesto: 'Instante cambiado', rv_guardar_corregido: 'Guardar corregido', rv_abrir_editor: 'Abrir en el editor',
   rv_quedan_uno: 'Queda {n}', rv_quedan_otros: 'Quedan {n}', rv_aplazados_uno: '{n} para luego', rv_aplazados_otros: '{n} para luego', rv_resueltos_uno: '{n} respondido', rv_resueltos_otros: '{n} respondidos', rv_que_ver: 'Qué ver', rv_todo: 'Todo ({n})', rv_orden: 'Orden', rv_orden_impacto: 'Por importancia', rv_orden_tiempo: 'Por minuto', rv_peso: 'Peso {x}', rv_lista: 'Pendientes de revisar', rv_ver_aplazados: 'Ver lo que dejé para luego', rv_ver_pendientes: 'Volver a lo pendiente',
   rv_vacia: 'Nada pendiente', rv_vacia_ayuda: 'Has respondido a todo lo que propuso el análisis. Eso no quiere decir que el partido esté entero: lo que el análisis no vio no aparece aquí. Para contar ceros con seguridad, marca los tramos que hayas revisado en el editor.',
-  rv_sin_analisis: 'Todavía no hay nada que revisar', rv_sin_analisis_ayuda: 'Aquí llegan las dudas del análisis: quién es cada jugador, qué eventos parecen ciertos y qué está repetido. Este vídeo no se ha analizado. Puedes lanzarlo desde Seguimiento, en el editor, o etiquetar a mano sin pasar por aquí.',
+  rv_sin_analisis: 'Todavía no hay nada que revisar', rv_sin_analisis_ayuda: 'Aquí llegan las dudas del análisis: quién es cada jugador, qué eventos parecen ciertos y qué está repetido. Este vídeo no se ha analizado. Puedes hacerlo ahora o etiquetar a mano sin pasar por aquí.', rv_analizar: 'Seguir a los jugadores',
+  rv_sin_propuestas: 'Todavía no se han buscado jugadas', rv_sin_propuestas_ayuda: 'El seguimiento ya está hecho y no hay dudas de quién es quién. Lo siguiente es buscar jugadas: llegan aquí para que digas cuáles son ciertas.',
+  rv_nada_encontrado: 'No hay jugadas que revisar', rv_nada_encontrado_ayuda: 'He buscado en todo lo que está seguido. Lo que falte lo puedes etiquetar tú en el editor.',
   rv_ir_editor: 'Ir al editor', rv_sin_aplazados: 'No has dejado nada para luego', rv_hay_aplazados_uno: 'Dejaste {n} para luego.', rv_hay_aplazados_otros: 'Dejaste {n} para luego.',
 
   // Antes de recibir

@@ -5,10 +5,14 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/client'
 import { keys, refreshMatch, useAction } from '@/api/queries'
-import type { AnalysisRun, MatchDetail } from '@/api/types'
+import type { AnalysisRun } from '@/api/types'
+import { JobRow } from '@/features/jobs/JobRow'
+import { Proposals } from '@/features/jobs/Proposals'
+import { ReplaceConfirmed } from '@/features/jobs/ReplaceConfirmed'
+import { isActive, relevantJobs } from '@/features/jobs/useJobs'
 import { labelAt } from '@/features/player/matchClock'
 import { fmtNumber, t, tn } from '@/i18n'
-import { Button, Chip, Empty, ErrorBox, Field, Loading, Progress, Select, Status, toast } from '@/ui'
+import { Button, Chip, Empty, ErrorBox, Field, Loading, Select, Status, toast } from '@/ui'
 import { useEditor } from './context'
 import { canPointAgain, gapReason } from './gaps'
 import { personLabel } from './people'
@@ -54,7 +58,6 @@ export function TracksPanel({ onPoint }: { onPoint: () => void }) {
   )
 }
 
-const running = (m: MatchDetail) => m.jobs.find((j) => ['tracking', 'cuts', 'proposals'].includes(j.kind) && (j.status === 'queued' || j.status === 'running'))
 const runText = (r: AnalysisRun) => t(`editor.analisis_${r.kind}`)
 
 function Analysis() {
@@ -66,9 +69,10 @@ function Analysis() {
   const profiles = hardware.data?.profiles.filter((p) => p.available) ?? []
   const chosen = profiles.find((p) => p.id === profile) ?? profiles[0]
   const span = what === 'range' && range ? { t_start: range.start, t_end: range.end } : {}
-  const start = useAction((kind: 'tracking' | 'proposals') => api.startAnalysis(asset.id, { kind, ...(kind === 'tracking' && { profile: chosen?.id }), ...span }), { onSuccess: () => { refreshMatch(match.id); toast(t('editor.analisis_en_marcha')) } })
-  const cancel = useAction((id: string) => api.cancelJob(id), { onSuccess: () => refreshMatch(match.id) })
-  const job = running(match)
+  const [replace, setReplace] = useState(false)
+  const start = useAction(() => api.startAnalysis(asset.id, { kind: 'tracking', profile: chosen?.id, ...span, ...(replace && { replace_confirmed: true }) }), { onSuccess: () => { refreshMatch(match.id); toast(t('editor.analisis_en_marcha')) } })
+  // Los que fallan también se enseñan: si no, parece que nunca se pidió. Las propuestas tienen su propia línea.
+  const jobs = relevantJobs(match.jobs).filter((j) => j.asset_id === asset.id && (j.kind === 'tracking' || j.kind === 'cuts'))
   const mine = runs.data?.filter((r) => r.asset_id === asset.id && r.is_active) ?? []
   const minutes = ((what === 'range' && range ? range.end - range.start : asset.duration_s ?? 0) / 60) * (chosen?.cost.minutes_per_minute ?? NaN)
   if (runs.isPending) return <Loading height={60} />
@@ -77,9 +81,9 @@ function Analysis() {
       <h4>{t('editor.analisis')}</h4>
       {runs.isError && <ErrorBox error={runs.error} onRetry={() => void runs.refetch()} />}
       <div className="row wrap">{mine.length ? mine.map((r) => <Chip key={r.id} outline>{runText(r)} · {labelAt(match, asset.id, r.t_start)} – {labelAt(match, asset.id, r.t_end)}</Chip>) : <span className="small muted">{t('editor.analisis_ninguno')}</span>}</div>
-      {job ? (
-        <div className="col" style={{ gap: 6 }}><Status tone="busy">{job.message || t('editor.analisis_en_marcha')}</Status><Progress value={job.progress} label={t('editor.analisis')} /><Button size="sm" onClick={() => cancel.mutate(job.id)}>{t('editor.analisis_parar')}</Button></div>
-      ) : (
+      {jobs.map((j) => <JobRow key={j.id} job={j} />)}
+      <Proposals match={match} assetId={asset.id} span={span} />
+      {!jobs.some(isActive) && (
         <details open={!mine.length}><summary className="small">{t('editor.analisis_nuevo')}</summary>
           <div className="col" style={{ gap: 8, paddingTop: 8 }}>
             {hardware.isError && <ErrorBox error={hardware.error} onRetry={() => void hardware.refetch()} />}
@@ -87,10 +91,8 @@ function Analysis() {
             {profiles.length > 0 && <Field label={t('editor.analisis_perfil')} hint={chosen?.description}>{(p) => <Select {...p} value={chosen?.id} onChange={(e) => setProfile(e.target.value)}>{profiles.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</Select>}</Field>}
             {range && <Select aria-label={t('editor.analisis_que')} value={what} onChange={(e) => setWhat(e.target.value as 'all' | 'range')}><option value="all">{t('editor.todo_el_video')}</option><option value="range">{t('editor.analisis_solo_rango')}</option></Select>}
             {Number.isFinite(minutes) && <span className="xs muted">{t('editor.analisis_coste', { n: fmtNumber(minutes, 0) })}</span>}
-            <div className="row wrap">
-              {profiles.length > 0 && <Button size="sm" icon={<ScanSearch size={14} />} busy={start.isPending} onClick={() => start.mutate('tracking')}>{t('editor.analisis_seguir')}</Button>}
-              {mine.some((r) => r.kind === 'tracking') && <Button size="sm" busy={start.isPending} onClick={() => start.mutate('proposals')}>{t('editor.analisis_proponer')}</Button>}
-            </div>
+            {mine.some((r) => r.kind === 'tracking' && r.profile !== 'manual') && <ReplaceConfirmed assetId={asset.id} checked={replace} onChange={setReplace} />}
+            {profiles.length > 0 && <div className="row"><Button size="sm" icon={<ScanSearch size={14} />} busy={start.isPending} onClick={() => start.mutate()}>{t('editor.analisis_seguir')}</Button></div>}
             <span className="xs muted">{t('editor.analisis_ayuda')}</span>
           </div>
         </details>

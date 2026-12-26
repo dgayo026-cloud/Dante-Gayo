@@ -7,9 +7,10 @@ import type { Calibration, CalibrationPoint, FieldReference } from '@/api/types'
 import { t, tn } from '@/i18n'
 import { fmtTime } from '@/lib/time'
 import { Button, Check, cx, ErrorBox, Field, Loading, Notice, Select, Status, toast } from '@/ui'
-import { cameraMoves, CAL_TONE, explainErrors, fitPoints, MIN_FIT, presetRange, type RangePreset } from './calibration'
+import { cameraMoves, CAL_TONE, explainErrors, fitPoints, metres, MIN_FIT, presetRange, type RangePreset } from './calibration'
 import { StageOverlay, useMatchAction, useSetup } from './context'
 import { TimeField } from './TimeField'
+import { ZoneErrors } from './ZoneErrors'
 
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 const clamp = (v: number) => Math.min(1, Math.max(0, v))
@@ -47,10 +48,15 @@ export function Calibrator({ tRef, replaces, onClose }: { tRef: number; replaces
     if (points.some((p) => p.name === ref.name)) return move(ref.name, x, y)
     setPoints((l) => [...l, { name: ref.name, img: [clamp(x), clamp(y)], field: ref.field, use: 'fit' }])
   }
+  // Se empieza por el croquis: en el móvil el botón que abre esto queda muy abajo.
+  const top = useRef<HTMLDivElement>(null)
+  useEffect(() => { top.current?.scrollIntoView?.({ block: 'start' }) }, [])
+  /** Con cuatro puntos justos el ajuste siempre encaja: su error no dice nada. */
+  const errorOf = (p: CalibrationPoint) => (p.use === 'check' || fit > MIN_FIT ? result?.points.find((x) => x.name === p.name)?.error_m : undefined)
   const label = (name: string) => refs.data?.find((r) => r.name === name)?.label ?? name
 
   return (
-    <div className="col">
+    <div ref={top} className="col cfg-calibrator">
       <div className="row between"><h4>{t('biblioteca.calibrar_en', { t: fmtTime(tRef) })}</h4><Button size="sm" onClick={onClose}>{t('comun.cancelar')}</Button></div>
       <FrameOverlay url={frame} points={points} active={active} lines={result?.overlay} label={label} onPlace={place} onMove={move} onActive={setActive}
         onRemove={(name) => setPoints((l) => l.filter((p) => p.name !== name))} />
@@ -75,7 +81,10 @@ export function Calibrator({ tRef, replaces, onClose }: { tRef: number; replaces
         <ul className="cfg-list">
           {points.map((p) => (
             <li key={p.name}>
-              <button type="button" className="cfg-link grow truncate" onClick={() => setActive(p.name)}>{label(p.name)}</button>
+              <div className="cfg-named">
+                <button type="button" className="cfg-link truncate" onClick={() => setActive(p.name)}>{label(p.name)}</button>
+                {errorOf(p) !== undefined && <span className="xs muted num">{t('biblioteca.calibrar_falla', { x: metres(errorOf(p)!) })}</span>}
+              </div>
               <Check label={t('biblioteca.calibrar_solo_comprobar')} checked={p.use === 'check'} onChange={(e) => setPoints((l) => l.map((x) => (x.name === p.name ? { ...x, use: e.target.checked ? 'check' : 'fit' } : x)))} />
               <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} aria-label={t('biblioteca.calibrar_quitar', { nombre: label(p.name) })} onClick={() => setPoints((l) => l.filter((x) => x.name !== p.name))} />
             </li>
@@ -89,6 +98,7 @@ export function Calibrator({ tRef, replaces, onClose }: { tRef: number; replaces
             <Status tone={CAL_TONE[result.status]}>{t(`biblioteca.calibracion_${result.status}`)}</Status>
             {result.status_reason && <p className="small">{result.status_reason}</p>}
             <ul className="cfg-explain">{explainErrors(result).map((x) => <li key={x}>{x}</li>)}</ul>
+            <ZoneErrors zones={result.zones} />
           </div>
         )}
       <section className="cfg-section">

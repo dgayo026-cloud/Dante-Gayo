@@ -1,6 +1,6 @@
 """Copias de seguridad y restauración. Ver docs/COPIAS.md.
 
-Una copia es un .zip con una instantánea coherente de la base (API de copia en línea de SQLite), los archivos de
+Una copia es un .zip con una instantánea coherente y compactada de la base (`VACUUM INTO`), los archivos de
 la carpeta de datos y un manifiesto con el tamaño y el sha256 de cada uno. Los vídeos enlazados viven fuera y no
 van dentro. Restaurar nunca borra: los datos que hubiera se apartan en otra carpeta.
 """
@@ -17,6 +17,8 @@ import stat
 import tempfile
 import time
 import zipfile
+import zlib
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,13 +29,15 @@ from . import __version__, db
 from .config import Settings, get_settings
 from .errors import AppError, Conflict
 from .ids import now_iso
-from .jobs.core import STALE_AFTER_S
+from .jobs import core
+from .jobs.core import STALE_AFTER_S, JobContext, job
+from .media.service import EXTENSIONS as VIDEO
 
 FORMAT, VERSION = "entrelineas-copia", 1
 MANIFEST = "manifiesto.json"
 ROOTS = ("media", "exportaciones")
-VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 CHUNK = 1024 * 1024
+UNREADABLE = (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError)   # RuntimeError: cifrado o comprimido con algo que no se sabe abrir
 
 
 def _stamp() -> str:
@@ -56,12 +60,19 @@ def _require_space(folder: Path, needed: int) -> None:
 
 
 def _copy_db(source: Path, target: Path) -> None:
-    """Instantánea coherente aunque la aplicación esté escribiendo."""
-    with closing(sqlite3.connect(source, timeout=30)) as src, closing(sqlite3.connect(target)) as dst:
-        src.backup(dst)
-        dst.execute("PRAGMA journal_mode = DELETE")  # un solo archivo, sin -wal
-        if (state := dst.execute("PRAGMA integrity_check").fetchone()[0]) != "ok":
-            raise AppError("base_danada", "La base de datos tiene errores y la copia no sería fiable.", state, status=500)
+    """Instantánea coherente aunque la aplicación esté escribiendo. Se compacta: lo borrado no viaja en páginas libres."""
+    try:
+        with closing(sqlite3.connect(source, timeout=30)) as src:
+            src.execute("VACUUM INTO ?", (str(target),))
+        with closing(sqlite3.connect(target)) as dst:
+            dst.execute("PRAGMA journal_mode = DELETE")  # un solo archivo, sin -wal
+            state = dst.execute("PRAGMA integrity_check").fetchone()[0]
+    except sqlite3.OperationalError:
+        raise                               # disco lleno o base ocupada: no es que esté dañada
+    except sqlite3.DatabaseError as exc:
+        state = str(exc)
+    if state != "ok":
+        raise AppError("base_danada", "La base de datos tiene errores y la copia no sería fiable.", state, status=500)
 
 
 def snapshot_db(motivo: str, *, settings: Settings | None = None) -> Path:
@@ -79,7 +90,19 @@ def snapshot_db(motivo: str, *, settings: Settings | None = None) -> Path:
 # ── Crear ────────────────────────────────────────────────────────────────────────────────────
 
 
-def _add(archive: zipfile.ZipFile, name: str, source: BinaryIO, compress: bool) -> dict[str, Any]:
+class _Meter:
+    """Bytes ya tratados, traducidos a avance. `report` es también donde se cancela."""
+
+    def __init__(self, total: int, report: Callable[[float, str], None] | None):
+        self.total, self.report, self.done, self.message = max(1, total), report, 0, ""
+
+    def add(self, n: int) -> None:
+        self.done += n
+        if self.report:
+            self.report(min(1.0, self.done / self.total), self.message)
+
+
+def _add(archive: zipfile.ZipFile, name: str, source: BinaryIO, compress: bool, meter: _Meter) -> dict[str, Any]:
     info = zipfile.ZipInfo(name, date_time=time.localtime()[:6])
     info.compress_type = zipfile.ZIP_DEFLATED if compress else zipfile.ZIP_STORED
     info.external_attr = (stat.S_IFREG | 0o600) << 16
@@ -89,6 +112,7 @@ def _add(archive: zipfile.ZipFile, name: str, source: BinaryIO, compress: bool) 
             digest.update(chunk)
             size += len(chunk)
             out.write(chunk)
+            meter.add(len(chunk))
     return {"path": name, "size": size, "sha256": digest.hexdigest()}
 
 
@@ -102,7 +126,8 @@ def _content(settings: Settings, matches: set[str], include_video: bool) -> list
     return [p for p in found if not p.is_symlink() and p.is_file() and (include_video or p.suffix.lower() not in VIDEO)]
 
 
-def create(destino: Path | None = None, *, include_video: bool = True, settings: Settings | None = None) -> Path:
+def create(destino: Path | None = None, *, include_video: bool = True, settings: Settings | None = None,
+           on_progress: Callable[[float, str], None] | None = None) -> Path:
     """Escribe la copia, la vuelve a leer entera para comprobarla y solo entonces le da su nombre definitivo."""
     settings = settings or get_settings()
     settings.ensure_dirs()
@@ -122,30 +147,48 @@ def create(destino: Path | None = None, *, include_video: bool = True, settings:
             schema = db.schema_version(conn)
             matches = {r["id"] for r in db.rows(conn, "SELECT id FROM matches")}
             linked = db.rows(conn, "SELECT id, size_bytes, sha256 FROM video_assets WHERE storage='linked'")
+            # Esta misma copia, si es un trabajo, no puede volver a lanzarse sola al restaurarla.
+            conn.execute("DELETE FROM jobs WHERE kind='backup' AND status IN ('queued','running')")
             conn.execute("PRAGMA journal_mode = DELETE")
         files = _content(settings, matches, include_video)
-        _require_space(target.parent, base.stat().st_size + sum(p.stat().st_size for p in files))
+        total = base.stat().st_size + sum(p.stat().st_size for p in files)
+        _require_space(target.parent, total)
+        meter = _Meter(2 * total, on_progress)      # una vez al escribirla y otra al comprobarla
+        meter.message = "Escribiendo la copia"
         try:
             with zipfile.ZipFile(partial, "w", allowZip64=True) as archive:
                 with base.open("rb") as f:
-                    entries = [_add(archive, settings.db_path.name, f, compress=True)]
+                    entries = [_add(archive, settings.db_path.name, f, True, meter)]
                 for path in files:
                     try:
                         source = path.open("rb")
                     except FileNotFoundError:
                         continue  # se borró mientras copiábamos; la base de la copia es anterior y lo echará en falta
                     with source:
-                        entries.append(_add(archive, path.relative_to(settings.data_dir).as_posix(), source, compress=path.suffix.lower() not in VIDEO | {".jpg"}))
+                        entries.append(_add(archive, path.relative_to(settings.data_dir).as_posix(), source, path.suffix.lower() not in VIDEO | {".jpg"}, meter))
                 archive.writestr(MANIFEST, json.dumps({
                     "format": FORMAT, "version": VERSION, "app_version": __version__, "schema": schema, "created_at": now_iso(),
                     "includes_video": include_video, "files": entries, "linked_videos": linked}, ensure_ascii=False, indent=1))
+            meter.message = "Comprobando la copia"
             with zipfile.ZipFile(partial) as archive:
                 for entry in entries:
-                    _extract(archive, entry, None)
+                    _extract(archive, entry, None, meter)
             os.replace(partial, target)
         finally:
             partial.unlink(missing_ok=True)
     return target
+
+
+@job("backup", lane="media")
+def run_job(ctx: JobContext) -> dict[str, Any]:
+    """La copia pedida desde la aplicación. Cancelarla no deja nada: se escribe con otro nombre hasta que está comprobada."""
+    ctx.check(force=True)
+    return describe(create(include_video=ctx.payload["include_video"], settings=ctx.settings, on_progress=ctx.progress))
+
+
+def enqueue(conn: sqlite3.Connection, *, include_video: bool) -> db.Row:
+    """Encola una copia. Si ya hay una en marcha, devuelve esa."""
+    return core.enqueue(conn, "backup", {"include_video": include_video}, dedupe_key="backup")
 
 
 def listing(settings: Settings) -> list[dict[str, Any]]:
@@ -200,9 +243,11 @@ def _open(path: Path) -> zipfile.ZipFile:
 def _manifest(archive: zipfile.ZipFile) -> dict[str, Any]:
     try:
         data = json.loads(archive.read(MANIFEST))
-        known = data["format"] == FORMAT and all(isinstance(f["path"], str) and isinstance(f["size"], int) and isinstance(f["sha256"], str) for f in data["files"])
-    except (KeyError, ValueError, TypeError, zipfile.BadZipFile) as exc:
-        raise _broken("Ese archivo no es una copia de Entre Líneas: le falta el manifiesto.") from exc
+        known = (data["format"] == FORMAT and type(data["version"]) is int and type(data["schema"]) is int
+                 and isinstance(data["created_at"], str) and isinstance(data["includes_video"], bool) and isinstance(data.get("linked_videos", []), list)
+                 and all(isinstance(f["path"], str) and isinstance(f["size"], int) and isinstance(f["sha256"], str) for f in data["files"]))
+    except (KeyError, ValueError, TypeError, *UNREADABLE) as exc:
+        raise _broken("Ese archivo no es una copia de Entre Líneas: le falta el manifiesto o no se puede leer.") from exc
     if not known:
         raise _broken("Ese archivo no es una copia de Entre Líneas.")
     if data["version"] > VERSION or data["schema"] > db.available_migrations()[-1][0]:
@@ -223,7 +268,7 @@ def _check_names(archive: zipfile.ZipFile, manifest: dict[str, Any], db_name: st
             raise _broken("La copia contiene una ruta no permitida y no se ha restaurado nada.")
 
 
-def _extract(archive: zipfile.ZipFile, entry: dict[str, Any], folder: Path | None) -> None:
+def _extract(archive: zipfile.ZipFile, entry: dict[str, Any], folder: Path | None, meter: _Meter | None = None) -> None:
     """Lee un archivo de la copia comprobando tamaño y huella. Con `folder`, además lo escribe."""
     digest, size = hashlib.sha256(), 0
     out = None
@@ -240,7 +285,9 @@ def _extract(archive: zipfile.ZipFile, entry: dict[str, Any], folder: Path | Non
                 digest.update(chunk)
                 if out:
                     out.write(chunk)
-    except zipfile.BadZipFile as exc:
+                if meter:
+                    meter.add(len(chunk))
+    except UNREADABLE as exc:
         raise _broken("La copia está dañada y no se puede usar.", {"archivo": entry["path"]}) from exc
     finally:
         if out:
@@ -250,8 +297,10 @@ def _extract(archive: zipfile.ZipFile, entry: dict[str, Any], folder: Path | Non
 
 
 def _in_use(settings: Settings) -> tuple[bool, bool]:
-    """(hay datos que conservar, hay un trabajo en marcha ahora mismo)."""
+    """(hay datos que conservar, la aplicación está abierta)."""
     files = any(p.is_file() for root in (settings.media_dir, settings.exports_dir) for p in root.rglob("*"))
+    if core.running_lanes(settings):    # aunque no trabaje: seguiría escribiendo en la base apartada
+        return files, True
     if not settings.db_path.is_file():
         return files, False
     try:
@@ -272,7 +321,7 @@ def restore(archivo: Path, force: bool = False, *, settings: Settings | None = N
     data_dir.parent.mkdir(parents=True, exist_ok=True)
     has_data, busy = _in_use(settings)
     if busy:
-        raise Conflict("en_uso", "Hay un trabajo en marcha. Cierra la aplicación antes de restaurar.")
+        raise Conflict("en_uso", "Entre Líneas está abierta. Ciérrala antes de restaurar y vuelve a intentarlo.")
     if has_data and not force:
         raise Conflict("ya_hay_datos", "Ya hay partidos en la carpeta de datos. Repite con --forzar: los actuales se apartan en otra carpeta, no se borran.")
 

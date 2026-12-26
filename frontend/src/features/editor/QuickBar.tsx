@@ -3,20 +3,20 @@ import { ChevronDown, ChevronUp, Search, SkipForward, Undo2, UserRound } from 'l
 import type { EventTypeDef, PresetDef, TaxonomyDef } from '@/api/types'
 import { t } from '@/i18n'
 import { Button, cx, Kbd } from '@/ui'
-import { personLabel, type Person } from './people'
+import { personLabel, sideLabel, type Person, type Side } from './people'
 import { keyLabel } from './shortcuts'
 import { answerOf } from './tagging'
 import type { LastEvent } from './useTagging'
 
-export function TypeBar({ tax, keyOf, player, onPlayer, onType, onPreset, onSearch, open, onToggle }: {
-  tax: TaxonomyDef; keyOf: (id: string) => string; player: Person | null; onPlayer: () => void
+export function TypeBar({ tax, keyOf, player, side, onPlayer, onType, onPreset, onSearch, open, onToggle }: {
+  tax: TaxonomyDef; keyOf: (id: string) => string; player: Person | null; /** Equipo elegido para etiquetar sin jugador. */ side: Side | null; onPlayer: () => void
   onType: (x: EventTypeDef) => void; onPreset: (x: PresetDef) => void; onSearch: () => void; open: boolean; onToggle: () => void
 }) {
   const types = tax.types.filter((x) => keyOf(`tipo.${x.id}`)), presets = tax.presets.filter((x) => keyOf(`preset.${x.id}`))
   return (
     <div className="ed-types">
-      <Button size="sm" className="ed-player" icon={<UserRound size={15} />} onClick={onPlayer} title={t('editor.jugador_activo_ayuda')}>
-        <span className="truncate">{player ? personLabel(player) : t('editor.sin_jugador')}</span><Kbd>{keyOf('jugador.elegir')}</Kbd>
+      <Button size="sm" className="ed-player" variant={player || side ? undefined : 'primary'} icon={<UserRound size={15} />} onClick={onPlayer} title={t(player || side ? 'editor.jugador_activo_ayuda' : 'editor.elige_a_quien_ayuda')}>
+        <span className="truncate">{player ? personLabel(player) : side ? sideLabel(side) : t('editor.elige_a_quien')}</span><Kbd>{keyOf('jugador.elegir')}</Kbd>
       </Button>
       {open && (
         <div className="ed-types-scroll" role="toolbar" aria-label={t('editor.etiquetar')}>

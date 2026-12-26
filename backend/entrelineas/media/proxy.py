@@ -37,6 +37,8 @@ def size_for(width: int, height: int, max_height: int) -> tuple[int, int]:
 def picture_filters(info: dict[str, Any], width: int, height: int) -> list[str]:
     """De la imagen girada del original a píxel cuadrado, 8 bits y color estándar."""
     scale = [f"scale={width}:{height}", "setsar=1"]
+    if info["probe"].get("interlaced"):     # videocámara 1080i: sin esto, lo que se mueve sale con dientes de sierra
+        scale.insert(0, "bwdif=mode=send_frame:deint=interlaced")
     if info["probe"].get("hdr") and {"zscale", "tonemap"} <= ffmpeg.filters():
         # Sin este paso el HDR del móvil se ve lavado en pantallas normales. Se reduce antes para que cueste menos.
         return [*scale, "zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=tonemap=hable:desat=0",

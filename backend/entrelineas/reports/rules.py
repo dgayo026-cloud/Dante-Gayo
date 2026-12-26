@@ -95,7 +95,7 @@ class Scope:
         return next((e for e in following(self.events, anchor, window_s) if e["type"] in types and e["player_id"] == anchor["player_id"]), None)
 
     def at(self, e: Row) -> str:
-        return moments([e]) + (f" ({self.titles[e['match_id']]})" if len(self.titles) > 1 else "")
+        return moments([e], self.titles)
 
 
 def _under(e: Row) -> str:
@@ -173,8 +173,20 @@ def _costly_loss(s: Scope) -> list[Finding]:
                     if len(found) > 1 else f"1 pérdida en el tercio propio o marcada como peligrosa: {moments(found, s.titles)}.{detail}", [[e] for e in found], context)]
 
 
+def leads_to(events: list[Row], starts: list[Row], types: tuple[str, ...], window_s: float = FOLLOW_S, *, own: bool = True) -> list[tuple[Row, Row]]:
+    """(inicio, acción de esos tipos a la que lleva). Cada acción es de un solo inicio, el último antes de ella: dos recepciones y una pérdida son una pérdida.
+
+    `own`: la hace el mismo jugador; si no, cualquiera de su equipo."""
+    side = "player_id" if own else "team_id"
+    pairs: dict[str, tuple[Row, Row]] = {}
+    for a in starts:
+        if a[side] and (hit := next((e for e in following(events, a, window_s) if e["type"] in types and e[side] == a[side]), None)):
+            pairs[hit["id"]] = (a, hit)
+    return list(pairs.values())
+
+
 def _reception_to_loss(s: Scope) -> list[Finding]:
-    pairs = [(r, loss) for r in s.of_type("reception") if (loss := s.next_own(r, ("loss",)))]
+    pairs = leads_to(s.events, s.of_type("reception"), ("loss",))
     if not pairs:
         return []
     receptions = [r for r, _ in pairs]

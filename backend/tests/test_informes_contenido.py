@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from informes_ayudas import refs_rotas, sembrar
 
 from entrelineas import db
 from entrelineas.domain import events
+from entrelineas.metrics import engine
+from entrelineas.metrics.registry import REGISTRY
 from entrelineas.reports import build
 
 
@@ -136,6 +139,32 @@ def test_equipo_fases_patrones_y_puntos_de_trabajo(conn, s):
     work = section(content, "work")["statements"]
     # La pérdida que ya sale como peligrosa no se repite como progresión concedida.
     assert [x["id"] for x in work] == ["review:costly_loss", "action:costly_loss", "review:own_third_pass", "action:own_third_pass"]
+
+
+def test_una_fase_marcada_en_el_editor_es_una_secuencia_del_informe(conn, s):
+    phase = lambda a, b, **who: events.create(conn, s.match["id"], {"type": "phase", "t": a, "t_end": b, "asset_id": s.asset["id"], "attrs": {"phase": "attack"}, **who})  # noqa: E731
+    mine, loose, theirs = phase(598, 610, team_id=s.home["id"]), phase(4000, 4020), phase(5000, 5030, team_id=s.away["id"])
+    ours = section(build.build(conn, "team", [s.match["id"]], team_id=s.home["id"]), "phases")["statements"]
+    # La que no tiene equipo es del tuyo, igual que en la métrica: no se le cuenta también al rival.
+    assert "2 secuencias, 32 s" in ours[0]["text"] and ref_ids(ours[0]) == [mine["id"], loose["id"]]
+    rival = section(build.build(conn, "rival", [s.match["id"]], team_id=s.away["id"]), "phases")["statements"]
+    assert "1 secuencia, 30 s" in rival[0]["text"] and ref_ids(rival[0]) == [theirs["id"]]
+    counted = engine.compute(conn, {"match_ids": [s.match["id"]], "team_id": s.home["id"], "metric_ids": ["sequences"]})["metrics"][0]
+    assert counted["value"] == 2 and set(counted["event_ids"]) == {mine["id"], loose["id"]}
+    played = section(build.build(conn, "individual", [s.match["id"]], player_id=s.me["id"]), "sequences")["statements"]
+    assert any(ref_ids(x) == [mine["id"], s.e["r2"]["id"], s.e["p2"]["id"]] and "Ataque organizado. Recepción y pase" in x["text"] for x in played)
+
+
+def test_las_metricas_de_cada_informe_existen():
+    for wanted in (build.TEAM_METRICS, build.OTHER_ROLE, *build.ROLE_METRICS.values()):
+        assert [i for i in wanted if i not in REGISTRY] == []
+
+
+def test_con_varios_partidos_cada_minuto_dice_el_suyo_aunque_todos_sean_del_mismo(conn, make, s):
+    other = make.match(s.project_id, title="Segundo partido", date="2026-04-01")
+    content = build.build(conn, "individual", [s.match["id"], other.match["id"]], player_id=s.me["id"])
+    told = [x["text"] for name in ("decisions", "sequences") for x in section(content, name)["statements"] if re.search(r"\d\d:\d\d", x["text"])]
+    assert len(told) >= 5 and [text for text in told if "(Prueba A – Prueba B)" not in text] == []
 
 
 def test_rival_frecuencia_partidos_ejemplos_y_contraejemplos(conn, make, s):

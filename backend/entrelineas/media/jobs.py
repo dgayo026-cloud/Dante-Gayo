@@ -86,13 +86,14 @@ def _prepare(ctx: JobContext, asset_id: str) -> None:
                 asset = db.update(conn, "video_assets", asset_id, {"sha256": _copy(ctx, Path(ctx.payload["source"]), target)})
 
     with ctx.stage("comprobar", 0.1 if copied else 0.0, 0.11, "Comprobando el archivo"):
-        src = service.original_path(settings, asset)
+        src = service.find_original(settings, asset)
         info = probe.inspect(src)
 
     with ctx.stage("huella", 0.11, 0.18, "Calculando la huella del archivo") as done:
-        size, before = src.stat().st_size, asset["sha256"]
-        if not (before and (done or copied) and size == asset["size_bytes"]):
-            asset = db.update(conn, "video_assets", asset_id, {"sha256": _digest(ctx, src), "size_bytes": size})
+        stat, before = src.stat(), asset["sha256"]
+        size, dated = stat.st_size, stat.st_mtime_ns if asset["storage"] == "linked" else None
+        if not (before and (done or copied) and (size, dated) == (asset["size_bytes"], asset["linked_mtime_ns"])):
+            asset = db.update(conn, "video_assets", asset_id, {"sha256": _digest(ctx, src), "size_bytes": size, "linked_mtime_ns": dated})
             if before and before != asset["sha256"]:  # solo puede pasar con un original enlazado
                 info["probe"]["notices"] = [{"code": "original_cambiado", "message": "El archivo enlazado ha cambiado desde que lo importaste. "
                                              "Comprueba que las etiquetas siguen cayendo en su sitio."}]

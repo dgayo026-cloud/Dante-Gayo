@@ -8,5 +8,6 @@ export const comun = {
   tab_editor: 'Editor', tab_revision: 'Revisión', tab_recibir: 'Antes de recibir', tab_datos: 'Datos', tab_tactica: 'Campo', tab_clips: 'Clips', tab_informes: 'Informes', tab_configurar: 'Configurar',
   min: 'min', minutos: '{n} min', segundos: '{n} s',
   estado_ok: 'Completo', estado_zero: 'Cero observado', estado_partial: 'Parcial', estado_pending: 'Pendiente de revisar', estado_unavailable: 'No disponible',
+  pantalla_fallo: 'Esta pantalla no se ha podido mostrar', pantalla_fallo_ayuda: 'Lo que tenías guardado sigue guardado. Vuelve a cargarla; si se repite, entra desde Partidos.', recargar: 'Volver a cargar', detalle_tecnico: 'Detalle técnico',
   pagina_no_existe: 'Esta página no existe', ir_a_partidos: 'Ir a tus partidos',
 }

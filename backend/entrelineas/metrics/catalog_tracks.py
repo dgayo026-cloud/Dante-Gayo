@@ -26,8 +26,8 @@ SMOOTHING = ("smooth_window_s", "track_max_gap_s", "track_min_s", "max_speed_ms"
 # ── Carga observada ──────────────────────────────────────────────────────────────────────────
 
 
-def _load(id: str, name: str, unit: str, definition: str, measure: Callable[[list[load.Stretch], Row], tuple[float | None, int, list[Row]]], *criteria: str) -> None:
-    """`measure` devuelve (valor, tamaño de muestra, desglose) a partir de los tramos válidos."""
+def _load(id: str, name: str, unit: str, definition: str, measure: Callable[[list[load.Stretch], Row], tuple[float | None, int, list[Row]]], *criteria: str, rate: bool = True) -> None:
+    """`measure` devuelve (valor, tamaño de muestra, desglose) a partir de los tramos válidos. `rate`: es un total que crece con los minutos."""
     def compute(s: Scope) -> Result:
         missing = [r for p in s.parts if (r := tracks.requirement(p, metres=True))]
         parts = [p for p in s.parts if tracks.requirement(p, metres=True) is None]
@@ -44,12 +44,12 @@ def _load(id: str, name: str, unit: str, definition: str, measure: Callable[[lis
             detail = [*detail, {"key": "residual", "label": "Diferencia típica entre muestra y trayectoria suavizada (m)", "value": residual, "n": len(items)},
                       {"key": "stretches", "label": "Tramos continuos usados", "value": len(items), "n": len(items)}]
         doubts = [*(missing or []), *([] if LOAD_IS_VALIDATED else [NOT_VALIDATED])]
-        return Result(value, n=n, observed=bool(items), breakdown=detail, doubt=" ".join(doubts) or None, coverage=s.coverage_of(times))
+        return Result(value, n=n, observed=bool(items), breakdown=detail, doubt=" ".join(doubts) or None, coverage=s.coverage_of(times, tracked=True))
 
     text = (f"{definition} Solo en tramos continuos con identidad confirmada y calibración válida: no une huecos, cortes ni saltos imposibles, y no se extrapola al partido. "
             "Trayectoria a 10 Hz sobre los instantes reales, con filtro de Savitzky-Golay de orden 2. " + ("" if LOAD_IS_VALIDATED else NOT_VALIDATED)).strip()
     add(Metric(id, "load", name, unit, text, compute, inputs=("identidad confirmada", "calibración válida", "largo y ancho reales del campo"), source="Seguimiento proyectado al campo",
-               filters=TIME_FILTERS, criteria=(*SMOOTHING, *criteria), subjects=("player",)))
+               filters=TIME_FILTERS, criteria=(*SMOOTHING, *criteria), subjects=("player",), rate=rate))
 
 
 def _seconds(items: list[load.Stretch]) -> float:
@@ -85,8 +85,8 @@ def _efforts(field: str, threshold: str, duration: str, sign: int = 1) -> Callab
 
 
 _load("distance", "Distancia rastreada", "m", "Metros recorridos en los tramos en que se le puede seguir.", _distance, "still_speed_ms")
-_load("average_speed", "Velocidad media del tramo válido", "km/h", "Distancia rastreada entre la duración de esos mismos tramos.", _average, "still_speed_ms")
-_load("peak_speed", "Pico de velocidad", "km/h", "Mayor velocidad media mantenida durante la ventana fijada, para que una muestra suelta no cree un récord.", _peak, "peak_window_s")
+_load("average_speed", "Velocidad media del tramo válido", "km/h", "Distancia rastreada entre la duración de esos mismos tramos.", _average, "still_speed_ms", rate=False)
+_load("peak_speed", "Pico de velocidad", "km/h", "Mayor velocidad media mantenida durante la ventana fijada, para que una muestra suelta no cree un récord.", _peak, "peak_window_s", rate=False)
 _load("speed_bands", "Distancia a alta velocidad", "m", "Metros por encima del inicio de carrera rápida. El desglose reparte toda la distancia por bandas; su tamaño de muestra son segundos.", _bands,
       "band_jog_ms", "band_run_ms", "band_fast_ms", "band_sprint_ms", "still_speed_ms")
 _load("fast_runs", "Carreras rápidas", "carreras", "Veces que mantiene al menos la velocidad de carrera rápida el tiempo mínimo. Incluye los sprints.", _efforts("speed", "band_fast_ms", "run_min_duration_s"), "band_fast_ms", "run_min_duration_s")
@@ -131,7 +131,7 @@ def _space_result(s: Scope, value: float | None, breakdown: list[Row], used: lis
         times[part.id] = pt_union([spans])
     if not used:
         return Result(None, missing=missing) if missing else Result(None)
-    return Result(value, n=0, observed=True, breakdown=breakdown, coverage=s.coverage_of(times), doubt=missing)
+    return Result(value, n=0, observed=True, breakdown=breakdown, coverage=s.coverage_of(times, tracked=True), doubt=missing)
 
 
 @metric("typical_position", "space", "Posición observada típica", "% del campo",

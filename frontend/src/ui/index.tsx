@@ -72,13 +72,22 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
   return <Notice tone="bad" action={onRetry && <Button size="sm" onClick={onRetry}>{t('comun.reintentar')}</Button>}>{errorText(error)}</Notice>
 }
 
+const FIRST_FIELD = '.body :is(input:not([type="hidden"], [type="file"]), textarea, select):not(:disabled)'
 export function Modal({ open, title, onClose, children, footer, wide }: { open: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = ref.current
-    if (!d) return
-    if (open && !d.open) d.showModal?.()
-    if (!open && d.open) d.close()
+    if (!d || !open) return
+    const before = document.activeElement
+    if (!d.open) d.showModal?.()
+    // Sin esto el diálogo enfoca «Cerrar»: Intro lo cierra y lo que se teclea se pierde. El `autoFocus` de React no sirve,
+    // porque actúa antes de abrir. Un diálogo sin campos conserva el foco que pone el navegador.
+    const field = d.querySelector<HTMLElement>('[autofocus]') ?? d.querySelector<HTMLElement>(FIRST_FIELD)
+    field?.focus()
+    return () => {
+      d.close?.()
+      if (before instanceof HTMLElement && before.isConnected && (!document.activeElement || document.activeElement === document.body)) before.focus()
+    }
   }, [open])
   if (!open) return null
   return (
@@ -91,14 +100,16 @@ export function Modal({ open, title, onClose, children, footer, wide }: { open: 
 }
 
 // ── Avisos ──
-interface Toast { id: number; text: string; tone: Tone; action?: { label: string; run: () => void } }
+interface Toast { id: number; text: string; tone: Tone; action?: { label: string; run: () => void }; scope?: string }
 const useToasts = create<{ items: Toast[] }>(() => ({ items: [] }))
 let seq = 0
-export function toast(text: string, opts: { tone?: Tone; action?: Toast['action']; ms?: number } = {}) {
+/** `scope` agrupa los avisos cuyo botón deja de valer a la vez: `expireActions` se los quita. */
+export function toast(text: string, opts: { tone?: Tone; action?: Toast['action']; ms?: number; scope?: string } = {}) {
   const id = ++seq
-  useToasts.setState((s) => ({ items: [...s.items.slice(-3), { id, text, tone: opts.tone ?? 'good', action: opts.action }] }))
+  useToasts.setState((s) => ({ items: [...s.items.slice(-3), { id, text, tone: opts.tone ?? 'good', action: opts.action, scope: opts.scope }] }))
   setTimeout(() => useToasts.setState((s) => ({ items: s.items.filter((x) => x.id !== id) })), opts.ms ?? (opts.action ? 7000 : 3500))
 }
+export const expireActions = (scope: string) => useToasts.setState((s) => ({ items: s.items.map((x) => (x.scope === scope ? { ...x, action: undefined } : x)) }))
 export const toastError = (e: unknown) => toast(errorText(e), { tone: 'bad', ms: 6000 })
 export function Toasts() {
   const items = useToasts((s) => s.items)

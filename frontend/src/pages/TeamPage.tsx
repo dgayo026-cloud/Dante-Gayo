@@ -14,7 +14,7 @@ import { Patterns } from '@/features/reports/Patterns'
 import { ReportList } from '@/features/reports/ReportList'
 import { ExposureBars } from '@/features/stats/ExposureBars'
 import { Highlights } from '@/features/stats/MetricTable'
-import { HIGHLIGHTS } from '@/features/stats/value'
+import { HIGHLIGHTS, positionText } from '@/features/stats/value'
 import { t, tn } from '@/i18n'
 import { Button, Chip, Empty, ErrorBox, Loading, Notice } from '@/ui'
 
@@ -56,7 +56,7 @@ function TeamView({ team, teams }: { team: Team; teams: Team[] }) {
       <section>
         <header className="row wrap"><h2>{t('analisis.plantilla')}</h2><span className="grow" /><Button size="sm" icon={<UserPlus size={15} />} onClick={() => setDialog('player')}>{t('analisis.anadir_jugador')}</Button></header>
         {players.isError ? <ErrorBox error={players.error} onRetry={() => void players.refetch()} /> : !players.data ? <Loading height={100} /> : !players.data.length ? <Empty title={t('analisis.plantilla_vacia')}>{t('analisis.plantilla_vacia_texto')}</Empty> : (
-          <ul className="tm-squad">{players.data.toSorted((a, b) => (a.default_number ?? 999) - (b.default_number ?? 999) || a.name.localeCompare(b.name)).map((p) => <li key={p.id}><Link to={`/jugadores/${p.id}`}><span className="num tm-n">{p.default_number ?? '–'}</span><strong className="truncate">{p.name}</strong><span className="small muted truncate">{p.position_label || (p.role && t(`biblioteca.rol_${p.role}`))}</span></Link></li>)}</ul>
+          <ul className="tm-squad">{players.data.toSorted((a, b) => (a.default_number ?? 999) - (b.default_number ?? 999) || a.name.localeCompare(b.name)).map((p) => <li key={p.id}><Link to={`/jugadores/${p.id}`}><span className="num tm-n">{p.default_number ?? '–'}</span><strong className="truncate">{p.name}</strong><span className="small muted truncate">{positionText(p)}</span></Link></li>)}</ul>
         )}
       </section>
       <section><h2>{t('comun.tab_informes')}</h2><TeamReports team={team} /></section>

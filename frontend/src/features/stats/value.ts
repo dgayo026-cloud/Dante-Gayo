@@ -1,6 +1,6 @@
 /** Cómo se escribe el valor de una métrica. Una sola regla para todas las pantallas: null nunca se convierte en 0. */
 import { Ban, CheckCircle2, CircleDashed, CircleSlash2, Contrast, type LucideIcon } from 'lucide-react'
-import type { MetricStatus, MetricValue } from '@/api/types'
+import type { MetricStatus, MetricValue, Role } from '@/api/types'
 import { fmtNumber, t } from '@/i18n'
 
 export const NO_VALUE = '–'
@@ -8,7 +8,11 @@ export const NO_VALUE = '–'
 const SHORT = new Set(['%', 'min', 's', 'm', 'km/h', 'm/s', 'm/s²', '°', '× largo'])
 const WHOLE = new Set(['%'])
 
-export const fmtFigure = (value: number | null, unit: string): string => (value === null ? NO_VALUE : fmtNumber(value, WHOLE.has(unit) ? 0 : 1))
+/** Con los decimales de siempre, salvo que el redondeo convirtiera en 0 algo que sí se ha observado: entonces, los que hagan falta. */
+export const fmtSeen = (v: number, digits = 1): string => fmtNumber(v, v !== 0 && Math.abs(v) < 0.5 / 10 ** digits ? Math.ceil(-Math.log10(Math.abs(v))) : digits)
+export const fmtFigure = (value: number | null, unit: string): string => (value === null ? NO_VALUE : fmtSeen(value, WHOLE.has(unit) ? 0 : 1))
+/** Una parte de un desglose. Son recuentos o llevan su unidad en el nombre («Centro (min)»): la de la métrica, que puede ser %, no les vale. */
+export const fmtPart = (value: number | null): string => fmtFigure(value, '')
 export const shortUnit = (unit: string): string => (SHORT.has(unit) ? unit : '')
 export const withUnit = (value: number | null, unit: string): string => {
   const u = shortUnit(unit)
@@ -16,13 +20,29 @@ export const withUnit = (value: number | null, unit: string): string => {
 }
 /** «18 de 24». null si la métrica no tiene los dos términos o no se conocen. Los recuentos son enteros: con decimales, son minutos. */
 export const fmtRatio = (m: Pick<MetricValue, 'numerator' | 'denominator'>): string | null =>
-  m.numerator === null || m.denominator === null ? null : t(Number.isInteger(m.numerator) && Number.isInteger(m.denominator) ? 'analisis.n_de_m' : 'analisis.min_de_min', { n: fmtNumber(m.numerator), m: fmtNumber(m.denominator) })
-export const fmtMinutes = (min: number | null): string => (min === null ? t('comun.no_disponible') : t('comun.minutos', { n: fmtNumber(min) }))
+  m.numerator === null || m.denominator === null ? null : t(Number.isInteger(m.numerator) && Number.isInteger(m.denominator) ? 'analisis.n_de_m' : 'analisis.min_de_min', { n: fmtSeen(m.numerator), m: fmtSeen(m.denominator) })
+export const fmtMinutes = (min: number | null): string => (min === null ? t('comun.no_disponible') : t('comun.minutos', { n: fmtSeen(min) }))
 /** «31,4 de 80 min». Lo que no consta se dice. */
 export function fmtCoverage(c: MetricValue['coverage']): string | null {
   if (c.observed_min === null) return null
-  return c.scope_min === null ? t('comun.minutos', { n: fmtNumber(c.observed_min) }) : t('analisis.min_de_min', { n: fmtNumber(c.observed_min), m: fmtNumber(c.scope_min) })
+  return c.scope_min === null ? t('comun.minutos', { n: fmtSeen(c.observed_min) }) : t('analisis.min_de_min', { n: fmtSeen(c.observed_min), m: fmtSeen(c.scope_min) })
 }
+/** «561,6 por 90 min del tramo observado (2,1 de 2,7 min), muestra pequeña». Si lo que explica la tasa ya se lee al lado, solo «561,6 por 90 min». */
+export const fmtRate = (rate: MetricValue['rate'], known: string | null = null): string | null =>
+  !rate ? null : rate.value === null ? (rate.label !== known && rate.label) || null : rate.label && rate.label !== known ? `${fmtSeen(rate.value)} ${rate.label}` : t('analisis.tasa', { v: fmtSeen(rate.value), n: rate.per_min })
+
+/** Lo que repiten más de la mitad de las filas: se escribe una vez para todas y cada fila enseña solo lo que tenga de distinto. */
+export function commonText(texts: (string | null | undefined)[]): string | null {
+  const times = new Map<string, number>()
+  for (const x of texts) if (x) times.set(x, (times.get(x) ?? 0) + 1)
+  const [text, n] = [...times].sort((a, b) => b[1] - a[1])[0] ?? [null, 0]
+  return n > 1 && n * 2 > texts.length ? text : null
+}
+/** El motivo sin la frase de los minutos, para donde esos minutos ya tienen su propia columna. */
+export const beyondMinutes = (reason: string | null): string | null => reason?.replace(/^(Observado|Cero en lo observado): [\d.,]+ de [\d.,]+ min\.\s*/, '') || null
+export const capital = (text: string): string => text.charAt(0).toLocaleUpperCase() + text.slice(1)
+/** La posición tal como la escribió la persona, con mayúscula inicial; sin ella, el rol. */
+export const positionText = (p: { position_label: string; role: Role | null }): string | null => (p.position_label ? capital(p.position_label) : p.role && t(`biblioteca.rol_${p.role}`))
 
 export const hasValue = (m: Pick<MetricValue, 'status' | 'value'>): boolean => m.value !== null && m.status !== 'pending' && m.status !== 'unavailable'
 

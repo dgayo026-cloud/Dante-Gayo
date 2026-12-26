@@ -19,9 +19,11 @@ def delete_match(conn: sqlite3.Connection, settings: Settings, match_id: str, *,
     """Borra un partido, lo que cuelga de él y sus archivos dentro de la carpeta de datos."""
     db.get(conn, "matches", match_id)
     clips = {r["id"] for r in db.rows(conn, "SELECT id FROM clips WHERE match_id=?", (match_id,))}
-    reports = [r["id"] for r in db.rows(conn, "SELECT id, match_ids FROM reports") if r["match_ids"] == [match_id]]
+    left = {r["id"] for r in db.rows(conn, "SELECT id FROM matches WHERE id<>?", (match_id,))}
+    # Un montaje o un informe de varios partidos se va con el último de ellos que quedaba en la biblioteca.
+    reports = [r["id"] for r in db.rows(conn, "SELECT id, match_ids FROM reports") if r["match_ids"] and left.isdisjoint(r["match_ids"])]
     exports = [e for e in db.rows(conn, "SELECT * FROM exports") if e["match_id"] == match_id or e["params"].get("report_id") in reports
-               or (e["params"].get("clip_ids") and clips.issuperset(e["params"]["clip_ids"]))]
+               or (e["source_revisions"] and left.isdisjoint(e["source_revisions"]))]
     jobs = db.rows(conn, "SELECT id, status FROM jobs WHERE match_id=?", (match_id,))
     running = [j["id"] for j in jobs if j["status"] == "running"]
     with db.tx(conn):
@@ -107,6 +109,7 @@ def storage(conn: sqlite3.Connection, settings: Settings) -> dict[str, Any]:
     return {
         "originals_bytes": sum(m["originals_bytes"] for m in matches), "derived_bytes": sum(m["derived_bytes"] for m in matches),
         "exports_bytes": sum(exported.values()),
-        "db_bytes": sum(_size(p) for p in settings.data_dir.glob(f"{settings.db_path.name}*")),
+        # Con la base van los archivos a medio escribir: no son de ningún partido, pero ocupan.
+        "db_bytes": sum(_size(p) for p in (*settings.data_dir.glob(f"{settings.db_path.name}*"), settings.tmp_dir)),
         "free_bytes": shutil.disk_usage(settings.data_dir).free, "matches": matches,
     }

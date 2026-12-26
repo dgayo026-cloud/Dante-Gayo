@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 import pytest
 from informes_ayudas import sembrar
 
-from entrelineas import db
+from entrelineas import db, journal
 from entrelineas.domain import events
 
 
@@ -100,6 +100,18 @@ def test_recalcular_un_exportado_crea_version_y_no_toca_la_anterior(client, sett
     assert [v["version"] for v in new["versions"]] == [2, 1]
     listed = client.get("/api/reports", params={"project_id": s.project_id}).json()
     assert [r["id"] for r in listed] == [new["id"]]                            # la lista enseña la última de cada serie
+
+
+def test_un_dibujo_o_una_nota_no_dejan_el_informe_anticuado(client, conn, s, report):
+    stale = lambda: client.get(f"/api/reports/{report['id']}").json()["stale"]  # noqa: E731
+    with journal.change(conn, s.match["id"], "Dibujar") as ch:
+        ch.insert("annotations", {"asset_id": s.asset["id"], "t_start": 600.0, "t_end": 603.0, "kind": "arrow", "geometry": {"points": [[0.1, 0.1], [0.2, 0.2]]}})
+    events.update(conn, s.e["r2"]["id"], {"notes": "Me perfilé bien."})
+    assert db.get(conn, "matches", s.match["id"])["revision"] > report["source_revisions"][s.match["id"]] and stale() is False
+    events.update(conn, s.e["r2"]["id"], {"outcome": "fail"})
+    assert stale() is True
+    journal.undo(conn, s.match["id"])                                          # deshecho, los datos vuelven a ser los del informe
+    assert stale() is False
 
 
 def test_borrar_una_version_deja_las_demas_y_el_archivo(client, settings, conn, s, report):

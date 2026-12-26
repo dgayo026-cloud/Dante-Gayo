@@ -15,7 +15,7 @@ const TONES: Record<Match['status'], Tone> = { pending: 'idle', processing: 'bus
 export function nextStep(m: Match): { to: string; label: string } | null {
   if (m.n_assets === 0) return null
   if (m.n_open_reviews > 0) return { to: 'revision', label: tn('biblioteca.seguir_revisar', m.n_open_reviews) }
-  if (m.n_events === 0) return { to: 'configurar', label: t('biblioteca.seguir_configurar') }
+  if (m.n_events === 0) return m.main_player_id ? { to: 'editor', label: t('biblioteca.seguir_etiquetar') } : { to: 'configurar', label: t('biblioteca.seguir_configurar') }
   return { to: 'editor', label: t(m.status === 'ready' ? 'biblioteca.seguir_abrir' : 'biblioteca.seguir_analizar') }
 }
 
@@ -36,7 +36,7 @@ export function MatchRow({ match: m, jobs, uploads, featured, onEdit, onAddVideo
   const working = jobs.length > 0 || uploads.length > 0
   return (
     <li className={cx('lib-row', featured && 'featured')}>
-      <Link to={`${base}/${m.n_events || m.n_assets === 0 ? 'editor' : 'configurar'}`} className="lib-poster" tabIndex={-1} aria-hidden>
+      <Link to={`${base}/${next?.to ?? 'configurar'}`} className="lib-poster" tabIndex={-1} aria-hidden>
         {m.poster_url ? <img src={m.poster_url} alt="" loading="lazy" /> : <Clapperboard size={26} />}
         {m.duration_s !== null && <span className="num lib-duration">{fmtTime(m.duration_s)}</span>}
       </Link>

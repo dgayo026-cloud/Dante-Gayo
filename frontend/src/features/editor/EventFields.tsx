@@ -3,7 +3,7 @@ import type { EventInput, EventTypeDef, Id, MatchDetail, MatchEvent, TaxonomyDef
 import { t, type TextKey } from '@/i18n'
 import { Field, Select } from '@/ui'
 import { AttrInput, Choice } from './AttrInput'
-import { personLabel, type Person } from './people'
+import { personLabel, sidesOf, type Person } from './people'
 import { typeOf } from './taxonomy'
 
 export function PersonSelect({ people, match, value, onChange, exclude, empty, ...rest }: {
@@ -33,17 +33,20 @@ export function TypeSelect({ tax, value, onChange, ...rest }: { tax: TaxonomyDef
 const ROLES: Record<string, TextKey> = { receiver: 'editor.rol_receiver', opponent: 'editor.rol_opponent', player_off: 'editor.rol_player_off' }
 export const roleLabel = (role: string) => (ROLES[role] ? t(ROLES[role]) : t('editor.rol_otro'))
 
-type Editable = Pick<MatchEvent, 'type' | 'player_id' | 'participants' | 'outcome' | 'attrs' | 'derived'>
+type Editable = Pick<MatchEvent, 'type' | 'player_id' | 'team_id' | 'participants' | 'outcome' | 'attrs' | 'derived'>
 export function EventFields({ event, type, tax, match, people, onPatch }: {
-  event: Editable; type: EventTypeDef | null; tax: TaxonomyDef; match: Pick<MatchDetail, 'teams'>; people: Person[]; onPatch: (p: Partial<EventInput>) => void
+  event: Editable; type: EventTypeDef | null; tax: TaxonomyDef; match: Pick<MatchDetail, 'teams' | 'home_team_id' | 'away_team_id' | 'own_side'>; people: Person[]; onPatch: (p: Partial<EventInput>) => void
 }) {
-  const role = type?.secondary
+  const role = type?.secondary, sides = sidesOf(match)
   // Atributos que ya no admite el tipo se siguen enseñando: son datos guardados con un vocabulario anterior.
   const attributes = [...new Set([...(type?.attributes ?? []), ...Object.keys(event.attrs)])].filter((id) => tax.attributes[id])
   return (
     <>
       <div className="ed-two">
         <Field label={t('editor.jugador')}>{(p) => <PersonSelect {...p} people={people} match={match} value={event.player_id} onChange={(player_id) => onPatch({ player_id })} />}</Field>
+        {!event.player_id && sides.length > 0 && (
+          <Field label={t('editor.equipo')}>{(p) => <Select {...p} value={event.team_id ?? ''} onChange={(e) => onPatch({ team_id: e.target.value || null })}><option value="">{t('editor.sin_indicar')}</option>{sides.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select>}</Field>
+        )}
         {role && (
           <Field label={roleLabel(role)}>{(p) => (
             <PersonSelect {...p} people={people} match={match} exclude={event.player_id} empty={t('editor.sin_indicar')} value={event.participants.find((x) => x.role === role)?.player_id ?? null}

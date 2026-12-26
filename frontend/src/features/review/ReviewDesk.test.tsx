@@ -32,6 +32,7 @@ const tree = () => <QueryClientProvider client={queryClient}><MemoryRouter><Desk
 
 beforeEach(() => {
   vi.restoreAllMocks()
+  sessionStorage.clear()     // la bandeja recuerda dónde te quedaste
   server = [item('a', 0.9), item('b', 0.8), item('c', 0.7)]
   queryClient.setQueryData(key, server)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

@@ -23,8 +23,14 @@ export function addablePeriods(slots: PeriodSlot[], format: FormatDef | undefine
   return [...missing, { key: 'nueva-BLOCK', period: null, kind: 'BLOCK', name: t(format?.id === 'custom' ? 'biblioteca.parte_bloque' : 'biblioteca.parte_n', { n }), nominal_s: null, clock_start_s: start, ord }]
 }
 
+const clockStart = (s: Pick<Segment, 'period_start_s'>) => s.period_start_s ?? 0
+const clockEnd = (s: Pick<Segment, 'period_start_s' | 't_start' | 't_end'>) => clockStart(s) + s.t_end - s.t_start
+
+/** Tramos de una parte en el orden en que se jugaron. Por reloj y no por `t_start`: cada archivo cuenta su tiempo desde cero. */
 export const playOf = (segments: Segment[], periodId: Id | undefined) =>
-  segments.filter((s) => s.kind === 'play' && s.period_id === periodId && s.review_status !== 'rejected').sort((a, b) => a.t_start - b.t_start)
+  segments.filter((s) => s.kind === 'play' && s.period_id === periodId && s.review_status !== 'rejected').sort((a, b) => clockStart(a) - clockStart(b) || a.t_start - b.t_start)
+/** El tramo que llega más lejos en el reloj de la parte: de él sigue el que se añada. */
+export const latestOf = (own: Segment[]) => own.reduce<Segment | undefined>((last, s) => (last && clockEnd(last) >= clockEnd(s) ? last : s), undefined)
 
 export const usableEnd = (a: VideoAsset) => a.usable_until_s ?? a.duration_s ?? Infinity
 
@@ -54,6 +60,43 @@ export function continuedClock(previous: Segment | undefined, assetId: Id, start
   if (!previous) return 0
   const from = previous.period_start_s ?? 0
   return previous.asset_id === assetId && start > previous.t_start ? from + start - previous.t_start : from + previous.t_end - previous.t_start
+}
+
+export type ClockEdit = { id: Id; patch: Pick<Segment, 't_start' | 't_end' | 'period_start_s'> }
+/**
+ * Ediciones para guardar un tramo cambiado y los que seguían su reloj, en el orden en que hay que mandarlas. Un tramo sigue
+ * a otro si su reloj es justo el que le tocaría detrás de él: el que lleva un minuto escrito a mano no coincide y no se toca.
+ */
+export function withFollowers(own: Segment[], id: Id, patch: Partial<ClockEdit['patch']>, nominal: number | null, assets: VideoAsset[]): ClockEdit[] {
+  const seen = new Set([id]), out: ClockEdit[] = []
+  const move = (before: Segment, after: Segment) => {
+    out.push({ id: before.id, patch: { t_start: after.t_start, t_end: after.t_end, period_start_s: after.period_start_s } })
+    for (const next of own) {
+      if (seen.has(next.id) || Math.abs(clockStart(next) - continuedClock(before, next.asset_id, next.t_start)) > 0.1) continue
+      seen.add(next.id)
+      const period_start_s = Math.max(0, continuedClock(after, next.asset_id, next.t_start)), asset = assets.find((a) => a.id === next.asset_id)
+      if (Math.abs(period_start_s - clockStart(next)) < 0.001) continue
+      // El final que puso la aplicación depende del reloj con el que se empieza.
+      const ends = asset && isProvisional(next, nominal, asset) === 'nominal' ? provisionalEnd(next.t_start, nominal, period_start_s, asset, own.filter((s) => s.id !== next.id)) : next.t_end
+      move(next, { ...next, period_start_s, t_end: ends })
+    }
+  }
+  const first = own.find((s) => s.id === id)
+  if (!first) return []
+  const changed = { ...first, ...patch }
+  move(first, changed)
+  // Dentro de un vídeo el reloj no puede ir hacia atrás ni un momento: si crece, primero se apartan los de detrás.
+  return clockEnd(changed) > clockEnd(first) || clockStart(changed) > clockStart(first) ? out.reverse() : out
+}
+
+/** Dos archivos sin sincronizar que dicen contener el mismo minuto de la parte. Con dos cámaras sincronizadas es lo normal. */
+export function clockClash(own: Segment[], assets: VideoAsset[]): [Segment, Segment] | null {
+  const root = (id: Id) => { const a = assets.find((x) => x.id === id); return a?.sync_ref_asset_id && a.sync_offset_s !== null ? a.sync_ref_asset_id : id }
+  for (const [i, a] of own.entries()) {
+    const b = own.slice(i + 1).find((x) => root(x.asset_id) !== root(a.asset_id) && Math.min(clockEnd(a), clockEnd(x)) - Math.max(clockStart(a), clockStart(x)) > 1)
+    if (b) return [a, b]
+  }
+  return null
 }
 
 // ── Sentido de ataque ──

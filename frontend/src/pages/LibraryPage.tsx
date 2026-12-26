@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Upload as UploadIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { useNavigate } from 'react-router'
 import { api } from '@/api/client'
 import { keys, useProject } from '@/api/queries'
 import type { Match } from '@/api/types'
@@ -43,8 +43,7 @@ function Library({ projectId }: { projectId: string }) {
   const list = useMemo(() => [...(found.data ?? [])].sort((a, b) =>
     order === 'date' ? (b.date ?? '').localeCompare(a.date ?? '') || b.created_at.localeCompare(a.created_at) : b.updated_at.localeCompare(a.updated_at)), [found.data, order])
 
-  const demo = all.data?.find((m) => m.origin === 'synthetic')
-  const firstTime = all.data?.every((m) => m.origin === 'synthetic') ?? false
+  const onlyDemo = !!all.data?.length && all.data.every((m) => m.origin === 'synthetic')
   const actions: RowActions = { onEdit: (match) => setDialog({ kind: 'edit', match }), onDelete: (match) => setDialog({ kind: 'delete', match }), onAddVideo: (match) => openImport([], match) }
 
   return (
@@ -56,14 +55,10 @@ function Library({ projectId }: { projectId: string }) {
 
       {all.isPending ? <Loading height={320} /> : all.isError ? <ErrorBox error={all.error} onRetry={() => void all.refetch()} /> : (
         <>
-          {firstTime && (
-            <Empty title={t('biblioteca.vacio_titulo')} action={
-              <div className="row wrap">
-                <Button variant="primary" icon={<UploadIcon size={16} />} onClick={() => openImport()}>{t('biblioteca.importar_boton')}</Button>
-                {demo && <Link className="btn" to={`/partido/${demo.id}/editor`}>{t('biblioteca.demo_abrir')}</Link>}
-              </div>}>
+          {!all.data.length && (
+            <Empty title={t('biblioteca.vacio_titulo')} action={<Button variant="primary" icon={<UploadIcon size={16} />} onClick={() => openImport()}>{t('biblioteca.importar_boton')}</Button>}>
               <p>{t('biblioteca.vacio_texto')}</p>
-              {!demo && <p className="small">{t('biblioteca.demo_crear')} <code>uv run entrelineas demo</code></p>}
+              <p className="small">{t('biblioteca.demo_crear')} <code>uv run entrelineas demo</code></p>
             </Empty>
           )}
           {all.data.length > 0 && (
@@ -81,6 +76,7 @@ function Library({ projectId }: { projectId: string }) {
                 : <ul className="lib-list">{list.map((m, i) => (
                   <MatchRow key={m.id} match={m} featured={i === 0 && order === 'recent' && !filter.active} jobs={pending.filter((j) => j.match_id === m.id)} uploads={uploads.filter((u) => u.matchId === m.id)} {...actions} />
                 ))}</ul>}
+              {onlyDemo && <p className="small muted">{t('biblioteca.solo_demo')}</p>}
             </>
           )}
         </>

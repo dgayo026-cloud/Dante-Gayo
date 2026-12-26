@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+from .errors import AppError
+
 
 def _load_dotenv() -> None:
     """Lee un .env sencillo en la raíz del repositorio sin pisar variables ya definidas."""
@@ -59,8 +61,14 @@ class Settings:
         return self.data_dir / "tmp"
 
     def ensure_dirs(self) -> None:
-        for d in (self.data_dir, self.media_dir, self.exports_dir, self.models_dir, self.backups_dir, self.tmp_dir):
-            d.mkdir(parents=True, exist_ok=True)
+        try:
+            self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)    # vídeos y nombres: solo para quien usa la aplicación
+            for d in (self.media_dir, self.exports_dir, self.models_dir, self.backups_dir, self.tmp_dir):
+                d.mkdir(exist_ok=True)
+        except (FileExistsError, NotADirectoryError) as exc:
+            raise AppError("carpeta_no_valida", f"La carpeta de datos no puede ser {self.data_dir}: ahí hay un archivo. Elige otra en ENTRELINEAS_DATOS.") from exc
+        except PermissionError as exc:
+            raise AppError("carpeta_sin_permiso", f"No tengo permiso para escribir en {self.data_dir}. Revisa sus permisos o elige otra carpeta en ENTRELINEAS_DATOS.") from exc
 
     def resolve(self, relative: str) -> Path:
         """Ruta dentro de la carpeta de datos. Falla si intenta salir de ella."""

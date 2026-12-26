@@ -21,7 +21,7 @@ from ..errors import AppError, Unavailable
 Check = Callable[[], None]
 Progress = Callable[[float], None]
 
-DEMUXERS = "mov,matroska"  # los únicos contenedores con pruebas: MP4/MOV y MKV/WebM
+DEMUXERS = "mov,matroska,mpegts,avi"  # los únicos contenedores con pruebas: MP4/MOV, MKV/WebM, MTS/M2TS de videocámara y AVI
 _GUARD = ["-protocol_whitelist", "file,pipe", "-format_whitelist", DEMUXERS]
 
 

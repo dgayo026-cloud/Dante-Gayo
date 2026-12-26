@@ -120,6 +120,48 @@ def test_webm(conn, settings, tmp_path):
     assert a["status"] == "ready" and codes(copy) == list(range(50)) and beeps(copy) == pytest.approx([1.0], abs=0.012)
 
 
+# ── Videocámaras: MTS/M2TS y AVI ─────────────────────────────────────────────────────────────
+
+
+TS = ("-c:v", "libx264", "-bf", "2", "-sc_threshold", "0", "-c:a", "ac3", "-f", "mpegts")
+CAMERAS = {
+    # MPEG-TS empieza siempre a contar en 1,4 s o más. Con un fotograma clave cada 8 s, su búsqueda aproximada cae a mitad de grupo.
+    "00001.MTS": ("-g", "12", "-x264-params", "interlaced=1:open-gop=1", *TS),
+    "avchd.m2ts": ("-g", "200", "-output_ts_offset", "3600", *TS[:-2], "-mpegts_m2ts_mode", "1", *TS[-2:]),
+    "dvd.ts": ("-c:v", "mpeg2video", "-q:v", "3", "-g", "12", "-bf", "2", "-c:a", "mp2", "-f", "mpegts"),
+    "camara.AVI": ("-c:v", "mjpeg", "-q:v", "3", "-pix_fmt", "yuvj420p", "-c:a", "pcm_s16le"),
+    "divx.avi": ("-c:v", "mpeg4", "-q:v", "3", "-g", "50", "-c:a", "pcm_s16le"),
+}
+
+
+@pytest.mark.parametrize("name", CAMERAS)
+def test_videocamara_se_prepara_y_se_corta_exacta(conn, settings, tmp_path, name):
+    base = write_coded_video(tmp_path / "v.mp4", cfr(14, 25), (320, 180), beeps=[1.0, 7.0, 13.0])
+    ffmpeg("-i", base, *CAMERAS[name], tmp_path / name)
+    a = ingest(conn, settings, tmp_path / name)
+    idx, copy = service.load_times(settings, a), settings.resolve(a["proxy"]["path"])
+    assert a["status"] == "ready" and a["proxy"]["verified"] and not a["is_vfr"], a["error"]
+    assert np.allclose(idx, np.arange(350) / 25, atol=1e-6) and codes(copy) == list(range(350))
+    assert beeps(copy) == pytest.approx([1.0, 7.0, 13.0], abs=0.012)
+    assert a["probe"]["interlaced"] is (name == "00001.MTS")
+    for t0, t1 in ((0.0, 0.8), (6.5, 8.2), (12.9, 25.0)):
+        out = tmp_path / "c.mp4"
+        r = clip.cut(tmp_path / name, out, t0, t1, a, times=idx)
+        assert r["verified"] and codes(out) == [k for k in range(350) if t0 <= idx[k] < t1]
+        assert [t for t in beeps(out) if t > 0.03] == pytest.approx([b - r["first_t"] for b in (1.0, 7.0, 13.0) if t0 <= b < t1 - 0.2], abs=0.012)
+    for t in (0.0, 7.77, 13.96):
+        jpg = np.frombuffer(stills.original_frame(tmp_path / name, a, idx, t), np.uint8)
+        assert read_stamp(cv2.imdecode(jpg, cv2.IMREAD_COLOR)) == round(t * 25), t
+
+
+@pytest.mark.parametrize("codec", [("libx264", "-bf", "0"), ("mpeg4", "-bf", "2")])
+def test_avi_que_no_dice_cuando_va_cada_imagen_se_explica(tmp_path, codec):
+    ffmpeg("-i", write_coded_video(tmp_path / "v.mp4", cfr(1, 25), (320, 180)), "-c:v", *codec, tmp_path / "v.avi")
+    with pytest.raises(NotUsable, match="Conviértelo a MP4") as exc:
+        probe.inspect(tmp_path / "v.avi")
+    assert exc.value.code == "avi_sin_instantes"
+
+
 @pytest.mark.parametrize("late", ["audio", "video"])
 def test_audio_e_imagen_que_no_empiezan_a_la_vez(conn, settings, tmp_path, late):
     """Los móviles arrancan el micrófono y la cámara con décimas de diferencia: el pitido se tiene que oír donde toca."""

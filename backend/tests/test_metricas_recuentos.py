@@ -162,7 +162,88 @@ def test_una_perdida_y_su_pase_fallado_son_una_intervencion(conn, make):
     # Recepción-conducción-pase-pérdida seguidas: una intervención. La recepción de 30 s después, otra.
     assert v["interventions"]["value"] == 2 and v["losses"]["value"] == v["passes"]["value"] == 1
     # El pase y la pérdida etiquetados con 0,1 s de diferencia son un solo toque: recepción, conducción, pase, recepción.
-    assert v["touches"]["value"] == 4 and len(v["touches"]["event_ids"]) == 5
+    assert v["touches"]["value"] == len(v["touches"]["event_ids"]) == 4 and len(v["interventions"]["event_ids"]) == 2
+
+
+def test_nadie_ha_contestado_no_es_un_cero(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    done = [m.tag("pass", at(1, 5 + i), "success") for i in range(3)]
+    m.tag("reception", at(1, 20), "success")
+    m.review_all()
+    v = m.ask("passes_key", "receptions_under_pressure", "receptions_between_lines", "receptions")
+    # Tres pases y una recepción sin contestar «Clave», «Presión» ni «Entre líneas»: no hay dato, y se abren para contestarlos.
+    for metric, unanswered in (("passes_key", 3), ("receptions_under_pressure", 1), ("receptions_between_lines", 1)):
+        assert (v[metric]["value"], v[metric]["status"], v[metric]["unknown"], len(v[metric]["event_ids"])) == (None, "unavailable", unanswered, unanswered), metric
+        assert "sin contestar" in v[metric]["reason"] or "sin " in v[metric]["reason"]
+    assert v["receptions"]["value"] == 1
+    # Con uno contestado hay un valor parcial, y con todos es un cero de verdad.
+    events.update(conn, done[0]["id"], {"attrs": {"key": True}})
+    v = m.ask("passes_key")
+    assert (v["value"], v["status"], v["unknown"], v["event_ids"]) == (1, "partial", 2, [done[0]["id"]])
+    for e in done:
+        events.update(conn, e["id"], {"attrs": {"key": False}})
+    assert (m.ask("passes_key")["value"], m.ask("passes_key")["status"]) == (0, "zero")
+
+
+def test_hay_un_solo_total_de_toques_y_cada_toque_abre_una_jugada(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    for type_, dt, outcome in (("reception", 0, "success"), ("carry", .1, None), ("pass", .3, "intercepted"), ("loss", .3, None), ("pass", 60, "success")):
+        m.tag(type_, at(1, 10) + dt, outcome)
+    m.review_all()
+    v = m.ask("touches", "final_third_share", "by_period", "by_zone", "by_role", "by_rival")
+    assert v["touches"]["value"] == len(v["touches"]["event_ids"]) == 2
+    assert {r["label"]: r["value"] for r in v["touches"]["breakdown"]} == {"Recepción, conducción, pase y pérdida": 1, "Pase": 1}
+    for metric in ("by_period", "by_role", "by_rival"):
+        assert v[metric]["value"] == len(v[metric]["event_ids"]) == 2, metric
+
+
+def test_un_porcentaje_con_pocas_acciones_avisa_aunque_se_haya_visto_todo(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    for i in range(4):
+        m.tag("pass", at(1, 5 + i), "success")
+    m.review_all()
+    v = m.ask("pass_pct", "passes")
+    assert (v["pass_pct"]["value"], v["pass_pct"]["status"], v["pass_pct"]["small_sample"]) == (100.0, "ok", True)
+    assert v["pass_pct"]["reason"] == "Muestra pequeña (4 casos): una sola acción más o menos cambia mucho el resultado."
+    assert v["passes"]["small_sample"] is False and v["passes"]["reason"] is None
+    for i in range(8):
+        m.tag("pass", at(1, 20 + i), "incomplete")
+    assert m.ask("pass_pct")["small_sample"] is False and m.ask("pass_pct")["reason"] is None
+
+
+def test_faltan_goles_si_el_resultado_guardado_no_cuadra(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    m.review_all()
+    m.review_all(scope="team", team=m.home)
+    m.review_all(scope="team", team=m.away)
+    ids = ("goals", "assists", "passes")
+    assert m.ask("goals")["status"] == "zero"                    # sin resultado guardado, un cero revisado es un cero
+    db.update(conn, "matches", m.id, {"score_home": 2, "score_away": 1})
+    v = m.ask(*ids)
+    assert (v["goals"]["value"], v["goals"]["status"], v["assists"]["status"], v["passes"]["status"]) == (0, "partial", "partial", "zero")
+    assert "el resultado guardado es 2–1 y los goles etiquetados dan 0–0: faltan goles por etiquetar" in v["goals"]["reason"]
+    warnings = engine.compute(conn, {"match_ids": [m.id], "player_id": m.player["id"]})["warnings"]
+    assert any("faltan goles por etiquetar" in w for w in warnings)
+    # Los dos nuestros etiquetados: a goles ya no les falta nada, pero al portero le sigue faltando el que encajó.
+    for i in range(2):
+        m.tag("shot", at(1, 10 + i), "goal")
+    assert m.ask("goals")["status"] == "ok" and m.ask("shots_faced", team_id=m.home)["status"] == "partial"
+    m.tag("shot", at(2, 10), "goal", team=m.away)
+    assert m.ask("shots_faced", team_id=m.home)["status"] == "ok" and not engine.compute(conn, {"match_ids": [m.id], "player_id": m.player["id"]})["warnings"]
+
+
+def test_ninguna_metrica_observa_mas_minutos_de_los_que_hay(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    m.tag("pass", at(1, 5), "success")
+    m.review_all()
+    m.review_all(scope="team", team=m.home)
+    for query in ({"player_id": m.player["id"]}, {"team_id": m.home}, {"team_id": m.away}, {}):
+        for v in engine.compute(conn, {"match_ids": [m.id], **query})["metrics"]:
+            c = v["coverage"]
+            assert c["observed_min"] is None or c["observed_min"] <= c["scope_min"] + 1e-6, (query, v["id"], c)
+            assert (c["observed_min"] is None) == (c["ratio"] is None), v["id"]
+    xg = m.ask("xg")
+    assert xg["status"] == "unavailable" and xg["coverage"]["observed_min"] is None and xg["coverage"]["ratio"] is None
 
 
 def test_agregar_dos_partidos_suma_numeradores_y_denominadores(conn, make):

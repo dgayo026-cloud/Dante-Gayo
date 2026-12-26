@@ -4,12 +4,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { api } from '@/api/client'
 import { keys, queryClient, useAction } from '@/api/queries'
-import type { ClipRender, CollectionDetail } from '@/api/types'
+import type { ClipRender, CollectionDetail, Id } from '@/api/types'
 import '@/features/clips/clips.css'
 import { Framing } from '@/features/clips/Framing'
 import { ExportList } from '@/features/clips/ExportList'
 import { AspectField } from '@/features/clips/RenderSettings'
-import { follow, move } from '@/features/clips/reorder'
+import { follow, move, placeAfter } from '@/features/clips/reorder'
 import { SortableList } from '@/features/clips/SortableList'
 import { refreshClips, useExports } from '@/features/clips/useClips'
 import { itemOfClip } from '@/features/evidence/chain'
@@ -17,6 +17,11 @@ import { ChainPlayer, type ChainHandle } from '@/features/evidence/ChainPlayer'
 import { fmtNumber, t, tn } from '@/i18n'
 import { fmtTime } from '@/lib/time'
 import { Button, Check, cx, Empty, ErrorBox, Input, Loading, Modal, Textarea, toast } from '@/ui'
+
+type Items = CollectionDetail['items']
+/** Un gesto sobre un clip de la lista. Se guarda el gesto y no su resultado. */
+interface Change { id: Id; edit: (items: Items) => Items }
+const sign = (items: Items) => JSON.stringify(items.map((i) => [i.id, i.comment]))
 
 export function Component() {
   const { collectionId = '' } = useParams()
@@ -42,10 +47,19 @@ function Collection({ data }: { data: CollectionDetail }) {
   const exports = useExports({ project_id: data.project_id }).data?.filter((e) => e.params.collection_id === data.id) ?? []
 
   const key = keys.collection(data.id), saving = ['coleccion', data.id]
-  const order = useAction((next: CollectionDetail['items']) => api.setCollectionItems(data.id, { items: next.map((i) => ({ clip_id: i.clip.id, comment: i.comment })) }), {
+  /** Lo último que se sabe que hay guardado: sirve para notar que otra pestaña lo ha cambiado. */
+  const stored = useRef(sign(items))
+  useEffect(() => { if (!queryClient.isMutating({ mutationKey: saving })) stored.current = sign(items) })
+  // La API guarda la lista entera. Por eso cada cambio se aplica sobre lo que haya guardado en ese momento: con la lista de esta pestaña se borraría lo añadido en otra.
+  const order = useAction(async ({ id, edit }: Change) => {
+    const now = (await api.collection(data.id)).items
+    if (!now.some((i) => i.id === id)) { toast(t('informes.coleccion_sin_clip'), { tone: 'warn', ms: 6000 }); return }
+    if (sign(now) !== stored.current) toast(t('informes.coleccion_cambiada'), { tone: 'warn', ms: 6000 })
+    stored.current = sign((await api.setCollectionItems(data.id, { items: edit(now).map((i) => ({ clip_id: i.clip.id, comment: i.comment })) })).items)
+  }, {
     // El orden cambia al soltar, sin esperar al servidor; si falla, se recupera el que hay guardado. Varios cambios seguidos se guardan de uno en uno.
     mutationKey: saving, scope: { id: saving.join() },
-    onMutate: async (next) => { await queryClient.cancelQueries({ queryKey: key }); queryClient.setQueryData<CollectionDetail>(key, (old) => old && { ...old, items: next }) },
+    onMutate: async ({ edit }) => { await queryClient.cancelQueries({ queryKey: key }); queryClient.setQueryData<CollectionDetail>(key, (old) => old && { ...old, items: edit(old.items) }) },
     onSettled: () => { if (queryClient.isMutating({ mutationKey: saving }) === 1) refreshClips() },
   })
   const save = useAction((b: { name?: string; description?: string }) => api.updateCollection(data.id, b), { onSuccess: refreshClips })
@@ -66,7 +80,7 @@ function Collection({ data }: { data: CollectionDetail }) {
         <div className="co-body">
           <section aria-label={t('informes.orden')}>
             <p className="small muted">{tn('informes.n_clips', items.length)} · <span className="num">{fmtTime(total)}</span> · {t('informes.orden_ayuda')}</p>
-            <SortableList items={items} label={t('informes.orden')} nameOf={(i) => i.clip.title} onMove={(from, to) => { setIndex(follow(at, from, to)); order.mutate(move(items, from, to)) }}>
+            <SortableList items={items} label={t('informes.orden')} nameOf={(i) => i.clip.title} onMove={(from, to) => { const id = items[from].id, after = move(items, from, to)[to - 1]?.id ?? null; setIndex(follow(at, from, to)); order.mutate({ id, edit: (list) => placeAfter(list, id, after) }) }}>
               {(i, n) => (
                 <div className={cx('co-item', n === at && 'on')}>
                   <button type="button" className="cl-main" aria-current={n === at || undefined} onClick={() => setIndex(n)}>
@@ -74,9 +88,9 @@ function Collection({ data }: { data: CollectionDetail }) {
                     <span className="cl-text"><span className="truncate">{i.clip.title}</span><span className="xs muted truncate">{i.clip.match_title}</span></span>
                     <span className="num xs muted">{t('comun.segundos', { n: fmtNumber(i.clip.t_end - i.clip.t_start, 0) })}</span>
                   </button>
-                  <CommentField value={i.comment} name={i.clip.title} onSave={(comment) => order.mutate(items.map((x) => (x.id === i.id ? { ...x, comment } : x)))} />
+                  <CommentField value={i.comment} name={i.clip.title} onSave={(comment) => order.mutate({ id: i.id, edit: (list) => list.map((x) => (x.id === i.id ? { ...x, comment } : x)) })} />
                   <Link className="btn sm ghost icon" to={`/partido/${i.clip.match_id}/clips?clip=${i.clip.id}`} aria-label={t('informes.editar_clip', { x: i.clip.title })} title={t('informes.ajustar_clip')}><SquarePen size={15} /></Link>
-                  <Button size="sm" variant="ghost" icon={<Trash2 size={15} />} aria-label={t('informes.sacar', { x: i.clip.title })} title={t('informes.sacar_titulo')} onClick={() => order.mutate(items.filter((x) => x.id !== i.id))} />
+                  <Button size="sm" variant="ghost" icon={<Trash2 size={15} />} aria-label={t('informes.sacar', { x: i.clip.title })} title={t('informes.sacar_titulo')} onClick={() => order.mutate({ id: i.id, edit: (list) => list.filter((x) => x.id !== i.id) })} />
                 </div>
               )}
             </SortableList>

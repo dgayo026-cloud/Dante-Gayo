@@ -21,7 +21,10 @@ def original_frame(src: Path, info: dict[str, Any], times: np.ndarray, t: float,
     """El fotograma del ORIGINAL que se ve en `t`, derecho, en JPEG. Sin `width`, a resolución completa."""
     k = index.frame_at(times, t)
     seek: list[str] = []
-    if k > 0:
+    exact: list[str] = []
+    if info["probe"]["container"] == "mpegts":      # su búsqueda es aproximada: se empieza antes y se elige el fotograma por su PTS
+        seek, exact = ["-copyts", *index.seek_before(src, info, float(times[k]), 0.0)], [f"trim=start_pts={index.to_pts(float(times[k]), info)}"]
+    elif k > 0:
         # Buscar entre el fotograma anterior y el pedido deja fuera cualquier duda de redondeo.
         middle = float(times[k - 1] + times[k]) / 2 + info["start_pts"] * info["time_base_num"] / info["time_base_den"]
         seek = ["-ss", f"{max(0.0, middle - info['probe']['container_start_s']):.6f}"]
@@ -31,7 +34,7 @@ def original_frame(src: Path, info: dict[str, Any], times: np.ndarray, t: float,
     return ffmpeg.capture([
         *ffmpeg.source(src, *seek), "-map", f"0:{info['probe']['stream']}", "-frames:v", "1",
         # JPEG se lee siempre con la matriz BT.601 y rango completo.
-        "-vf", ",".join([*picture_filters(info, w, h), "scale=out_color_matrix=bt601:out_range=pc", "format=yuvj444p"]),
+        "-vf", ",".join([*exact, *picture_filters(info, w, h), "scale=out_color_matrix=bt601:out_range=pc", "format=yuvj444p"]),
         "-c:v", "mjpeg", "-q:v", "2", "-f", "image2pipe", "pipe:1"])
 
 

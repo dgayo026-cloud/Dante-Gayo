@@ -8,17 +8,21 @@ import { AnnotationBar, TextPrompt } from '@/features/annotations/AnnotationBar'
 import { AnnotationLayer } from '@/features/annotations/AnnotationLayer'
 import type { Geometry } from '@/features/annotations/geometry'
 import { useAnnotations, useDrawnPauses } from '@/features/annotations/useAnnotations'
+import { useProposals } from '@/features/jobs/Proposals'
+import { isActive } from '@/features/jobs/useJobs'
 import { labelAt, mapTime } from '@/features/player/matchClock'
 import { TimeSource, useAtTime } from '@/features/player/timeSource'
 import { ClockReadout, runVideoShortcut, Transport, useFullscreen } from '@/features/player/Transport'
 import { VideoPlayer, type PlayerHandle } from '@/features/player/VideoPlayer'
 import { fmtNumber, t, tn } from '@/i18n'
+import { readSession, writeSession } from '@/lib/session'
 import { fmtTime } from '@/lib/time'
 import { Button, cx, Select, Status, toast, toastError } from '@/ui'
 import { ClipsPanel } from './ClipsPanel'
 import { EditorProvider, useEditor, type EditorContextValue } from './context'
+import { ControlDialog } from './ControlDialog'
 import { CoverageDialog, useCoverageText } from './CoverageDialog'
-import { refreshSoon, saveEvent, stepHistory } from './edits'
+import { refreshSoon, saveEvent, toastUndo } from './edits'
 import { RangeLabel } from './EventForm'
 import { EventsPanel } from './EventsPanel'
 import { canPointAgain, gapReason } from './gaps'
@@ -26,14 +30,16 @@ import { IdentityCard, VideoSurface, type Picked } from './IdentityTool'
 import { followAt, trackUnder, type LayerData } from './layers'
 import { LayersMenu } from './LayersMenu'
 import { locateTarget } from './locate'
+import { AskLoose, looseEvents } from './LooseEvents'
 import { NotesPanel } from './NotesPanel'
 import { Palette, type PaletteItem } from './Palette'
-import { personLabel, usePeople } from './people'
+import { personLabel, sideLabel, sidesOf, usePeople } from './people'
 import { usePrefs } from './prefs'
 import { makeKeyOf, RefineBar, TypeBar } from './QuickBar'
+import { SequenceDialog, useSequences } from './SequenceDialog'
 import { ShortcutGuide } from './ShortcutGuide'
 import type { TimeRange } from './tagging'
-import { Timeline, type TimelineHandle } from './Timeline'
+import { Timeline, type TimelineHandle, type TimelineItem } from './Timeline'
 import { neighbour } from './timelineView'
 import { TracksPanel } from './TracksPanel'
 import { useBindings, releasePointerFocus, useShortcuts } from './useShortcuts'
@@ -43,25 +49,34 @@ import { useTrackWindows } from './useTrackWindows'
 import { readTarget, useUrlState } from './useUrlState'
 import { VideoLayers } from './VideoLayers'
 import { perMinute, useWorkMeter } from './workMeter'
-import type { EditorTarget } from './openInEditor'
+import { hasTarget, type EditorTarget } from './openInEditor'
 
 type Tab = 'eventos' | 'pistas' | 'notas' | 'clips'
 type Dialog = 'guide' | 'types' | 'players' | 'commands' | 'coverage' | null
 
 export function Workspace({ match, tax, events }: { match: MatchDetail; tax: TaxonomyDef; events: MatchEvent[] }) {
   const people = usePeople(match)
-  const initial = useMemo(() => locateTarget(match, events, readTarget(new URLSearchParams(window.location.search))), []) // eslint-disable-line react-hooks/exhaustive-deps
+  const placeKey = `editor.${match.id}`
+  const initial = useMemo(() => {
+    const asked = readTarget(new URLSearchParams(window.location.search))
+    return locateTarget(match, events, hasTarget(asked) ? asked : { ...readSession<EditorTarget>(placeKey), ...(asked.jugador && { jugador: asked.jugador }) })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const time = useMemo(() => { const s = new TimeSource(); s.t = initial.t; return s }, [initial])
   const player = useRef<PlayerHandle>(null), timeline = useRef<TimelineHandle>(null), stage = useRef<HTMLDivElement>(null)
 
   const [start, setStart] = useState({ assetId: initial.assetId, t: initial.t })
   const [selectedId, setSelectedId] = useState<Id | null>(initial.eventId)
   const [playerId, setPlayerId] = useState<Id | null>(initial.playerId ?? match.main_player_id)
-  const previousPlayer = useRef<Id | null>(null)
+  const [teamId, setTeamId] = useState<Id | null>(null)          // equipo de las jugadas sin jugador
+  const previous = useRef<{ player: Id | null; team: Id | null }>({ player: null, team: null })
+  const [askLoose, setAskLoose] = useState(false)
   const [range, setRange] = useState<TimeRange | null>(null)
   const [loop, setLoop] = useState(false), [rate, setRate] = useState(1)
   const [tab, setTab] = useState<Tab>('eventos')
   const [dialog, setDialog] = useState<Dialog>(null)
+  // Balón o secuencia abiertos: uno tocado en la cronología, o uno nuevo con el rango marcado (sin `id`).
+  const [item, setItem] = useState<{ kind: TimelineItem['kind']; id: Id | null } | null>(null)
+  const sequences = useSequences(match.id)
   const [pointing, setPointing] = useState(false), [picked, setPicked] = useState<Picked | null>(null)
   const [drawing, setDrawing] = useState(false), [textAt, setTextAt] = useState<Geometry | null>(null)
   const { muted, showPanel, showTypes, layers, set: setPrefs } = usePrefs()
@@ -70,7 +85,7 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
   const asset = match.assets.find((a) => a.id === start.assetId) ?? match.assets[0]
   const ownTeamId = match.own_side === 'away' ? match.away_team_id : match.home_team_id
   const selected = events.find((e) => e.id === selectedId) ?? null
-  const person = people.find((p) => p.id === playerId) ?? null
+  const person = people.find((p) => p.id === playerId) ?? null, sides = sidesOf(match)
   const placed = useCallback((e: MatchEvent, at = e.t) => mapTime(match.assets, e.asset_id, asset.id, at), [match.assets, asset.id])
 
   const switchTo = useCallback((assetId: Id, t: number) => { setPicked(null); time.set(t); setStart({ assetId, t }) }, [time])
@@ -80,8 +95,13 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
     else if (assetId) switchTo(assetId, t)
   }, [asset.id, match.assets, switchTo])
 
+  const here = (): EditorTarget => ({ asset: match.assets.length > 1 ? asset.id : null, t: time.t, evento: selectedId, jugador: playerId === match.main_player_id ? null : playerId })
+  // Al salir se apunta dónde se estaba, aunque el vídeo siguiera en marcha: al volver por la pestaña se retoma ahí.
+  const leaving = useRef(here)
+  leaving.current = here
+  useEffect(() => () => writeSession(placeKey, leaving.current()), [placeKey])
   const markUrl = useUrlState(
-    () => ({ asset: match.assets.length > 1 ? asset.id : null, t: time.t, evento: selectedId, jugador: playerId === match.main_player_id ? null : playerId }),
+    here,
     (target: EditorTarget) => {
       const to = locateTarget(match, events, { ...target, asset: target.asset ?? asset.id })
       setSelectedId(to.eventId); if (to.playerId) setPlayerId(to.playerId)
@@ -97,7 +117,12 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
     }
     markUrl()
   }, [events, goTo, markUrl])
-  const choosePlayer = useCallback((id: Id | null) => setPlayerId((old) => { if (old !== id) previousPlayer.current = old; return id }), [])
+  const choosePlayer = (id: Id | null, team: Id | null = null) => {
+    if (id !== playerId || team !== teamId) previous.current = { player: playerId, team: teamId }
+    // Solo se pregunta al pasar de «nadie» a alguien: cambiar de un jugador a otro no dice nada de las sueltas.
+    if (id && !playerId && looseEvents(events).length) setAskLoose(true)
+    setPlayerId(id); setTeamId(id ? null : team)
+  }
   useEffect(() => { markUrl() }, [playerId, asset.id, markUrl])
 
   const isPlaying = useCallback(() => time.playing, [time])
@@ -116,7 +141,7 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
 
   // ── Etiquetar ──
   const tag = (type: EventTypeDef, preset?: PresetDef) => {
-    tagging.create(type, { t: time.t, assetId: asset.id, playerId, range }, preset)
+    tagging.create(type, { t: time.t, assetId: asset.id, playerId, teamId, range }, preset)
     if (range && type.kind === 'episode') setRange(null)
   }
   const usePreset = (p: PresetDef) => { const type = tax.types.find((x) => x.id === p.type); if (type) tag(type, p) }
@@ -124,7 +149,7 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
     try {
       await api.deleteEvent(e.id)
       setSelectedId((id) => (id === e.id ? null : id)); refreshSoon(match.id, 0)
-      toast(t('editor.borrado', { x: `${e.type_label} ${e.clock.label}` }), { action: { label: t('comun.deshacer'), run: () => void stepHistory(match.id, 'undo') } })
+      void toastUndo(match.id, t('editor.borrado', { x: `${e.type_label} ${e.clock.label}` }))
     } catch (err) { toastError(err) }
   }, [match.id])
 
@@ -148,7 +173,7 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
     onSuccess: () => { refresh(['clips']); refreshMatch(match.id); toast(t('editor.clip_creado')); setTab('clips'); setPrefs({ showPanel: true }) },
   })
   const exclude = useAction(() => api.createSegment(match.id, { asset_id: asset.id, kind: 'excluded', t_start: range!.start, t_end: range!.end }), {
-    onSuccess: () => { refreshMatch(match.id); setRange(null); toast(t('editor.rango_excluido'), { action: { label: t('comun.deshacer'), run: () => void stepHistory(match.id, 'undo') } }) },
+    onSuccess: () => { refreshMatch(match.id); setRange(null); void toastUndo(match.id, t('editor.rango_excluido')) },
   })
 
   // ── Señalar jugadores ──
@@ -192,7 +217,7 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
       case 'zoom.menos': timeline.current?.zoom(1 / 1.6); break
       case 'zoom.todo': timeline.current?.fit(); break
       case 'jugador.elegir': setDialog('players'); break
-      case 'jugador.anterior': choosePlayer(previousPlayer.current); break
+      case 'jugador.anterior': choosePlayer(previous.current.player, previous.current.team); break
       case 'jugador.senalar': if (pointing) setPointing(false); else startPointing(); break
       case 'general.deshacer': void tagging.travel('undo'); break
       case 'general.rehacer': void tagging.travel('redo'); break
@@ -203,6 +228,7 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
     return true
   }
   useShortcuts(bindings, run)
+  const proposals = useProposals(match, asset.id)
 
   const typeItems = (): PaletteItem[] => [
     ...tax.types.map((x): PaletteItem => ({ id: `tipo.${x.id}`, label: x.label, group: tax.families.find((f) => f.id === x.family)?.label ?? x.family, key: keyOf(`tipo.${x.id}`), run: () => tag(x) })),
@@ -210,9 +236,13 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
   ]
   const playerItems = (): PaletteItem[] => [
     ...people.map((p): PaletteItem => ({ id: p.id, label: personLabel(p), hint: match.teams.find((x) => x.id === p.teamId)?.name, group: match.teams.find((x) => x.id === p.teamId)?.name ?? t('editor.no_apuntados'), run: () => choosePlayer(p.id) })),
-    { id: 'nadie', label: t('editor.sin_jugador'), group: '', run: () => choosePlayer(null) },
+    ...sides.map((s): PaletteItem => ({ id: `equipo.${s.id}`, label: sideLabel(s), hint: s.name, group: s.name, run: () => choosePlayer(null, s.id) })),
+    { id: 'nadie', label: t(sides.length ? 'editor.sin_jugador_ni_equipo' : 'editor.sin_jugador'), group: '', run: () => choosePlayer(null) },
   ]
-  const commandItems = (): PaletteItem[] => bindings.defs.filter((d) => !/^(tipo|preset|matiz|zoom)\./.test(d.id) && d.id !== 'general.ordenes').map((d): PaletteItem => ({ id: d.id, label: d.label, group: t(`editor.grupo_${d.group}`), key: keyOf(d.id), run: () => run(d.id) }))
+  const commandItems = (): PaletteItem[] => [
+    ...bindings.defs.filter((d) => !/^(tipo|preset|matiz|zoom)\./.test(d.id) && d.id !== 'general.ordenes').map((d): PaletteItem => ({ id: d.id, label: d.label, group: t(`editor.grupo_${d.group}`), key: keyOf(d.id), run: () => run(d.id) })),
+    ...(proposals.tracked.length && !(proposals.job && isActive(proposals.job)) ? [{ id: 'proponer', label: t('biblioteca.proponer'), group: t('editor.analisis'), run: () => proposals.start.mutate() }] : []),
+  ]
 
   const scene = useMemo(() => ({ data: tracking.data, layers, playerId, ownTeamId, labels: { proposed: t('editor.capa_propuesta') } }), [tracking.data, layers, playerId, ownTeamId])
   const speed = perMinute(meter.work)
@@ -236,10 +266,10 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
             <div className="ed-over">
               {pointing && !picked && <div className="ed-banner"><Crosshair size={16} aria-hidden /><span>{t('editor.senalar_ayuda')}</span><Button size="sm" onClick={() => setPointing(false)}>{t('comun.cancelar')}</Button></div>}
               {pauses.holding && <div className="ed-banner"><Status tone="info">{t('editor.pausa_dibujada', { n: fmtNumber(pauses.holding.geometry.hold_s ?? 2, 1) })}</Status><Button size="sm" onClick={() => { pauses.release(); player.current?.play() }}>{t('comun.continuar')}</Button></div>}
-              {!pointing && !picked && layers.marker.on && playerId && <FollowNotice time={time} data={tracking.data} playerId={playerId} name={person?.name ?? ''} onPoint={startPointing} />}
+              {!pointing && !picked && !drawing && layers.marker.on && playerId && <FollowNotice time={time} data={tracking.data} playerId={playerId} name={person?.name ?? ''} onPoint={startPointing} />}
             </div>
-            {drawing && <div className="ed-draw"><AnnotationBar state={annotations} time={time} onUse={() => player.current?.pause()} onClose={() => setDrawing(false)} /></div>}
           </div>
+          {drawing && <div className="ed-draw"><div><AnnotationBar state={annotations} time={time} onUse={() => player.current?.pause()} onClose={() => setDrawing(false)} /></div></div>}
           <Transport player={player} time={time} rate={rate} onRate={setRate} muted={muted} onMuted={(m) => setPrefs({ muted: m })} loop={loop} onLoop={toggleLoop} loopLabel={t(range ? 'editor.bucle_rango' : 'editor.bucle_evento')}
             onPrev={() => jump(-1)} onNext={() => jump(1)} fullscreen={fullscreen} keyOf={keyOf} clock={<ClockReadout time={time} match={match} assetId={asset.id} />}>
             {match.assets.length > 1 && (
@@ -253,7 +283,7 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
             <Button variant="ghost" aria-label={t('editor.at_guia')} title={`${t('editor.at_guia')} (${keyOf('general.guia')})`} icon={<Keyboard size={18} />} onClick={() => setDialog('guide')} />
             <Button variant="ghost" className="ed-panel-toggle" aria-label={t(showPanel ? 'editor.ocultar_panel' : 'editor.mostrar_panel')} icon={showPanel ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />} onClick={() => setPrefs({ showPanel: !showPanel })} />
           </Transport>
-          <TypeBar tax={tax} keyOf={keyOf} player={person} onPlayer={() => setDialog('players')} onType={(x) => tag(x)} onPreset={usePreset} onSearch={() => setDialog('types')} open={showTypes} onToggle={() => setPrefs({ showTypes: !showTypes })} />
+          <TypeBar tax={tax} keyOf={keyOf} player={person} side={sides.find((s) => s.id === teamId) ?? null} onPlayer={() => setDialog('players')} onType={(x) => tag(x)} onPreset={usePreset} onSearch={() => setDialog('types')} open={showTypes} onToggle={() => setPrefs({ showTypes: !showTypes })} />
           <RefineBar last={tagging.last} clock={tagging.last ? labelAt(match, tagging.last.assetId, tagging.last.t) : ''} keyOf={keyOf} onAnswer={tagging.answer} onSkip={tagging.skip} onStep={tagging.goStep} onUndo={() => void tagging.travel('undo')} onOpen={() => run('evento.ficha')} />
         </div>
 
@@ -262,7 +292,7 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
             {(['eventos', 'pistas', 'notas', 'clips'] as const).map((x) => <button key={x} type="button" role="tab" aria-selected={tab === x} onClick={() => setTab(x)}>{t(`editor.pestana_${x}`)}</button>)}
           </div>
           <div className="ed-panel-body" role="tabpanel">
-            {tab === 'eventos' && <EventsPanel selected={selected} onDelete={(e) => void remove(e)} />}
+            {tab === 'eventos' && <EventsPanel selected={selected} createdId={tagging.last?.id ?? null} onDelete={(e) => void remove(e)} />}
             {tab === 'pistas' && <TracksPanel onPoint={startPointing} />}
             {tab === 'notas' && <NotesPanel annotations={annotations} onDraw={() => setDrawing(true)} />}
             {tab === 'clips' && <ClipsPanel onCreate={() => createClip.mutate()} onPlay={(c) => { goTo(c.t_start, c.asset_id); if (c.asset_id === asset.id) { setRange({ start: c.t_start, end: c.t_end }); setLoop(true); player.current?.play() } }} />}
@@ -275,13 +305,15 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
         </aside>
 
         <TimelineDock match={match} tax={tax} events={events} playerId={playerId} ownTeamId={ownTeamId} handle={timeline} selectedId={selectedId}
-          onRange={setRange} onSeek={(at) => { pauses.release(); player.current?.seek(at) }} onSelect={(id) => select(id)}
+          onRange={setRange} onSeek={(at) => { pauses.release(); player.current?.seek(at) }} onSelect={(id) => select(id)} onItem={setItem}
           onClipEdges={(id, clip) => { const e = events.find((x) => x.id === id), at = e && placed(e); if (e && at !== null && at !== undefined) void saveEvent(match.id, id, { clip_start: Math.max(0, clip.start + e.t - at), clip_end: clip.end + e.t - at }) }}
           toolbar={range ? (
             <>
               <RangeLabel start={range.start} end={range.end} />
               <Button size="sm" pressed={loop} onClick={toggleLoop}>{t('editor.repetir')}</Button>
               <Button size="sm" busy={createClip.isPending} onClick={() => createClip.mutate()}>{t('editor.crear_clip')}</Button>
+              <Button size="sm" onClick={() => setItem({ kind: 'sequence', id: null })}>{t('editor.sec_crear')}</Button>
+              <Button size="sm" onClick={() => setItem({ kind: 'control', id: null })}>{t('editor.balon_marcar')}</Button>
               <Button size="sm" onClick={() => setDialog('coverage')}>{t('editor.marcar_revisado')}</Button>
               <Button size="sm" busy={exclude.isPending} title={t('editor.excluir_ayuda')} onClick={() => exclude.mutate()}>{t('editor.excluir_rango')}</Button>
               <Button size="sm" variant="ghost" onClick={() => { setRange(null); setLoop(false) }}>{t('editor.at_rango_quitar')}</Button>
@@ -293,6 +325,9 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
         {dialog === 'players' && <Palette title={t('editor.at_jugador_elegir')} items={playerItems()} onClose={() => setDialog(null)} />}
         {dialog === 'commands' && <Palette title={t('editor.at_ordenes')} items={commandItems()} onClose={() => setDialog(null)} />}
         {dialog === 'coverage' && <CoverageDialog onClose={() => setDialog(null)} />}
+        {item?.kind === 'control' && <ControlDialog id={item.id} onClose={() => setItem(null)} />}
+        {item?.kind === 'sequence' && (!item.id || sequences.some((s) => s.id === item.id)) && <SequenceDialog sequence={sequences.find((s) => s.id === item.id)} onClose={() => setItem(null)} />}
+        {askLoose && person && <AskLoose matchId={match.id} events={looseEvents(events)} player={person} onClose={() => setAskLoose(false)} />}
         <TextPrompt at={textAt} state={annotations} onClose={() => setTextAt(null)} />
       </div>
     </EditorProvider>
@@ -302,7 +337,7 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
 /** Aparte porque necesita el contexto, y para no recalcular la cronología con cada cambio del panel. */
 function TimelineDock({ match, tax, events, playerId, ownTeamId, handle, ...rest }: {
   match: MatchDetail; tax: TaxonomyDef; events: MatchEvent[]; playerId: Id | null; ownTeamId: Id | null; handle: RefObject<TimelineHandle | null>; selectedId: Id | null
-  onRange: (r: TimeRange | null) => void; onSeek: (t: number) => void; onSelect: (id: Id) => void; onClipEdges: (id: Id, clip: TimeRange) => void; toolbar: ReactNode
+  onRange: (r: TimeRange | null) => void; onSeek: (t: number) => void; onSelect: (id: Id) => void; onItem: (item: TimelineItem) => void; onClipEdges: (id: Id, clip: TimeRange) => void; toolbar: ReactNode
 }) {
   const { asset, time, range } = useEditor()
   const model = useTimelineModel(match, asset, tax, events, playerId, ownTeamId, useCoverageText())

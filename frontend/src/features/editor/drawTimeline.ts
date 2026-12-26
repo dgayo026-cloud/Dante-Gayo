@@ -7,7 +7,8 @@ export interface TimelineModel {
   duration: number
   segments: (Span & { kind: SegmentKind; label: string })[]
   coverage: (Span & { label: string })[]
-  control: (Span & { who: 'own' | 'rival' | 'contested' | 'out' | 'unknown'; proposed: boolean })[]
+  control: (Span & { id: string; who: 'own' | 'rival' | 'contested' | 'out' | 'unknown'; proposed: boolean })[]
+  sequences: (Span & { id: string; who: 'own' | 'rival' | 'unknown'; label: string })[]
   presence: (Span & { proposed: boolean })[]
   gaps: (Span & { reason: string })[]
   hasPresence: boolean
@@ -17,9 +18,9 @@ export interface TimelineModel {
   /** Desfase para que las marcas caigan en minutos redondos del reloj de partido. */
   tickOffset: (t: number) => number
 }
-export interface Band { id: 'ruler' | 'film' | 'parts' | 'reviewed' | 'control' | 'presence' | `row:${string}`; label: string; top: number; height: number }
+export interface Band { id: 'ruler' | 'film' | 'parts' | 'reviewed' | 'control' | 'sequences' | 'presence' | `row:${string}`; label: string; top: number; height: number }
 
-export function bandsOf(m: TimelineModel, labels: Record<'parts' | 'reviewed' | 'control' | 'presence' | 'events', string>): Band[] {
+export function bandsOf(m: TimelineModel, labels: Record<'parts' | 'reviewed' | 'control' | 'sequences' | 'presence' | 'events', string>): Band[] {
   const out: Band[] = []
   let top = 0
   const add = (id: Band['id'], label: string, height: number, gap = 3) => { out.push({ id, label, top, height }); top += height + gap }
@@ -28,6 +29,7 @@ export function bandsOf(m: TimelineModel, labels: Record<'parts' | 'reviewed' | 
   add('parts', labels.parts, 15)
   add('reviewed', labels.reviewed, 11)
   if (m.control.length) add('control', labels.control, 11)
+  if (m.sequences.length) add('sequences', labels.sequences, 15)
   if (m.hasPresence) add('presence', labels.presence, 11)
   if (!m.rows.length) add('row:', labels.events, 17)
   for (const r of m.rows) add(`row:${r.family}`, r.label, 17)
@@ -71,16 +73,23 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, W: number, H: number
       case 'ruler': {
         const step = tickStep(p.view, W)
         ctx.font = `500 11px ${c.font}`
-        let lastX = -Infinity
+        // Donde no caben dos marcas manda la del reloj de partido: «vídeo 00:00» no debe tapar el saque.
+        const ticks: { x: number; label: string; inPlay: boolean }[] = []
         for (let t = Math.floor(p.view.start / step) * step - step; t <= end + step; t += step) {
-          const offset = m.tickOffset(t), at = t + offset % step
-          const x = X(at)
-          if (m.tickOffset(at) !== offset || at < 0 || at > m.duration || x < -40 || x > W || x - lastX < 60) continue
-          const { label, inPlay } = m.clockLabel(at)
+          // El desfase del paso siguiente también cuenta: si una parte empieza entre dos marcas, su 00:00 es de los dos.
+          const at = [...new Set([m.tickOffset(t), m.tickOffset(t + step)])].map((o) => ({ o, at: t + o % step })).filter((k) => m.tickOffset(k.at) === k.o).map((k) => k.at).sort((x, y) => x - y)
+          for (const k of at) {
+            const x = X(k), last = ticks.at(-1)
+            if (k < 0 || k > m.duration || x < -40 || x > W) continue
+            const tick = { x, ...m.clockLabel(k) }
+            if (!last || x - last.x >= 60) ticks.push(tick)
+            else if (tick.inPlay && !last.inPlay) ticks[ticks.length - 1] = tick
+          }
+        }
+        for (const { x, label, inPlay } of ticks) {
           ctx.fillStyle = c.strong; ctx.fillRect(Math.round(x), y + h - 6, 1, 6)
           ctx.fillStyle = inPlay ? c.ink2 : c.ink3
-          ctx.fillText(label, x + 4, y + h / 2)
-          lastX = x
+          ctx.fillText(label, x + 8, y + h / 2)     // deja sitio al triángulo del cabezal
         }
         ctx.fillStyle = c.line; ctx.fillRect(0, y + h - 1, W, 1)
         break
@@ -121,6 +130,15 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, W: number, H: number
           const r = box(s, y + 2, h - 4)
           if (s.who === 'own' || s.who === 'rival') { ctx.globalAlpha = s.proposed ? 0.45 : 1; ctx.fillStyle = c[s.who]; ctx.fillRect(...r); ctx.globalAlpha = 1 } else if (s.who === 'contested') hatch(ctx, ...r, c.ink2)
           else { ctx.fillStyle = c.line; ctx.fillRect(...r) }
+        }
+        break
+      case 'sequences':
+        ctx.font = `600 11px ${c.font}`
+        for (const s of seen(m.sequences)) {
+          const r = box(s, y + 1, h - 2, 3), left = Math.max(0, r[0]) + 5
+          ctx.fillStyle = c.panel3; ctx.fillRect(...r)
+          ctx.fillStyle = s.who === 'unknown' ? c.ink3 : c[s.who]; ctx.fillRect(r[0], r[1], 3, r[3])
+          if (ctx.measureText(s.label).width < r[0] + r[2] - left - 3) { ctx.fillStyle = c.ink; ctx.fillText(s.label, left, y + h / 2 + 0.5) }
         }
         break
       case 'presence':

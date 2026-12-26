@@ -21,6 +21,7 @@ import { useBindings, releasePointerFocus, useShortcuts } from '@/features/edito
 import { useTrackWindows } from '@/features/editor/useTrackWindows'
 import { VirtualList } from '@/features/editor/VirtualList'
 import { fmtNumber, t, tn } from '@/i18n'
+import { usePlace } from '@/lib/session'
 import { Button, cx, ErrorBox, Kbd, Loading, Select, Status, toast, toastError } from '@/ui'
 import { ACTIONS, countByKind, doneText, isIdentity, level, loopOf, nextAfter, queueOf, type Order } from './review'
 import './review.css'
@@ -35,7 +36,8 @@ export function ReviewDesk({ match, tax, items, itemsKey, deferred, onDeferred }
   const [order, setOrder] = useState<Order>('priority'), [kind, setKind] = useState<ReviewItemKind | ''>('')
   const queue = useMemo(() => queueOf(match, items, order, kind), [match, items, order, kind])
   const counts = useMemo(() => countByKind(items), [items])
-  const [currentId, setCurrentId] = useState<Id | null>(null)
+  const [{ asunto: currentId }, setPlace] = usePlace(`revision.${match.id}`, ['asunto'])
+  const setCurrentId = useCallback((asunto: Id | null) => setPlace({ asunto }), [setPlace])
   const item = queue.find((i) => i.id === currentId) ?? queue[0] ?? null
   const [correcting, setCorrecting] = useState(false), [pointing, setPointing] = useState(false), [guide, setGuide] = useState(false)
   const [active, setActive] = useState(0), [keep, setKeep] = useState<Id | null>(null)
@@ -65,7 +67,7 @@ export function ReviewDesk({ match, tax, items, itemsKey, deferred, onDeferred }
       done.current = done.current.filter((x) => x !== id)
       setResolved(done.current.length); setCurrentId(id); toast(t('editor.rv_reabierto'))
     } catch (e) { toastError(e) } finally { refreshMatch(match.id) }
-  }, [match.id])
+  }, [match.id, setCurrentId])
   const resolve = useAction(({ target, body }: { target: ReviewItem; body: Resolution }) => api.resolveReview(target.id, body), {
     // Se pasa al siguiente sin esperar al servidor. Si falla, el asunto vuelve a su sitio.
     onMutate: ({ target }) => { setCurrentId(nextAfter(queue, target.id)); queryClient.setQueryData<ReviewItem[]>(itemsKey, (d) => d?.filter((i) => i.id !== target.id)) },
