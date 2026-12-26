@@ -96,7 +96,7 @@ def test_el_balon_es_blanco_redondo_y_no_un_punto_del_campo_ni_una_media():
 @pytest.mark.lento
 def test_sobre_video_sintetico_encuentra_a_casi_todos(synth_dir):
     from entrelineas.bench import vision_eval
-    row = vision_eval.evaluate(short("fijo", 4.0), "basico", folder=synth_dir)[-1]
+    row = vision_eval.evaluate(short("fijo", 4.0), "basico", ("dos_etapas",), folder=synth_dir)[0]
     assert row["prec_personas"] > .85 and row["sens_jugador"] > .8
     assert row["idf1"] > .75 and row["equipo_acierto"] == 1.0
 

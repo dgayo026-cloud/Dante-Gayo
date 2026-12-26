@@ -106,7 +106,7 @@ DEFAULTS: dict[str, CriteriaDef] = {
     "control_speed": _d("Velocidad relativa de control", "alturas/s", VISION, 2.2, "Por encima, el balón pasa cerca del jugador pero no lo controla. 2,2 alturas por segundo son unos 4 m/s.", 0.5, 8),
     "control_min_s": _d("Duración mínima de control", "s", VISION, 0.35, "Menos tiempo se considera un toque: no cambia la posesión.", 0.1, 2),
     "contested_margin": _d("Margen de balón disputado", "× altura del jugador", VISION, 0.15, "Si un rival está casi igual de cerca del balón, el estado es disputado.", 0.0, 0.6),
-    "ball_max_gap_s": _d("Hueco máximo del balón", "s", VISION, 0.5, "Si el balón deja de verse durante más tiempo, no se propone nada a través de ese hueco.", 0.1, 2),
+    "ball_max_gap_s": _d("Hueco máximo del balón", "s", VISION, 2.0, "Si el balón deja de verse durante más tiempo, no se propone nada a través de ese hueco. Con menos segundos salen menos propuestas y algo más seguras.", 0.1, 4),
     "proposal_tolerance_s": _d("Tolerancia para no repetir una jugada", "s", VISION, 1.0, "Una propuesta más cercana que esto a un evento del mismo tipo ya revisado no se vuelve a proponer.", 0.2, 5),
 }
 

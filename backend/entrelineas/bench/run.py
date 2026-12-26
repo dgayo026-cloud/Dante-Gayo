@@ -193,19 +193,22 @@ def calibracion(quick: bool) -> dict[str, Any]:
 
 
 def eventos(quick: bool) -> dict[str, Any]:
-    """Propuestas automáticas frente a los eventos verdaderos, con el detector básico y con pistas perfectas."""
-    from ..vision import proposals
+    """Propuestas automáticas frente a los eventos verdaderos: con pistas perfectas y con cada detector ligero que se pueda usar."""
+    from ..vision import profiles, proposals
     rows = []
+    entries = {"pistas perfectas": None, "detector básico": "basico"}
+    if not quick and any(p["id"] == "rapido" and p["available"] for p in profiles.available()):
+        entries["detector rápido"] = "rapido"
     for sid in (["fijo", "paneo"] if quick else ["fijo", "paneo", "movil", "lejano", "noche", "sin_balon", "reservado", "reservado_fijo"]):
         sc = short(sid, 14.0) if quick else SCENARIOS[sid]
         clip = build(sc, SYNTH)
-        for source in ("pistas perfectas", "detector básico"):
+        for source, profile in entries.items():
             lab = Lab()
             try:
                 got = lab.match(clip, title=sid)
                 t0 = time.perf_counter()
-                if source == "detector básico":
-                    core.enqueue(lab.conn, "tracking", {"asset_id": got["asset"]["id"], "profile": "basico"}, match_id=got["match"]["id"], asset_id=got["asset"]["id"])
+                if profile:
+                    core.enqueue(lab.conn, "tracking", {"asset_id": got["asset"]["id"], "profile": profile}, match_id=got["match"]["id"], asset_id=got["asset"]["id"])
                 else:
                     seed_truth_tracks(lab, got, clip)
                 core.enqueue(lab.conn, "proposals", {"asset_id": got["asset"]["id"]}, match_id=got["match"]["id"], asset_id=got["asset"]["id"])
@@ -305,7 +308,7 @@ NOTES = {
     "sincronia": "Cada vídeo lleva el número de fotograma dibujado; se lee en la copia de reproducción y en cada clip exportado. Debe haber cero fotogramas cambiados.",
     "calibracion": "Error en metros de los pies proyectados al campo, según lo lejos que esté el instante del fotograma calibrado. Las referencias se marcan con la precisión de la simulación, no a mano.",
     "seguimiento": "Detección y seguimiento frente a la verdad de la simulación. IDF1 mide si cada persona conserva su identidad.",
-    "eventos": "Propuestas automáticas frente a los eventos verdaderos. «Pistas perfectas» aísla el razonamiento; «detector básico» es lo que saldría sin corregir nada.",
+    "eventos": "Propuestas automáticas frente a los eventos verdaderos. «Pistas perfectas» aísla el razonamiento; los detectores, lo que saldría sin corregir nada. El Rápido solo se mide con sus pesos descargados.",
     "recursos": "Segundos de cálculo por minuto de vídeo de 1280×720 en este equipo, sin otra carga a propósito.",
 }
 

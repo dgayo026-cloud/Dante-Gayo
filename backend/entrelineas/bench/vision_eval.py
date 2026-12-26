@@ -118,7 +118,7 @@ def score_tracks(clip: SynthClip, times: np.ndarray, people: list[TrackResult], 
     rows = np.concatenate([_boxes(p.samples) for p in people]) if people else np.zeros((0, 4))
     n_ids = 2 * clip.n + 1
     overlap = np.zeros((n_ids, len(people)), int)
-    n_truth = n_pred = covered = switches = breaks = 0
+    n_truth = n_pred = covered = switches = crossed = breaks = 0
     last: dict[int, int] = {}                 # persona -> última pista que la siguió
     owner: dict[int, int] = {}                # pista -> última persona a la que siguió
     for i, t in enumerate(times):
@@ -149,11 +149,14 @@ def score_tracks(clip: SynthClip, times: np.ndarray, people: list[TrackResult], 
                 breaks += 1
             if owner.get(track, person) != person:
                 switches += 1                 # la pista ha saltado a otra persona: el error que ensucia los datos
+                crossed += person // clip.n != owner[track] // clip.n      # y no es un compañero: rival o árbitro
             last[person], owner[track] = track, person
     r, c = linear_sum_assignment(-overlap)
     minutes = len(times) and float(times[-1] - times[0]) / 60
     out = {"idf1": _ratio(2 * int(overlap[r, c].sum()), n_truth + n_pred), "tiempo_bien_seguido": _ratio(covered, n_truth),
-           "saltos_a_otro_min": round(switches / minutes, 1), "cortes_de_pista_min": round(breaks / minutes, 1), "pistas": len(people)}
+           "saltos_a_otro_min": round(switches / minutes, 1), "saltos_a_rival_min": round(crossed / minutes, 1),
+           "en_otra_persona": _ratio(int((overlap.sum(0) - overlap.max(0)).sum()), int(overlap.sum())) if len(people) else None,
+           "cortes_de_pista_min": round(breaks / minutes, 1), "pistas": len(people)}
     return out | _score_labels(clip, overlap, people, labels)
 
 
@@ -257,7 +260,7 @@ def _mean(rows: list[dict[str, Any]], key: str) -> float | None:
 
 
 def _compare(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    keys = ("idf1", "tiempo_bien_seguido", "saltos_a_otro_min", "cortes_de_pista_min")
+    keys = ("idf1", "tiempo_bien_seguido", "saltos_a_otro_min", "saltos_a_rival_min", "en_otra_persona", "cortes_de_pista_min", "pistas")
     groups = dict.fromkeys((r["detector"], r["seguimiento"], r["reparto"]) for r in rows)
     return [{"detector": d, "seguimiento": s, "reparto": split, "escenarios": len(mine := [r for r in rows if (r["detector"], r["seguimiento"], r["reparto"]) == (d, s, split)]),
              **{k: _mean(mine, k) for k in keys}} for d, s, split in groups]
@@ -282,5 +285,5 @@ def run(quick: bool = False) -> dict[str, Any]:
     summary = _compare(rows)
     tuning = {r["seguimiento"]: r["idf1"] or 0 for r in summary if r["detector"] == "basico" and r["reparto"] == "ajuste"}
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 if platform.system() == "Linux" else 1024 * 1024)
-    return {"filas": rows, "resumen": summary, "huecos": score_gaps(build(short("paneo", seconds), _folder())), "mejor_en_ajuste": max(tuning, key=tuning.get),
+    return {"filas": rows, "resumen": summary, "huecos": score_gaps(build(short("paneo", seconds), _folder())), "mejor_idf1_en_ajuste": max(tuning, key=tuning.get),
             "por_defecto": profiles.PROFILES["basico"].config["tracker"], "perfiles_sin_modelo": skipped, "memoria_max_mb": round(peak), "nota": NOTE}

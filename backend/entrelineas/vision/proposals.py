@@ -1,6 +1,8 @@
 """Propuestas de recepciones, pases, pérdidas y recuperaciones a partir de las pistas y del balón.
 
-1. Solo se mira donde el balón se ve de forma continua (huecos de hasta `ball_max_gap_s`), dentro del juego marcado.
+1. Solo se mira donde el balón se ve, dentro del juego marcado, con huecos de hasta `ball_max_gap_s`: pegado a una bota se pierde
+   a menudo, y lo normal es verlo irse de los pies de uno y aparecer en los de otro. Lo deducido a través de un hueco de más de
+   `BLIND_S` lleva menos confianza y lo dice; la posesión de esos segundos se queda sin saber.
 2. Cada instante tiene un controlador posible: el jugador más cercano, a menos de `control_distance` alturas y con el balón
    moviéndose con él (`control_speed`). La distancia se mide en la imagen, en alturas de ese jugador.
 3. Un **control** dura al menos `control_min_s`. Lo que dura menos solo es un **toque** si el balón cambia de velocidad en ese
@@ -36,7 +38,7 @@ from ..intervals import EPS, Interval
 from . import identity, paths
 from . import samples as smp
 
-METHOD = "control-1"
+METHOD = "control-2"
 THRESHOLDS = ("control_distance", "control_speed", "control_min_s", "contested_margin", "ball_max_gap_s", "proposal_tolerance_s")
 PLAYER_M = 1.8              # altura media: la unidad «altura de jugador» son 1,8 m
 DEPTH = 2.0                 # en la imagen, el fondo del campo está comprimido: una distancia vertical vale al menos el doble
@@ -45,6 +47,7 @@ JOIN_S = 0.6                # un control que se suelta y se recupera antes de es
 FLIGHT_H = 1.4              # menos recorrido que esto (unos 2,5 m) no se distingue de un balón dividido
 TOUCH_KICK = 3.0            # cambio de velocidad del balón, en alturas/s, que delata un toque (unos 5 m/s)
 OUT_M = 0.5
+BLIND_S = 0.5               # más tiempo sin ver el balón ya no es un parpadeo del detector
 MIN_TEAM_CONF = 0.6
 CHUNK_S, MARGIN_S = 120.0, 15.0     # un rato largo se calcula por trozos con margen, para no cargar una parte entera de golpe
 
@@ -240,6 +243,11 @@ class _Teller:
         j = max(i, j - 1)
         return float(np.linalg.norm(self.s.step[j] - self.s.step[i])), float(self.s.seen[max(0, i - 3):j + 4].mean())
 
+    def blind(self, a: float, b: float) -> float:
+        """Segundos seguidos sin ver el balón, como mucho, entre dos instantes."""
+        i, j = np.searchsorted(self.s.t, [a - EPS, b + EPS])
+        return float(np.diff(self.s.t[i:j]).max(initial=0.0))
+
     def add(self, kind: str, x: Touch, t: float, factors: dict[str, float], reasons: list[str], other: Touch | None = None, role: str = "",
             other_t: float = 0.0, t_end: float | None = None, outcome: str | None = None, attrs: dict[str, Any] | None = None) -> int:
         s = self.s
@@ -320,6 +328,9 @@ class _Teller:
         base = {"balon": seen, "equipos": min(ca, cb), **{f"{k}_origen": v for k, v in qa.items()}, **{f"{k}_destino": v for k, v in qb.items()}}
         metres = _num(travel * PLAYER_M)
         way = f"El balón recorre unos {metres} m en {_num(dt)} s"
+        if (lost := self.blind(a.t1, b.t0)) > BLIND_S:
+            base["sin_ver_el_balon"] = max(.1, .5 - .2 * lost)      # en ese rato pudo tocarla alguien más
+            way += f", {_num(lost)} s de ellos sin verse"
         got = f"Control de {_num(b.t1 - b.t0)} s a {_num(b.distance * PLAYER_M)} m" if b.kind == "control" else "Un solo toque, sin control"
         if ta == tb:
             if travel < FLIGHT_H:
@@ -474,7 +485,8 @@ def run(conn: sqlite3.Connection, asset_id: str, *, t_start: float | None = None
         found.control += [{**c, "t_start": max(c["t_start"], own[0]), "t_end": min(c["t_end"], own[1])} for c in got.control if c["t_start"] < own[1] and c["t_end"] > own[0]]
         if on_progress:
             on_progress((i + 1) / len(windows))
-    seen = intervals.union((float(p["t"][0]), float(p["t"][-1])) for p in stretches)
+    seen = intervals.union((float(p["t"][0]), float(p["t"][-1])) for p in _ball_stretches(joined, min(BLIND_S, lim["ball_max_gap_s"]), allowed))
+    found.control = [{**c, "t_start": a, "t_end": b} for c in found.control for a, b in intervals.intersect([(c["t_start"], c["t_end"])], seen)]
     found.control += [{"t_start": a, "t_end": b, "state": "unknown", "team_id": None, "player_id": None, "confidence": None} for a, b in intervals.subtract(allowed, seen)]
     stats = {"analysed_s": round(intervals.total(allowed), 1), "ball_visible_s": round(intervals.total(seen), 1), "found": len(found.events)}
     with db.tx(conn):

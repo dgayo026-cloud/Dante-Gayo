@@ -221,6 +221,13 @@ def test_equipo_del_partido_por_color_declarado_o_pendiente():
     assert teams.match_teams(groups, "#dd8877", "#dd8877") == {}       # los dos declarados iguales: no se puede saber
 
 
+def test_de_noche_los_colores_se_apagan_pero_los_equipos_se_distinguen():
+    dark = [{"cluster": 0, "rgb": [96, 100, 94], "kind": "team"}, {"cluster": 1, "rgb": [88, 27, 20], "kind": "team"}]     # medidos en «noche»
+    assert teams.match_teams(dark, "#cd3c28", "#e1e1e1") == {1: "home", 0: "away"}
+    assert teams.match_teams(dark, "#e1e1e1", "#cd3c28") == {1: "away", 0: "home"}
+    assert teams.match_teams(dark, "#2040c0", "#f0d020") == {}         # esas no son las camisetas declaradas
+
+
 def test_color_del_torso_ignora_el_cesped():
     from entrelineas.vision.detect import find_grass
     img = np.full((200, 300, 3), (50, 120, 60), np.uint8)               # BGR, verde

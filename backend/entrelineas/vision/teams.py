@@ -181,10 +181,20 @@ def match_teams(groups: list[dict[str, Any]], home: str | None, away: str | None
         return 40.0 if targets[side] is None else float(distance(x, targets[side]))   # sin declarar: ni a favor ni en contra
 
     straight, crossed = cost(a, "home") + cost(b, "away"), cost(a, "away") + cost(b, "home")
-    if abs(straight - crossed) < 15 or min(straight, crossed) > 110:
+    if abs(straight - crossed) < 15:
         return {}
+    if min(straight, crossed) > 110:
+        # De noche o a contraluz los dos colores se apagan a la vez, pero uno sigue estando al mismo lado del otro. Si ni eso
+        # coincide, no son las camisetas declaradas.
+        if any(v is None for v in targets.values()) or not _same_direction(a - b, targets["home"] - targets["away"], straight < crossed):
+            return {}
     sides = ("home", "away") if straight < crossed else ("away", "home")
     return {mine[0]["cluster"]: sides[0], mine[1]["cluster"]: sides[1]}
+
+
+def _same_direction(seen: np.ndarray, declared: np.ndarray, straight: bool) -> bool:
+    u, v = seen * _WEIGHTS * (1 if straight else -1), declared * _WEIGHTS
+    return float(np.linalg.norm(v)) >= 2 * SAME_COLOR and float(u @ v / (np.linalg.norm(u) * np.linalg.norm(v) + 1e-6)) >= .9
 
 
 def _decide(votes: dict[int, dict[str, float]], declared: dict[int, str], clusters: list[int], teams: list[str]) -> dict[int, str]:

@@ -49,8 +49,24 @@ def test_si_el_balon_se_pierde_baja_la_cobertura_no_la_precision(conn, make):
         print(seed, {k: v for k, v in got.items() if "f1" in k or k in ("precision", "recall", "duplicados")})
         assert got["precision"] >= .8 and got["recall"] < full["recall"]
         assert stats["ball_visible_s"] < 52
-        # Ninguna jugada se apoya en un rato sin balón.
-        assert not [e for e in pred if e["t_end"] and int(e["t"] // 8) != int(e["t_end"] // 8) and e["t_end"] % 8 > .6]
+        # Lo que se deduce a través de un rato sin balón lo dice y vale menos; de quién era en ese rato no se dice.
+        blind = [e for e in pred if e["t_end"] and int(e["t"] // 8) != int(e["t_end"] // 8) and e["t_end"] % 8 > .6]
+        assert blind and all("sin_ver_el_balon" in e["evidence"]["factors"] and "sin verse" in e["evidence"]["reasons"][0] for e in blind)
+        assert np.median([e["confidence"] for e in blind]) < np.median([e["confidence"] for e in pred if e not in blind])
+        owned = db.rows(conn, "SELECT t_start, t_end FROM control_intervals WHERE match_id=? AND state='team'", (pred[0]["match_id"],))
+        assert owned and not [c for c in owned if c["t_start"] // 8 != c["t_end"] // 8 or c["t_start"] % 8 < 1.4]
+
+
+def test_sin_huecos_largos_solo_se_propone_lo_que_se_ve(conn, make):
+    """Quien prefiera pocas propuestas y más seguras baja el criterio «Hueco máximo del balón»."""
+    from entrelineas.vision import paths
+    real = paths.limits
+    try:
+        paths.limits = lambda c, i: {**real(c, i), "ball_max_gap_s": .5}
+        *_, pred, _ = _scored(conn, make, HELD_OUT[0], ball_seen=lambda t: t % 8 > 1.5)
+    finally:
+        paths.limits = real
+    assert pred and not [e for e in pred if e["t_end"] and int(e["t"] // 8) != int(e["t_end"] // 8) and e["t_end"] % 8 > .6]
 
 
 def test_los_datos_de_una_propuesta(conn, make):

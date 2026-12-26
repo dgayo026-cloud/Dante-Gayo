@@ -50,6 +50,7 @@ class TrackConfig:
 CONFIGS = {
     "sort": TrackConfig("sort", high_conf=.15, low_conf=.15, two_stage=False, camera_motion=False, color_weight=0, box_margin=0, max_cost=.8),
     "dos_etapas": TrackConfig(),
+    "sin_barrera": TrackConfig("sin_barrera", color_gate=None),     # para medir qué aporta `color_gate`
 }
 
 

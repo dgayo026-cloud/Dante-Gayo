@@ -8,10 +8,10 @@ from entrelineas.bench import run
 def test_el_informe_incluye_el_resumen_y_los_huecos():
     case = {"titulo": "Detección y seguimiento", "modo": "rápido", "fecha": "2026-01-01", "segundos": 1.5,
             "filas": [{"escenario": "paneo", "idf1": 0.8}], "resumen": [{"detector": "basico", "reparto": "reservado", "idf1": 0.75}],
-            "huecos": [{"hueco_s": 0.5, "casos": 12, "iou_ok": 0.9}], "mejor_en_ajuste": "botsort"}
+            "huecos": [{"hueco_s": 0.5, "casos": 12, "iou_ok": 0.9}], "mejor_idf1_en_ajuste": "botsort"}
     plain = {"titulo": "Tiempo y recursos", "modo": "rápido", "fecha": "2026-01-01", "segundos": 2.0, "filas": [{"trabajo": "importar"}]}
     text = run.report({"equipo": {"sistema": "Linux", "nucleos": 4, "python": "3.13"}, "casos": {"seguimiento": case, "recursos": plain}})
     tracking, resources = text.split("## Tiempo y recursos")
-    marks = ["| paneo | 0,8 |", "### Resumen", "| basico | reservado | 0,75 |", "### Relleno de huecos", "| 0,5 | 12 | 0,9 |", "- mejor en ajuste: botsort"]
+    marks = ["| paneo | 0,8 |", "### Resumen", "| basico | reservado | 0,75 |", "### Relleno de huecos", "| 0,5 | 12 | 0,9 |", "- mejor idf1 en ajuste: botsort"]
     assert [m for m in marks if m not in tracking] == [] and sorted(marks, key=tracking.index) == marks
     assert "| importar |" in resources and "###" not in resources
