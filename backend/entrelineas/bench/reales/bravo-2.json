@@ -1,0 +1,53 @@
+{
+ "id": "bravo-2",
+ "archivo": "bravo",
+ "titulo": "NK Bravo - NK Nafta 1903 2-1 - 1. polčas",
+ "autor": "NK Nafta 1903",
+ "licencia": "CC BY 3.0",
+ "licencia_url": "https://creativecommons.org/licenses/by/3.0/",
+ "pagina": "https://commons.wikimedia.org/wiki/File:NK_Bravo_-_NK_Nafta_1903_2-1_-_1._polčas.webm",
+ "video": "https://upload.wikimedia.org/wikipedia/commons/transcoded/4/4c/NK_Bravo_-_NK_Nafta_1903_2-1_-_1._pol%C4%8Das.webm/NK_Bravo_-_NK_Nafta_1903_2-1_-_1._pol%C4%8Das.webm.1080p.vp9.webm",
+ "reparto": "otro tramo",
+ "camara": "grada baja, a ras de banda",
+ "tamano": [
+  1920,
+  1080
+ ],
+ "equipos": {
+  "local": {
+   "nombre": "NK Nafta 1903",
+   "color": "#1f63c8"
+  },
+  "visitante": {
+   "nombre": "NK Bravo",
+   "color": "#f2d21b"
+  }
+ },
+ "anotado_por": "Un modelo de visión mirando los fotogramas, con dos pasadas independientes. Ninguna persona lo ha revisado. Las cajas parten de candidatos de YOLOX-s, así que favorecen algo a los detectores YOLOX.",
+ "hasta_s": 180.0,
+ "desde_s": 120.0,
+ "contactos": [
+  {"t0": 129.16, "t1": 129.16, "equipo": "local", "tipo": "balon_parado", "portero": true, "seguro": true, "x": 1146, "y": 616},
+  {"t0": 130.55, "t1": 134.56, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1465, "y": 650},
+  {"t0": 136.19, "t1": 139.01, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 340, "y": 702},
+  {"t0": 139.09, "t1": 139.09, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 398, "y": 730},
+  {"t0": 148.62, "t1": 150.15, "equipo": "local", "tipo": "balon_parado", "portero": false, "seguro": true, "x": 838, "y": 910},
+  {"t0": 150.99, "t1": 151.94, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 822, "y": 819},
+  {"t0": 153.61, "t1": 153.61, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 1395, "y": 790},
+  {"t0": 155.43, "t1": 155.43, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 1350, "y": 728},
+  {"t0": 157.87, "t1": 157.87, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 803, "y": 718},
+  {"t0": 158.95, "t1": 159.7, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": true, "x": 1378, "y": 778},
+  {"t0": 159.46, "t1": 159.46, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 1225, "y": 778},
+  {"t0": 160.91, "t1": 160.91, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 1050, "y": 704},
+  {"t0": 160.94, "t1": 160.94, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 1086, "y": 701},
+  {"t0": 162.17, "t1": 162.17, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1058, "y": 696},
+  {"t0": 165.18, "t1": 166.5, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": true, "x": 1584, "y": 678},
+  {"t0": 167.96, "t1": 169.93, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": true, "x": 1249, "y": 738},
+  {"t0": 174.43, "t1": 176.94, "equipo": "local", "tipo": "manos", "portero": true, "seguro": true, "x": 708, "y": 646},
+  {"t0": 178.57, "t1": 179.69, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 964, "y": 596}
+ ],
+ "pausas": [
+  [120, 129.1],
+  [139.9, 150.1]
+ ]
+}

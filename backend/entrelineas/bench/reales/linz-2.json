@@ -1,0 +1,57 @@
+{
+ "id": "linz-2",
+ "archivo": "linz",
+ "titulo": "NK Nafta 1903 - Blau-Weiß Linz 3-1 - 1. polčas",
+ "autor": "NK Nafta 1903",
+ "licencia": "CC BY 3.0",
+ "licencia_url": "https://creativecommons.org/licenses/by/3.0/",
+ "pagina": "https://commons.wikimedia.org/wiki/File:NK_Nafta_1903_-_Blau-Weiß_Linz_3-1_-_1._polčas.webm",
+ "video": "https://upload.wikimedia.org/wikipedia/commons/transcoded/5/57/NK_Nafta_1903_-_Blau-Wei%C3%9F_Linz_3-1_-_1._pol%C4%8Das.webm/NK_Nafta_1903_-_Blau-Wei%C3%9F_Linz_3-1_-_1._pol%C4%8Das.webm.1080p.vp9.webm",
+ "reparto": "otro tramo",
+ "camara": "grada alta, campo casi entero",
+ "tamano": [
+  1920,
+  1080
+ ],
+ "equipos": {
+  "local": {
+   "nombre": "NK Nafta 1903",
+   "color": "#1f7fd0"
+  },
+  "visitante": {
+   "nombre": "Blau-Weiß Linz",
+   "color": "#c8203c"
+  }
+ },
+ "anotado_por": "Un modelo de visión mirando los fotogramas, con dos pasadas independientes. Ninguna persona lo ha revisado. Las cajas parten de candidatos de YOLOX-s, así que favorecen algo a los detectores YOLOX.",
+ "hasta_s": 180.0,
+ "desde_s": 120.0,
+ "contactos": [
+  {"t0": 123.03, "t1": 125.38, "equipo": "local", "tipo": "balon_parado", "portero": false, "seguro": true, "x": 1810, "y": 560},
+  {"t0": 126.65, "t1": 126.65, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 1172, "y": 886},
+  {"t0": 128.01, "t1": 128.01, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 885, "y": 599},
+  {"t0": 128.29, "t1": 128.29, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 860, "y": 821},
+  {"t0": 128.45, "t1": 128.45, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 973, "y": 830},
+  {"t0": 129.03, "t1": 129.03, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1183, "y": 539},
+  {"t0": 130.89, "t1": 131.49, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 408, "y": 892},
+  {"t0": 139.1, "t1": 139.1, "equipo": "local", "tipo": "balon_parado", "portero": false, "seguro": true, "x": 1574, "y": 735},
+  {"t0": 140.87, "t1": 145.01, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1556, "y": 423},
+  {"t0": 146.62, "t1": 147.69, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1548, "y": 709},
+  {"t0": 149.74, "t1": 149.74, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 812, "y": 404},
+  {"t0": 150.37, "t1": 150.37, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1195, "y": 630},
+  {"t0": 152.61, "t1": 152.61, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 906, "y": 435},
+  {"t0": 155.24, "t1": 160.86, "equipo": "visitante", "tipo": "manos", "portero": true, "seguro": true, "x": 686, "y": 314},
+  {"t0": 161.58, "t1": 162.86, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": true, "x": 811, "y": 500},
+  {"t0": 164.26, "t1": 164.26, "equipo": "visitante", "tipo": "toque", "portero": true, "seguro": true, "x": 694, "y": 430},
+  {"t0": 166.76, "t1": 166.76, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 810, "y": 506},
+  {"t0": 171.35, "t1": 171.87, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": false, "x": 918, "y": 427},
+  {"t0": 172.8, "t1": 175.35, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": true, "x": 872, "y": 424},
+  {"t0": 177.18, "t1": 180.0, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": true, "x": 925, "y": 518}
+ ],
+ "pausas": [
+  [120, 125.3],
+  [129.6, 139.1],
+  [151.2, 152.3],
+  [171.87, 180]
+ ]
+}

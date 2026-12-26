@@ -1,0 +1,64 @@
+{
+ "id": "ljutomer-2",
+ "archivo": "ljutomer",
+ "titulo": "NK Nafta 1903 - NK Ljutomer 6-1 - 1. polčas",
+ "autor": "NK Nafta 1903",
+ "licencia": "CC BY 3.0",
+ "licencia_url": "https://creativecommons.org/licenses/by/3.0/",
+ "pagina": "https://commons.wikimedia.org/wiki/File:NK_Nafta_1903_-_NK_Ljutomer_6-1_-_1._polčas.webm",
+ "video": "https://upload.wikimedia.org/wikipedia/commons/transcoded/8/8e/NK_Nafta_1903_-_NK_Ljutomer_6-1_-_1._pol%C4%8Das.webm/NK_Nafta_1903_-_NK_Ljutomer_6-1_-_1._pol%C4%8Das.webm.1080p.vp9.webm",
+ "reparto": "otro tramo",
+ "camara": "a ras de suelo, en una esquina y con valla delante",
+ "tamano": [
+  1920,
+  1080
+ ],
+ "equipos": {
+  "local": {
+   "nombre": "NK Nafta 1903",
+   "color": "#2a5fc4"
+  },
+  "visitante": {
+   "nombre": "NK Ljutomer",
+   "color": "#5fe04a"
+  }
+ },
+ "anotado_por": "Un modelo de visión mirando los fotogramas, con dos pasadas independientes. Ninguna persona lo ha revisado. Las cajas parten de candidatos de YOLOX-s, así que favorecen algo a los detectores YOLOX.",
+ "hasta_s": 180.0,
+ "desde_s": 120.0,
+ "contactos": [
+  {"t0": 120.0, "t1": 127.1, "equipo": "visitante", "tipo": "manos", "portero": true, "seguro": true, "x": 1151, "y": 631},
+  {"t0": 132.4, "t1": 132.4, "equipo": "visitante", "tipo": "balon_parado", "portero": true, "seguro": true, "x": 1556, "y": 622},
+  {"t0": 134.57, "t1": 134.57, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 944, "y": 615},
+  {"t0": 135.68, "t1": 136.72, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 958, "y": 620},
+  {"t0": 137.2, "t1": 137.2, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 932, "y": 659},
+  {"t0": 140.2, "t1": 142.14, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1254, "y": 600},
+  {"t0": 142.24, "t1": 142.62, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": true, "x": 1284, "y": 608},
+  {"t0": 142.85, "t1": 142.85, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 1205, "y": 607},
+  {"t0": 143.97, "t1": 143.97, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1128, "y": 604},
+  {"t0": 144.29, "t1": 145.12, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": true, "x": 1028, "y": 607},
+  {"t0": 145.94, "t1": 146.01, "equipo": "local", "tipo": "control", "portero": false, "seguro": false, "x": 938, "y": 596},
+  {"t0": 146.08, "t1": 146.08, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 950, "y": 600},
+  {"t0": 150.45, "t1": 150.73, "equipo": "local", "tipo": "control", "portero": true, "seguro": true, "x": 814, "y": 640},
+  {"t0": 152.07, "t1": 152.09, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 762, "y": 661},
+  {"t0": 152.64, "t1": 152.64, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 890, "y": 654},
+  {"t0": 166.49, "t1": 166.49, "equipo": "local", "tipo": "balon_parado", "portero": false, "seguro": true, "x": 390, "y": 770},
+  {"t0": 167.74, "t1": 167.74, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1796, "y": 700},
+  {"t0": 168.86, "t1": 169.24, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 934, "y": 655},
+  {"t0": 169.76, "t1": 170.04, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 911, "y": 628},
+  {"t0": 170.07, "t1": 170.2, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 962, "y": 618},
+  {"t0": 170.36, "t1": 170.36, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 926, "y": 621},
+  {"t0": 170.47, "t1": 170.9, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": false, "x": 956, "y": 620},
+  {"t0": 171.26, "t1": 172.64, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 964, "y": 609},
+  {"t0": 172.88, "t1": 173.7, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": false, "x": 1041, "y": 580},
+  {"t0": 174.2, "t1": 175.1, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1108, "y": 574},
+  {"t0": 176.17, "t1": 177.89, "equipo": "local", "tipo": "control", "portero": false, "seguro": true, "x": 1100, "y": 558},
+  {"t0": 178.73, "t1": 179.08, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": false, "x": 983, "y": 550},
+  {"t0": 179.11, "t1": 179.11, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 938, "y": 550},
+  {"t0": 179.24, "t1": 179.4, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 914, "y": 546}
+ ],
+ "pausas": [
+  [120, 132.3],
+  [153.9, 166.45]
+ ]
+}
