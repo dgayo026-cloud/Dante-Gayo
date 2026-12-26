@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from .. import db
 from ..domain import events, exchange, taxonomy
 from ..domain.text import slug
-from .deps import Conn
+from .deps import Conn, Read
 
 router = APIRouter(tags=["eventos"])
 Texts = Annotated[list[str] | None, Query()]
@@ -36,7 +36,7 @@ class TaxonomyPatch(BaseModel):
 
 
 @router.get("/taxonomies")
-def list_taxonomies(conn: Conn, project_id: str) -> list[dict]:
+def list_taxonomies(conn: Read, project_id: str) -> list[dict]:
     db.get(conn, "projects", project_id)
     return taxonomy.listing(conn, project_id)
 
@@ -153,7 +153,7 @@ class Import(BaseModel):
 
 
 @router.get("/events")
-def list_events(conn: Conn, filters: Filters, match_id: Texts = None, limit: Annotated[int | None, Query(ge=1)] = None,
+def list_events(conn: Read, filters: Filters, match_id: Texts = None, limit: Annotated[int | None, Query(ge=1)] = None,
                 offset: Annotated[int, Query(ge=0)] = 0) -> Response:
     found = events.load(conn, filters={**filters, "match_id": match_id})
     page = found[offset:] if limit is None else found[offset:offset + limit]
@@ -162,7 +162,7 @@ def list_events(conn: Conn, filters: Filters, match_id: Texts = None, limit: Ann
 
 
 @router.get("/events/{event_id}")
-def get_event(conn: Conn, event_id: str) -> dict:
+def get_event(conn: Read, event_id: str) -> dict:
     db.get(conn, "events", event_id)
     return events.load(conn, ids=[event_id])[0]
 
@@ -203,7 +203,7 @@ def unlink_events(conn: Conn, link_id: str) -> None:
 
 
 @router.get("/tags")
-def list_tags(conn: Conn, project_id: str) -> list[dict]:
+def list_tags(conn: Read, project_id: str) -> list[dict]:
     db.get(conn, "projects", project_id)
     return events.tag_counts(conn, project_id)
 
@@ -218,7 +218,7 @@ def import_events(conn: Conn, match_id: str, body: Import) -> dict:
 
 
 @router.get("/matches/{match_id}/events/export")
-def export_events(conn: Conn, match_id: str, filters: Filters, format: Literal["csv", "json"] = "csv") -> Response:
+def export_events(conn: Read, match_id: str, filters: Filters, format: Literal["csv", "json"] = "csv") -> Response:
     match = db.get(conn, "matches", match_id)
     text = exchange.export_events(conn, match_id, format, {k: v for k, v in filters.items() if v is not False})
     name = f"eventos-{slug(match['title']) or 'partido'}{'-' + match['date'] if match['date'] else ''}.{format}"

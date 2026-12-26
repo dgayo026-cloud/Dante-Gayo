@@ -11,7 +11,7 @@ from .. import db
 from ..errors import AppError
 from ..media import exports
 from ..reports import patterns, versions
-from .deps import Cfg, Conn
+from .deps import Cfg, Conn, Read
 
 router = APIRouter(tags=["informes"])
 
@@ -34,7 +34,7 @@ class ReportPatch(BaseModel):
 
 
 @router.get("/reports")
-def list_reports(conn: Conn, project_id: str, match_id: str | None = None, player_id: str | None = None, kind: str | None = None) -> list[dict]:
+def list_reports(conn: Read, project_id: str, match_id: str | None = None, player_id: str | None = None, kind: str | None = None) -> list[dict]:
     db.get(conn, "projects", project_id)
     return versions.listing(conn, project_id, match_id=match_id, player_id=player_id, kind=kind)
 
@@ -45,7 +45,7 @@ def create_report(conn: Conn, body: NewReport) -> dict:
 
 
 @router.get("/reports/{report_id}")
-def get_report(conn: Conn, report_id: str) -> dict:
+def get_report(conn: Read, report_id: str) -> dict:
     return versions.view(conn, db.get(conn, "reports", report_id))
 
 
@@ -92,7 +92,7 @@ class NewObjective(ObjectivePatch):
 
 
 @router.get("/objectives")
-def list_objectives(conn: Conn, player_id: str | None = None, project_id: str | None = None) -> list[dict]:
+def list_objectives(conn: Read, player_id: str | None = None, project_id: str | None = None) -> list[dict]:
     if not player_id and not project_id:
         raise AppError("falta_filtro", "Indica de qué jugador o de qué proyecto quieres los objetivos.")
     return db.rows(conn, "SELECT * FROM objectives WHERE (:player IS NULL OR player_id=:player) AND (:project IS NULL OR project_id=:project) ORDER BY created_at DESC, id",
@@ -149,7 +149,7 @@ class NewPattern(PatternPatch):
 
 
 @router.get("/teams/{team_id}/patterns")
-def list_patterns(conn: Conn, team_id: str) -> list[dict]:
+def list_patterns(conn: Read, team_id: str) -> list[dict]:
     return patterns.views(conn, team_id)
 
 

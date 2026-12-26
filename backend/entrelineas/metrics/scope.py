@@ -10,7 +10,7 @@ import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import db, geometry, intervals
 from ..clocks import COUNTED, Timeline
@@ -18,6 +18,9 @@ from ..errors import AppError
 from ..intervals import EPS, Interval
 from . import criteria as criteria_mod
 from . import derived
+
+if TYPE_CHECKING:
+    from ..vision.paths import Ground
 
 PeriodTime = dict[str, list[Interval]]
 Needs = tuple[tuple[str, tuple[str, ...]], ...]  # (("self", ("pass",)), ("rival", ("attack",)))
@@ -140,6 +143,12 @@ class MatchScope:
         if name not in self._memo:
             self._memo[name] = make(self)
         return self._memo[name]
+
+    @cached_property
+    def ground(self) -> Ground:
+        from ..vision.paths import Ground
+
+        return Ground(self.conn, self.id)
 
     def team_of(self, player_id: str | None) -> str | None:
         part = self.participations.get(player_id or "")
@@ -306,6 +315,13 @@ class MatchScope:
         """Secuencias guardadas y eventos Fase con inicio y fin, que son la forma de marcarlas en el editor."""
         return sequences_of(db.rows(self.conn, "SELECT * FROM sequences WHERE match_id=?", (self.id,)), self.counted, self.own_team)
 
+    def ownerless(self, phase: str | None = None) -> str | None:
+        """Aviso si hay secuencias sin equipo y no consta cuál es el tuyo: están marcadas, pero no se sabe de quién son."""
+        if any(s["team_id"] is None and phase in (None, s["phase"]) for s in self.all_sequences):
+            what = f"secuencias de «{PHASES[phase]}»" if phase else "secuencias"
+            return f"{self.match['title']}: hay {what} sin equipo y no consta cuál es el tuyo. Indícalo en Configurar."
+        return None
+
     @cached_property
     def score_marks(self) -> list[tuple[db.Row, tuple[int, int] | None]]:
         """Goles y eventos Marcador en orden de partido. Los segundos fijan el marcador: (local, visitante)."""
@@ -372,7 +388,7 @@ class MatchScope:
         """Por qué un filtro de tiempo no se puede aplicar aquí. Sin esos minutos no hay ni valor ni cero."""
         phase = self.query.get("phase")
         if phase and not pt_total(self.phases[phase]):
-            return f"{self.match['title']}: no hay ninguna Fase «{PHASES[phase]}» marcada con inicio y fin."
+            return self.ownerless(phase) or f"{self.match['title']}: no hay ninguna secuencia de «{PHASES[phase]}». Márcala en el editor con «Crear secuencia»."
         return self.score_states[1] if self.query.get("score_state") else None
 
     # ── Minutos ──
@@ -507,7 +523,7 @@ class MatchScope:
         from ..vision import paths
 
         found: dict[str, list[PeriodTime]] = {"visible": [], "reliable": [], "calibrated": []}
-        for path in paths.player_paths(self.conn, self.id, self.player_id):
+        for path in paths.player_paths(self.conn, self.id, self.player_id, ground=self.ground):
             for key, times in found.items():
                 times.append(self.tl.video_to_period(path["asset_id"], path[key]))
         return {k: pt_and(pt_union(v), self.window) for k, v in found.items()}

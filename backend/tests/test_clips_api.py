@@ -146,6 +146,21 @@ def test_colecciones(client, conn, seeded, make):
     assert len(client.get("/api/clips", params={"match_id": m.match["id"]}).json()) == 2
 
 
+def test_guardar_una_coleccion_que_otra_ventana_ha_cambiado(client, seeded):
+    """La lista viaja entera: guardar la que se leyó antes borraría el clip que se añadió en la otra ventana."""
+    m = seeded
+    a, b = (client.post("/api/clips", json={"match_id": m.match["id"], "asset_id": m.asset["id"], "t_start": t, "t_end": t + 4}).json()["id"] for t in (10, 20))
+    read = client.post("/api/collections", json={"project_id": m.project_id, "name": "Mejores", "clip_ids": [a]}).json()
+    url = f"/api/collections/{read['id']}"
+    added = client.put(f"{url}/items", json={"items": [{"clip_id": a}, {"clip_id": b}], "expected_updated_at": read["updated_at"]})
+    assert added.status_code == 200 and added.json()["updated_at"] > read["updated_at"], "cambiar los clips es cambiar la colección"
+    late = client.put(f"{url}/items", json={"items": [{"clip_id": a, "comment": "x"}], "expected_updated_at": read["updated_at"]})
+    assert late.status_code == 409 and late.json()["error"]["code"] == "coleccion_cambiada" and "no se ha guardado nada" in late.json()["error"]["message"]
+    assert client.get(url).json() == added.json()
+    assert client.put(f"{url}/items", json={"items": [{"clip_id": b}], "expected_updated_at": added.json()["updated_at"]}).json()["n_items"] == 1
+    assert client.put(f"{url}/items", json={"items": [{"clip_id": a}]}).status_code == 200, "sin decir qué se leyó, se guarda como siempre"
+
+
 # ── Exportar ─────────────────────────────────────────────────────────────────────────────────
 
 
@@ -163,7 +178,7 @@ def filmed(client, conn, settings, tmp_path, make):
 
 
 def finished(client, conn, settings, item: dict) -> dict:
-    core.run_pending(conn, settings, "media")
+    core.run_pending(conn, settings, "export")
     return client.get(f"/api/exports/{item['id']}").json()
 
 
@@ -255,7 +270,7 @@ def test_errores_al_exportar(client, conn, settings, filmed):
     assert finished(client, conn, settings, item)["status"] == "done"
     pending = client.post(f"/api/clips/{two['id']}/export", json={"render": {"audio": "mute"}}).json()
     client.delete(f"/api/exports/{pending['id']}")
-    assert [j["status"] for j in core.run_pending(conn, settings, "media")] == [] and len(list(settings.exports_dir.iterdir())) == 1
+    assert [j["status"] for j in core.run_pending(conn, settings, "export")] == [] and len(list(settings.exports_dir.iterdir())) == 1
 
 
 def test_seguir_a_un_jugador_con_pistas_reales(client, conn, settings, filmed, make):

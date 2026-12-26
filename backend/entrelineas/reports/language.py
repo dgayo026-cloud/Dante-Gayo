@@ -25,6 +25,7 @@ NUMBERS = {
     "diez": 10, "once": 11, "doce": 12, "quince": 15, "veinte": 20,
 }
 _NUM = r"(\d{1,3}|" + "|".join(NUMBERS) + r")"
+_BACK_LINE = r"(?:la |su |los |sus )?(?:defensas?|zaga|(?:ultima )?linea defensiva|ultima linea|centrales|defensores)"
 
 # (expresión, efectos). El orden importa: lo largo y específico va antes que la palabra suelta.
 VOCABULARY: list[tuple[str, tuple[str, ...]]] = [
@@ -47,6 +48,8 @@ VOCABULARY: list[tuple[str, tuple[str, ...]]] = [
     (r"sin (ninguna )?presion", ("attr:pressure:none",)),
     (r"(bajo|con) (mucha |una )?presion( rival| cerca\w*)?|presionad[oa]s?|con (un |el )?(rival|contrario|defensa) (cerca|encima)",
      ("attr:pressure:near", "attr:pressure:tight")),
+    # A espaldas de la defensa es un sitio del campo; de espaldas, cómo está puesto el cuerpo
+    (rf"((a|por) (la |las )?espaldas?|(por )?detras) de {_BACK_LINE}", ("attr:behind_defence:true",)),
     # Cuerpo y primer toque
     (r"de espaldas?( a (la )?porteria)?", ("attr:body:back",)),
     (r"perfilad[oa]s?|de perfil|a medio giro", ("attr:body:half_turn",)),
@@ -94,7 +97,7 @@ VOCABULARY: list[tuple[str, tuple[str, ...]]] = [
     (r"tiros?|remates?|disparos?|chutes?|chut(o|e|ar)", ("type:shot",)),
     (r"centros?|centre", ("type:pass", "attr:cross:true")),
     (r"pases?|pasar|pasadas?", ("type:pass",)),
-    (r"perdidas?|perd(i|io|er|imos|ieron)|pierd(o|e|es|en)|balones perdidos", ("type:loss",)),
+    (r"perdidas?|perd(i|io|er|emos|imos|ieron)|pierd(o|e|es|en)|balones perdidos", ("type:loss",)),
     (r"recuperacion(es)?|recuper(o|e|a|amos|aron|ar|ando)|robos?|robe|rob(o|ar)", ("type:recovery",)),
     (r"intercepcion(es)?|intercept(o|e|a|ar|amos)", ("type:interception",)),
     (r"conduccion(es)?|conduj\w+|conduzco|conducir|conduciendo", ("type:carry",)),
@@ -154,7 +157,7 @@ _CAUSE = r"por que(?! (banda|lado|zona|carril))|a que se debe\w*|motivos?|causas
 _EXCLUDES = r"(?<!\bo )no|ni|sin|excepto|excluyendo|salvo|(?<!\bo )menos(?= (los |las |el |la )?\|)"
 
 _FIRST_PERSON = r"mi|mis|mi[oa]s?|yo|conmigo|(se )?me ve\w*|recibo|recibi|pierdo|perdi|recupero|recupere|complete|fallo|falle|gane|robe|mire|tuve|tengo|hice|hago|salgo|aparezco|jugue|he|meti|marque|di|doy|regatee|intercepte|presiono|presione|conduje|conduzco|corri|corro|corrido|debo|tiro|tire|remate|chute|recorri|busco"
-_FIRST_PLURAL = r"nosotros|hemos|a favor|perdimos|recuperamos|metimos|marcamos|tuvimos|hicimos|jugamos|ganamos|tiramos|rematamos|recibimos|dimos|tenemos|hacemos|chutamos"
+_FIRST_PLURAL = r"nosotros|hemos|a favor|perdemos|perdimos|recuperamos|metimos|marcamos|tuvimos|hicimos|jugamos|ganamos|tiramos|rematamos|recibimos|dimos|tenemos|hacemos|chutamos"
 
 # Palabras de la propia pregunta que no describen un patrón al buscarlo por su nombre.
 _QUESTION_WORDS = r"patron(es)?|repit\w+|donde|ensen\w+|muestr\w+|cuant\w+|veces|zonas?|tipos?|mismo|misma"
@@ -166,11 +169,11 @@ como con contra cosa cosas cual cuando cuales de del desde despues donde dos dur
 estaba estan estas este esto estos estuve estuvo etiquetada etiquetadas etiquetado etiquetados eran fue fueron favor ha haber habia han hasta hay hacer
 haciendo hago has haz hazme he hice hicimos hizo hubo la las le les lo los luego mas me mi mis mia mias mio mios mismo misma momento momentos
 muy nada ni no nos nuestra nuestras nuestro nuestros o os para partido partidos pero podemos podrias por porque puede puedes puedo que quien
-quiero realmente se segun ser si siempre siguiente siguientes sin tanto tantos tanta tantas sobre son su sus tambien tanto te tengo tenemos ti tiene toda todas todo
+quiero realmente se segun ser si siempre siguiente siguientes sin tanto tantos tanta tantas sobre son su sus tambien tanto te tengo tenemos ti tiene tienen toda todas todo
 todos tras tu tus tuve tuvo hemos mucho mucha marco marcaron u un una unas uno unos usted veces vez video videos y ya yo jugada jugadas accion acciones intervencion
 intervenciones participacion participaciones clip clips ejemplo ejemplos gracias hola oye total veo ve ver salgo aparezco sale minuto minutos
 tiempo segundo segundos hora ocurre ocurrio paso pasa sucedio sucede acabo acaba termino termina vino viene equipo hacemos ello tan cuanto cuanta
-cuantos cuantas doy dimos debo busco van acaban estoy crea creame prepara preparame monta montame elige selecciona necesito quisiera gustaria tuvimos tuviste gane jugue metimos marcamos meti marque di mejor mejores peor peores parte partes grabado grabados observado observados
+cuantos cuantas doy dimos debo busco van acaban estoy crea creame prepara preparame monta montame elige selecciona necesito quisiera gustaria tuvimos tuviste gane jugue metimos marcamos meti marque di dado dados dada dadas dan dio dieron hecho hechos hecha hechas hace hacen hicieron hicisteis realizado realizados sido habido tenido llevo llevamos mejor mejores peor peores parte partes grabado grabados observado observados
 """.split())
 
 
@@ -179,6 +182,7 @@ class Vocabulary:
     """Nombres propios del proyecto: jugadores, etiquetas y tipos creados por la persona, en texto normalizado -> ID."""
 
     players: dict[str, str] = field(default_factory=dict)
+    teams: dict[str, str] = field(default_factory=dict)                 # los que juegan los partidos por los que se pregunta
     numbers: dict[int, list[str]] = field(default_factory=dict)         # dorsales de tu equipo. Varios jugadores si lo comparten
     rival_numbers: dict[int, list[str]] = field(default_factory=dict)
     tags: dict[str, str] = field(default_factory=dict)
@@ -199,8 +203,10 @@ class Parsed:
     attrs: list[str] = field(default_factory=list)
     then_types: list[str] = field(default_factory=list)   # "recuperaciones tras pérdida": lo que se busca después
     periods: list[str] = field(default_factory=list)      # H1, H2, ET1, ET2
-    subject: str | None = None      # me|own_team|rival|player
+    subject: str | None = None      # me|own_team|rival|player|team
     player_id: str | None = None
+    team_ids: list[str] = field(default_factory=list)     # equipos dichos por su nombre
+    against: list[str] = field(default_factory=list)      # «contra Blancos»: a quién se lo hacen
     doubt: str | None = None        # no se puede saber de quién habla: qué dorsal falta o está repetido
     own_target: bool = False        # «perdí el balón después de recibir»: lo que se busca lo hace el mismo jugador
     tags: list[str] = field(default_factory=list)
@@ -366,19 +372,26 @@ def parse(question: str, vocab: Vocabulary | None = None) -> Parsed:
     if m := text.take(rf"(?:en |durante )?(?:los |las )?(?:siguientes |proximos )?{_NUM} segundos(?: siguientes| posteriores| despues(?! de))?"):
         out.window_s = float(_number(m[1]))
     out.periods, versus = _periods(text)
+    for name in vocab.teams:        # «en contra» a secas es contra nosotros; «en contra de Blancos», contra ellos
+        text.rest = re.sub(rf"\ben (contra) del? ((?:los |las |la )?{re.escape(name)})\b", r"\1 \2", text.rest)
     text.rest, given_to = _seen_from_here(text.rest)
 
     # «Campo rival» es una zona, no el equipo rival. Hacia él va el balón; en él ocurre la acción, que es lo que se sabe filtrar.
     if m := text.take(r"(?<!al )(?<!hacia el )(?:en |desde )?(?:el |mi |nuestro )?(campo (?:propio|rival|contrario)|(?<=mi )campo|(?<=nuestro )campo)"):
         out.half = "opp_half" if m[1].endswith(("rival", "contrario")) else "own_half"
     text.rest = re.sub(r"\b(area|porteria|linea|lineas) (rival|rivales|contraria)\b", r"\1", text.rest)
+    text.rest = re.sub(rf"\b((?:espaldas?|detras) de {_BACK_LINE}) (?:rival(?:es)?|contrari[ao]s?)\b", r"\1", text.rest)
 
     # 2. De quién y para quién. El nombre de un jugador gana al «mi» de «mi equipo».
     passing = bool(re.search(r"\b(?:pases?|di|doy|paso|pase|centros?|balon(?:es)?)\b", text.rest))
     after_split = re.search(rf"\b(?:{_AFTER})\b(?! (?:haber )?mirar)", norm)
     tail = norm[after_split.end():] if after_split else ""
-    for name in sorted(vocab.players, key=len, reverse=True):
-        if m := text.take(rf"(?:(de|del|a|al|para|con) )?{re.escape(name)}"):
+    # Del nombre más largo al más corto, sean de quien sean: en «CD Vega», «Vega» no es el jugador.
+    for name in sorted({*vocab.teams, *vocab.players}, key=lambda n: (-len(n), n)):
+        if team := vocab.teams.get(name):
+            while m := text.take(rf"(?:(contra|frente a|ante|al?) |del? )?(?:el |la |los |las )?{re.escape(name)}"):
+                _add(out.against if m[1] else out.team_ids, team)
+        elif m := text.take(rf"(?:(de|del|a|al|para|con) )?{re.escape(name)}"):
             if m[1] in ("a", "al", "para") and passing and out.receiver is None:
                 out.receiver = vocab.players[name]
             elif out.player_id is None:
@@ -389,10 +402,17 @@ def parse(question: str, vocab: Vocabulary | None = None) -> Parsed:
     elif given_to and out.doubt is None:
         out.subject, out.types = "me" if given_to == "me" else "own_team", ["reception"]
     given = list(out.types)
+    # «Reciben a nuestra espalda» es a espaldas de nuestra defensa, y quien recibe es el otro.
+    behind = re.search(rf"\b(?:(?:a|por) (?:nuestr[oa]s?|sus?) espaldas?|(?:(?:a|por) (?:la |las )?espaldas?|(?:por )?detras) de nuestr[oa]s? {_BACK_LINE})\b", text.rest)
+    if behind:
+        text.rest = f"{text.rest[:behind.start()]}a espaldas de la defensa{text.rest[behind.end():]}"
+    if out.subject is None and out.team_ids:
+        out.subject = "team"
+        text.take(r"(?:de |del |por )?(?:los |el )?(?:equipo )?rival(?:es)?")       # «tiros que nos hizo Blancos» ya se ha leído como «del rival»
     if out.subject is None:
         own = text.take(r"(?:de |por )?(?:mi equipo|nuestr[oa]s?(?: equipo)?|mis companeros)") \
             or text.take(r"(?:del |el )equipo(?! (?:rival|contrario))") or re.search(rf"\b(?:{_FIRST_PLURAL})\b", text.rest)
-        if text.take(r"(?:de |del |por |en contra )?(?:los |el |la )?(?:equipo )?(?:rival(?:es)?|contrari[oa]s?|adversari[oa]s?|ellos|oponentes?)(?! (?:cerca|encima))"):
+        if text.take(r"(?:de |del |por |en contra )?(?:los |el |la )?(?:equipo )?(?:rival(?:es)?|contrari[oa]s?|adversari[oa]s?|ellos|oponentes?)(?! (?:cerca|encima))") or behind and "nuestr" in behind[0]:
             out.subject = "rival"
         elif re.search(rf"\b(?:{_FIRST_PERSON})\b", text.rest) and not re.match(r"(?:quien(?:es)?|que jugador(?:es)?) (?!.*\b(?:mis?|me|yo)\b)", norm):
             # Sin tildes, «¿quién recuperó más?» y «recupero» se escriben igual.
@@ -507,7 +527,7 @@ izquierda derecha rival propio porcentaje acierto coleccion compara minutos visi
 
 def correct(question: str, unused: list[str], vocab: Vocabulary) -> tuple[str, list[tuple[str, str]]]:
     """(pregunta con las erratas claras corregidas, qué se ha cambiado). Una letra de diferencia, o dos en palabras largas, y sin dudar entre dos palabras distintas."""
-    known = {*KNOWN_WORDS, *(w for name in (*vocab.players, *vocab.tags, *vocab.types) for w in name.split() if len(w) > 3)}
+    known = {*KNOWN_WORDS, *(w for name in (*vocab.players, *vocab.teams, *vocab.tags, *vocab.types) for w in name.split() if len(w) > 3)}
     norm, changes = normalise(question), []
     for word in unused:
         allowed = 0 if word in known else 2 if len(word) >= 8 else 1 if len(word) >= 5 else 0

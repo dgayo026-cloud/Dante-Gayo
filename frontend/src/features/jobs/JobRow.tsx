@@ -7,12 +7,12 @@ import { isActive, useJobActions } from './useJobs'
 
 const KINDS: Record<string, TextKey> = {
   ingest: 'biblioteca.trabajo_ingest', cuts: 'biblioteca.trabajo_cuts', tracking: 'biblioteca.trabajo_tracking', proposals: 'biblioteca.trabajo_proposals',
-  calibration_motion: 'biblioteca.trabajo_calibration_motion', export_clip: 'biblioteca.trabajo_export_clip', export_montage: 'biblioteca.trabajo_export_montage',
+  calibration_motion: 'biblioteca.trabajo_calibration_motion', export_clip: 'biblioteca.trabajo_export_clip', export_montage: 'biblioteca.trabajo_export_montage', backup: 'biblioteca.trabajo_backup',
 }
 export const jobLabel = (j: Job) => t(KINDS[j.kind] ?? 'biblioteca.trabajo_otro')
 
 const HINTS: Record<string, TextKey> = {
-  ingest: 'biblioteca.trabajo_ayuda_ingest', tracking: 'biblioteca.trabajo_ayuda_tracking', cuts: 'biblioteca.trabajo_ayuda_analisis', proposals: 'biblioteca.trabajo_ayuda_analisis',
+  ingest: 'biblioteca.trabajo_ayuda_ingest', tracking: 'biblioteca.trabajo_ayuda_tracking', cuts: 'biblioteca.trabajo_ayuda_analisis', proposals: 'biblioteca.trabajo_ayuda_analisis', backup: 'biblioteca.trabajo_ayuda_backup',
 }
 
 /** Un trabajo en una línea: qué se está haciendo, cuánto lleva, y cómo pararlo o repetirlo. */

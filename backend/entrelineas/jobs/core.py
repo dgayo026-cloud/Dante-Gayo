@@ -54,8 +54,12 @@ JOB_MODULES = [
     "entrelineas.vision.jobs",      # cuts, tracking, proposals, calibration_motion
     "entrelineas.backup",           # backup
 ]
+# Un proceso por carril. Dentro de uno se espera turno, así que lo que se pide y se quiere ya (exportar) no va con lo que dura lo que
+# un partido, y buscar planos, que empieza solo al importar, tampoco retrasa el siguiente vídeo ni una calibración.
 LANES = {
-    "media": ("ingest", "export_clip", "export_montage", "cuts", "backup"),
+    "export": ("export_clip", "export_montage"),
+    "media": ("ingest", "backup"),
+    "cuts": ("cuts",),
     "analysis": ("tracking", "proposals", "calibration_motion"),
 }
 

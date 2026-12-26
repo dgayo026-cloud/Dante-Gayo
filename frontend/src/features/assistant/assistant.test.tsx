@@ -39,7 +39,7 @@ describe('preguntar', () => {
     box()
     await userEvent.type(screen.getByRole('textbox'), `${answer.question}{Enter}`)
     expect(await screen.findByText('Hay 1 recepción de espaldas.')).toBeTruthy()
-    expect(ask).toHaveBeenCalledWith({ question: answer.question, match_ids: ['m'], player_id: 'yo' })
+    expect(ask).toHaveBeenCalledWith({ question: answer.question, match_ids: ['m'], player_id: 'yo', team_id: null })
     await userEvent.click(screen.getByRole('button', { name: 'Quitar Qué: Recepción' }))
     expect(await screen.findByText('2 jugadas confirmadas con estos filtros.')).toBeTruthy()
     expect(events.mock.calls[0][0]).toMatchObject({ match_id: ['m'], attr: ['body:back', 'foot:left'] })

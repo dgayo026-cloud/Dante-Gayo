@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { api } from '@/api/client'
 import { keys, refreshMatch, useAction } from '@/api/queries'
 import type { Id, MatchEvent, Phase, Sequence } from '@/api/types'
-import { labelAt } from '@/features/player/matchClock'
+import { labelAt, mapRange, mapTime } from '@/features/player/matchClock'
 import { t, tn } from '@/i18n'
 import { Button, Field, Input, Modal, Select } from '@/ui'
 import { useEditor } from './context'
@@ -31,7 +31,8 @@ export function spanOf(events: MatchEvent[], duration: number | null): TimeRange
 export function SequenceDialog({ sequence, events: chosen, onClose, onDone }: { sequence?: Sequence; events?: MatchEvent[]; onClose: () => void; onDone?: () => void }) {
   const { match, tax, asset, events, range, playerId, people, goTo } = useEditor()
   const sides = sidesOf(match), video = sequence?.asset_id ?? chosen?.[0].asset_id ?? asset.id
-  const inside = (r: TimeRange) => events.filter((e) => e.asset_id === video && e.review_status !== 'rejected' && e.type !== 'label' && e.t >= r.start && e.t <= r.end)
+  // Con varias cámaras, lo etiquetado desde otra también está dentro, y el rango se marcó en la que se ve.
+  const inside = (r: TimeRange) => events.filter((e) => { const at = mapTime(match.assets, e.asset_id, video, e.t); return at !== null && e.review_status !== 'rejected' && e.type !== 'label' && at >= r.start && at <= r.end })
   const [span, setSpan] = useState<TimeRange>(() => (sequence ? { start: sequence.t_start, end: sequence.t_end } : chosen ? spanOf(chosen, match.assets.find((a) => a.id === video)?.duration_s ?? null) : range!))
   const [ids, setIds] = useState<Id[]>(() => sequence?.event_ids ?? (chosen ?? inside(range!)).map((e) => e.id))
   const [phase, setPhase] = useState<Phase | ''>(sequence?.phase ?? '')
@@ -43,7 +44,7 @@ export function SequenceDialog({ sequence, events: chosen, onClose, onDone }: { 
     return sequence ? api.updateSequence(sequence.id, body) : api.createSequence(match.id, body)
   }, { onSuccess: () => done(t(sequence ? 'editor.sec_guardada' : 'editor.sec_creada')) })
   const remove = useAction(() => api.deleteSequence(sequence!.id), { onSuccess: () => done(t('editor.sec_borrada')) })
-  const canUseRange = sequence && range && video === asset.id && (range.start !== span.start || range.end !== span.end)
+  const marked = sequence && range && mapRange(match.assets, asset.id, video, range), canUseRange = marked && (marked.start !== span.start || marked.end !== span.end)
   return (
     <Modal open title={t(sequence ? 'editor.sec_editar' : 'editor.sec_nueva')} onClose={onClose} footer={
       <>
@@ -55,7 +56,7 @@ export function SequenceDialog({ sequence, events: chosen, onClose, onDone }: { 
       <div className="row between wrap small">
         <span><span className="num">{labelAt(match, video, span.start)} – {labelAt(match, video, span.end)}</span> · {tn('editor.sec_jugadas', ids.length)}</span>
         <span className="row">
-          {canUseRange && <Button size="sm" onClick={() => { setSpan(range); setIds(inside(range).map((e) => e.id)) }}>{t('editor.sec_usar_rango')}</Button>}
+          {canUseRange && <Button size="sm" onClick={() => { setSpan(marked); setIds(inside(marked).map((e) => e.id)) }}>{t('editor.sec_usar_rango')}</Button>}
           {sequence && <Button size="sm" variant="ghost" icon={<Play size={14} />} onClick={() => { onClose(); goTo(span.start, video) }}>{t('comun.ver')}</Button>}
         </span>
       </div>

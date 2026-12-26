@@ -32,9 +32,13 @@ def home(settings: Settings, asset: db.Row) -> Path:
     return settings.media_dir / asset["match_id"] / asset["id"]
 
 
+def _stored(settings: Settings, asset: db.Row) -> Path:
+    return Path(asset["original_path"]) if asset["storage"] == "linked" else settings.resolve(asset["original_path"])
+
+
 def find_original(settings: Settings, asset: db.Row) -> Path:
     """Dónde está el original, sin comprobar que siga siendo el que se importó. Solo para volver a prepararlo."""
-    path = Path(asset["original_path"]) if asset["storage"] == "linked" else settings.resolve(asset["original_path"])
+    path = _stored(settings, asset)
     if not path.is_file():
         raise AppError("original_no_encontrado", GONE, {"asset_id": asset["id"]}, status=409)
     return path
@@ -123,7 +127,7 @@ def register_asset(conn: sqlite3.Connection, settings: Settings, match_id: str, 
     path = Path(path).resolve(strict=True)
     info = probe.inspect(path)
     stat = path.stat()
-    size, moved = stat.st_size, _moved(conn, match_id, path, stat)
+    size, moved = stat.st_size, _moved(conn, settings, match_id, path, stat)
     asset_id = moved["id"] if moved else new_id("video_assets")
     payload: dict[str, Any] = {"asset_id": asset_id}
     if storage == "linked":
@@ -141,6 +145,8 @@ def register_asset(conn: sqlite3.Connection, settings: Settings, match_id: str, 
     where = {"filename": display_name(filename), "storage": storage, "original_path": original, "size_bytes": size,
              "linked_mtime_ns": stat.st_mtime_ns if storage == "linked" else None}
     if moved:
+        if _incomplete(settings, moved):    # se prepara desde cero: hasta entonces no hay copia ni miniaturas que enseñar
+            where |= {"status": "pending", "error": None, "proxy": None, "thumbs": None, "probe": {k: v for k, v in moved["probe"].items() if k != "built"}}
         row = db.update(conn, "video_assets", asset_id, where)
         if "source" in payload or row["status"] not in ("ready", "partial"):
             core.enqueue(conn, "ingest", payload, match_id=match_id, asset_id=asset_id, dedupe_key=f"ingest:{asset_id}")
@@ -154,14 +160,21 @@ def register_asset(conn: sqlite3.Connection, settings: Settings, match_id: str, 
     return row
 
 
-def _moved(conn: sqlite3.Connection, match_id: str, path: Path, stat: os.stat_result) -> db.Row | None:
-    """El vídeo enlazado de este partido que ya no está en su ruta y es este mismo archivo: se le dice dónde está ahora en vez
-    de crear otro sin sus etiquetas. La huella solo se calcula si el tamaño coincide."""
-    for a in db.rows(conn, "SELECT * FROM video_assets WHERE match_id=? AND storage='linked' AND size_bytes=? AND sha256 IS NOT NULL ORDER BY ord",
-                     (match_id, stat.st_size)):
-        if not Path(a["original_path"]).is_file() and _fingerprint(path, stat.st_size, stat.st_mtime_ns) == a["sha256"]:
+def _moved(conn: sqlite3.Connection, settings: Settings, match_id: str, path: Path, stat: os.stat_result) -> db.Row | None:
+    """El vídeo de este partido que ha perdido su original y es este mismo archivo: se le dice dónde está ahora en vez de crear
+    otro sin sus etiquetas. Pasa con un enlazado que se ha movido y con uno copiado al recuperar una copia de seguridad sin
+    vídeos. La huella solo se calcula si el tamaño coincide."""
+    for a in db.rows(conn, "SELECT * FROM video_assets WHERE match_id=? AND size_bytes=? AND sha256 IS NOT NULL ORDER BY ord", (match_id, stat.st_size)):
+        if not _stored(settings, a).is_file() and _fingerprint(path, stat.st_size, stat.st_mtime_ns) == a["sha256"]:
             return a
     return None
+
+
+def _incomplete(settings: Settings, asset: db.Row) -> bool:
+    """¿Falta en disco algo de lo que la base da por preparado? Una copia de seguridad sin vídeos trae la fila, pero no sus archivos."""
+    made = [*(["index.f64"] if asset["probe"].get("built") is not None else []), *(["proxy.mp4"] if asset["proxy"] else []),
+            *(["poster.jpg", "sprite.jpg"] if asset["thumbs"] else [])]
+    return any(not (home(settings, asset) / name).is_file() for name in made)
 
 
 def delete_asset(conn: sqlite3.Connection, settings: Settings, asset: db.Row) -> None:

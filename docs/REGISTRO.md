@@ -7,7 +7,7 @@ Decisiones, órdenes comprobadas, resultados y siguiente hito. Lo que no aparece
 | Decisión | Por qué | Cómo se revierte |
 |---|---|---|
 | Todo en local: FastAPI + SQLite + FFmpeg, y React en el navegador | Vídeos privados que no salen del ordenador; se instala sin servicios externos | La API ya separa interfaz y datos; SQLite se cambia en `db.py` |
-| Procesos de trabajo aparte, en dos carriles (`media`, `analysis`) | Exportar un clip no espera a un análisis largo, y un análisis que falla no cierra la aplicación | `server.Workers` |
+| Procesos de trabajo aparte, en cuatro carriles (`export`, `media`, `cuts`, `analysis`) | Exportar un clip no espera a un análisis largo ni a que se busquen los planos de un partido entero, y un análisis que falla no cierra la aplicación | `server.Workers` |
 | El tiempo de un evento es el del vídeo original, en segundos desde el primer fotograma | Es lo único que no cambia. Minuto y parte se calculan, así que mover el inicio de una parte recoloca todo sin tocar los eventos | — |
 | La copia de reproducción conserva los mismos fotogramas y sus tiempos | Permite marcar sobre la copia y cortar del original sin deriva, también con frecuencia variable de móvil | `media/jobs.py` |
 | Los clips se cortan recodificando desde el original | Copiar sin recodificar solo corta en fotogramas clave y puede desviarse segundos | — |

@@ -17,7 +17,8 @@ Referencia corta para quien toque el código. Las fuentes de verdad son tres arc
    evento incluye siempre su `t`: si la jugada se mueve, el recorte se mueve con ella.
 2. **Relojes calculados.** El reloj de periodo y el de partido no se guardan en eventos: salen de `clocks.Timeline` al leer.
 3. **`null` no es cero.** Falta de datos = `null` más un motivo. Cero observado exige cobertura revisada (`review_coverage`).
-   Tampoco es «No se ve»: un atributo sin valor está sin contestar; `"unknown"` es que se miró y el vídeo no lo enseña.
+   Tampoco es «No se ve»: un atributo sin valor está sin contestar; `"unknown"` es que se miró y el vídeo no lo enseña. En las
+   cifras ninguno de los dos es un sí ni un no: suben `unknown` y rebajan el dato a parcial, y no entran en el denominador.
 4. **Qué cuenta.** `review_status` en (`confirmed`, `corrected`), fuera de repetición (`is_replay` o tramo `replay`) y dentro de
    juego. Las propuestas se enseñan aparte, nunca sumadas.
 5. **Un pase es un pase.** Progresivo, vertical, al área… son atributos del mismo evento, no eventos nuevos.
@@ -39,7 +40,7 @@ Firmas que otros módulos usan. Se pueden ampliar con parámetros opcionales; no
 # domain/events.py
 load(conn, *, match_ids=None, ids=None, filters: dict | None = None) -> list[dict]
     # Eventos con la forma de MatchEvent (types.ts): clock, clip, counts, attack_*, derived, links, nombres.
-    # filters admite las claves de EventFilters. Orden: partido, vídeo, t.
+    # filters admite las claves de EventFilters, también ids. Orden: partido, vídeo, t.
 create(conn, match_id, data, *, author="local", label=None, change=None) -> dict      # valida contra la taxonomía
 update(conn, event_id, patch, *, author="local", label=None, change=None) -> dict     # confirmado + cambio de contenido -> corrected si venía de auto
 delete(conn, event_id, *, author="local", change=None) -> None
@@ -52,6 +53,8 @@ base() -> dict; for_project(conn, project_id) -> list[dict]; find_type(definitio
 DEFAULTS: dict[str, CriteriaDef]; for_project(conn, project_id) -> dict    # valores vigentes + "version"
 # metrics/engine.py
 compute(conn, query: dict) -> dict            # MetricsResult
+value(metric_id, scope) -> dict               # MetricValue sobre un Scope ya leído: varias métricas del mismo sujeto, una sola lectura
+stats_csv(conn, match_id, *, player_id=None, team_id=None, period_ids=None, zone=None, phase=None, score_state=None, pressure=None) -> str
 exposure(conn, match_id, player_id=None, period_ids=None, team_id=None) -> dict      # Exposure
 heatmap(conn, query) -> dict; pitch(conn, query) -> dict; compare(conn, body) -> dict
 # metrics/derived.py
@@ -63,12 +66,16 @@ cut(src: Path, dst: Path, t_start, t_end, asset: dict, *, audio=True, on_progres
 # media/service.py
 register_asset(conn, settings, match_id, path, *, filename, storage, origin="personal", origin_note="", label="") -> dict  # y encola ingest
 asset_view(asset_row) -> dict                 # VideoAsset con URLs
+original_path(settings, asset) -> Path        # la única forma de abrir un original: comprueba que está y que sigue siendo el mismo
+# media/folders.py
+allowed(settings, text) -> Path               # ruta real de un vídeo que se puede enlazar; si no, 403 o 404 con su motivo
 
 # vision/samples.py   empaquetado de muestras (dtype SAMPLE, DETECTION)
 # vision/paths.py
-player_paths(conn, match_id, player_id, asset_id=None) -> list[dict]        # PlayerPath + "samples": np.ndarray opcional
-positions(conn, match_id, asset_id, t_from, t_to, player_id=None, hz=None) -> list[dict]   # FieldPosition, solo con calibración válida
-player_track_metric(conn, match_id, player_id) -> list[dict]
+Ground(conn, match_id)                        # calibraciones, reloj y equipos leídos una vez: para llamar muchas veces a las tres de abajo
+player_paths(conn, match_id, player_id, asset_id=None, ground=None) -> list[dict]          # PlayerPath + "samples": np.ndarray opcional
+positions(conn, match_id, asset_id, t_from, t_to, player_id=None, hz=None, ground=None) -> list[dict]   # FieldPosition, solo con calibración válida
+player_track_metric(conn, match_id, player_id, ground=None) -> list[dict]
     # tramos continuos válidos para distancia: [{asset_id, t: np.ndarray, x: np.ndarray, y: np.ndarray, interpolated: np.ndarray}]
 # vision/calibration.py
 field_at(conn, asset_id, t, img_points) -> list[tuple[float, float] | None]
@@ -86,18 +93,72 @@ to_html(conn, report) -> str                  # imprimible y autocontenido
 
 ## Trabajos
 
-`jobs/core.py`. Carriles `media` (importar, cortar, planos) y `analysis` (seguimiento, propuestas), un proceso cada uno, para
-que exportar un clip no espere a un análisis largo. Etapas persistidas, latido, recuperación y cancelación. Al arrancar se quitan
+`jobs/core.py`. Un proceso por carril y, dentro de cada uno, por orden: `export` (clips y montajes), `media` (importar y copias de
+seguridad), `cuts` (buscar planos, que empieza solo al importar) y `analysis` (seguimiento, propuestas, movimiento de la calibración). Así
+exportar un clip no espera a nada que dure lo que un partido. `Health.workers` trae uno por carril. Etapas persistidas, latido, recuperación y cancelación. Al arrancar se quitan
 los restos de procesos que murieron a medias (`core.sweep`).
 
 La copia de seguridad también es un trabajo: `POST /backups` con `background: true` responde 202 con el `Job` (`kind: "backup"`,
 `result` con la forma de `Backup`). Sin `background` espera a que termine y devuelve la copia.
+
+## Lo que no se ve en las firmas
+
+**Deshacer lo que se ve.** `POST /matches/{id}/undo` y `/redo` admiten `expected_group_id`: el paso que la persona tiene delante. Si
+entretanto otro cambio se ha puesto por medio, 409 `paso_cambiado` y no se toca nada. `ChangeGroup.id` es ese identificador.
+
+**Cambiar los equipos de un partido.** Es un paso de deshacer. Lo etiquetado va con su equipo: si los dos se intercambian, cada uno conserva
+lo suyo; si uno se sustituye por otro, lo suyo pasa al que entra. Con el equipo que cambia de lado van también `own_side`, el marcador
+y hacia dónde ataca en cada parte, salvo que vengan en la misma petición. Para intercambiarlos hay que mandar los dos lados en un solo
+`PATCH /matches/{id}`: de uno en uno, el primero dejaría al mismo equipo en los dos.
+
+**Varios a la vez.** `PATCH /matches/{id}/segments` (`{items: [{id, …campos de un tramo}]}`) y `PATCH /matches/{id}/control`
+(`{ids, review_status: "confirmed" | "rejected"}`) son todo o nada y un solo paso de deshacer. Los límites se comprueban contra cómo quedan
+los demás de la lista, no contra cómo estaban: dos tramos vecinos pueden mover su frontera común en la misma petición. Una lista
+vacía devuelve `[]` y no gasta un paso.
+
+**Colecciones.** `PUT /collections/{id}/items` manda el orden completo, así que podría borrar lo que otra ventana acaba de añadir. Con
+`expected_updated_at` responde 409 `coleccion_cambiada` si la colección es más nueva. Cambiar sus elementos mueve su `updated_at`.
+
+**Asistente.** `team_id` sin `player_id`: «nosotros» es ese equipo, «el rival» es el otro, los dorsales son los suyos y una pregunta sin
+sujeto habla de él; si nombra a uno de los dos equipos, habla del que nombra. «Mis» sigue siendo la persona solo si juega en ese equipo. Con `player_id`, `team_id` no cuenta. `filters` son los de
+la lista de eventos y dan las mismas jugadas que la respuesta. Cuando esa lista no sabe repetir la condición (quién recibe, en qué
+medio campo, lo que cuenta una métrica), llevan `match_id` e `ids`: las jugadas una a una, que pueden ser muchas.
+
+**Muestra pequeña.** `MetricValue.small_sample` es verdadero en porcentajes y cocientes con menos de `small_sample_n` acciones en el
+denominador (o `small_sample_min` minutos, si se mide en minutos). El valor se da igual y `reason` lo avisa; no cambia `status`, que habla de
+cuánto se ha revisado.
+
+**Estadísticas en CSV.** `GET /matches/{id}/stats.csv` admite `player_id`, `team_id`, `period_ids`, `zone`, `phase`, `score_state` y
+`pressure`, y da las mismas cifras que la pantalla con esos filtros. Está hecho para una hoja de cálculo en español: UTF-8 con BOM,
+separador `;`, coma decimal y CRLF. Un texto que empieza por `=`, `+`, `-` o `@` lleva delante un apóstrofo, para que no se ejecute
+como fórmula. Una casilla vacía es que no hay dato; `status` y `reason` dicen por qué. Cada fila repite partido, sujeto, partes, filtros
+y versiones: suelta, sigue diciendo de qué es.
+
+**Carpetas de vídeos.** Un vídeo se enlaza por su ruta solo desde las carpetas de `GET /system/import-dirs`. Las `fixed` vienen de
+`ENTRELINEAS_CARPETAS_IMPORTACION`; las demás se guardan con `PUT` (la lista completa de las añadidas) en `carpetas.json`, en la carpeta de
+datos. Son de este equipo: no van en la copia de seguridad y restaurar no las cambia. No se admite el disco entero, la carpeta de
+datos ni un archivo. Una que ya estaba se conserva aunque ahora no se vea (`exists: false`): puede ser un disco sin enchufar.
+
+**Traer otra vez un vídeo.** Al enlazar o subir un archivo a su partido, si hay un vídeo al que le falta el original y es el mismo (tamaño
+y huella), se reconecta: mismo `VideoAsset`, mismas etiquetas. Si además faltan la copia de reproducción o las miniaturas, vuelve
+a `pending` y se preparan. Es lo que pasa tras restaurar una copia sin vídeos. Solo mira en ese partido.
+
+**Recalibrar.** Volver a marcar un fotograma sustituye a su calibración solo en el tramo nuevo. Lo que queda fuera sigue con la anterior,
+partida en dos si hace falta, así que `t_ref` puede caer fuera de `[t_start, t_end)`.
 
 ## Situaciones que la API nombra
 
 | Código | Cuándo | Qué hacer |
 | --- | --- | --- |
 | 409 `no_se_puede_deshacer` | El paso depende de algo que se borró (jugador, vídeo, equipo) | Queda apartado (`stuck`) y `undo_label` ya dice el anterior: se puede volver a pulsar |
+| 409 `paso_cambiado` | El paso que tocaría deshacer o rehacer ya no es `expected_group_id` | `detail` trae `group_id` y `label` del que toca ahora: enseñarlo y dejar que la persona decida |
+| 409 `equipo_con_datos` | Se quita del partido un equipo con jugadas o jugadores sin poner otro, o el que entra ya tiene cosas suyas en este partido | Nada cambia. `detail.team_id` es el equipo: elegir otro en su lugar, o mover antes lo suyo |
+| 422 `mismo_equipo` | El equipo elegido ya es el otro del partido | Si están al revés, mandar los dos lados en la misma petición |
+| 409 `coleccion_cambiada` | La colección se ha guardado en otra ventana después de `expected_updated_at` | Volver a cargarla y repetir el cambio; `detail.updated_at` es la fecha actual |
+| 409 `control_solapado` | Una posesión pisaría a otra ya aceptada | No se ha guardado ninguna de la lista |
+| 403 `ruta_no_permitida` | El vídeo está en una carpeta que no es de las permitidas | `detail.suggested` es la carpeta que habría que añadir en Ajustes, o `null` si no se puede añadir |
+| 422 `carpeta_no_valida` | La carpeta que se quiere añadir no sirve | `message` dice por qué y `detail.path`, cuál era |
+| 422 `equipo_no_valido` | Se pregunta al asistente por un equipo que no juega esos partidos | Elegir uno de los dos |
 | 409 `original_no_encontrado` | El vídeo enlazado no está en su ruta | Volver a importarlo: si es el mismo archivo se conecta con el vídeo que ya había, sin duplicarlo |
 | 409 `original_cambiado` | En la ruta del vídeo enlazado hay ahora otro archivo | No se corta ni se analiza: saldrían imágenes de otra cosa |
 | 507 `sin_espacio`, 503 `ocupado` | Disco lleno o base ocupada | Lo último no se ha guardado; se dice así |

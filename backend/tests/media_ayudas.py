@@ -39,7 +39,7 @@ def ingest(conn, settings, path: Path, match_id: str | None = None, *, expect: s
     """Registra un vídeo, vacía la cola y devuelve la fila resultante."""
     match_id = match_id or new_match(conn)["id"]
     row = service.register_asset(conn, settings, match_id, path, **{"filename": path.name, "storage": "linked", **kw})
-    job = next(j for j in core.run_pending(conn, settings, "media") if j["kind"] == "ingest")
+    job = next(j for j in core.run_pending(conn, settings) if j["kind"] == "ingest")
     assert job["status"] == expect, job["error"]
     return db.get(conn, "video_assets", row["id"])
 

@@ -33,6 +33,7 @@
 .lib-files li { display: flex; align-items: center; gap: var(--sp-2); padding: 8px 10px; }
 .lib-files li + li { border-top: 1px solid var(--line); }
 .lib-files svg { flex: none; }
+.lib-dir { margin-bottom: var(--sp-2); overflow-wrap: anywhere; }
 .lib-file-label { width: 180px; min-height: 30px; font-size: var(--t-sm); }
 .lib-confirm { scroll-margin-bottom: 88px; } /* el pie del diálogo tapa lo que queda debajo */
 .lib-error { color: var(--bad-ink); }

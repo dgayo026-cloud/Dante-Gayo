@@ -47,28 +47,41 @@ export async function saveEvent(matchId: Id, id: Id, patch: Parameters<typeof ap
 export async function toastUndo(matchId: Id, text: string): Promise<void> {
   expireActions(undoScope(matchId))
   const step = await enqueue(() => api.history(matchId, 1)).catch(() => [])
-  toast(text, step[0] && { scope: undoScope(matchId), action: { label: t('comun.deshacer'), run: () => void undoStep(matchId, step[0].id) } })
+  toast(text, step[0] && { scope: undoScope(matchId), action: { label: t('comun.deshacer'), run: () => void stepHistory(matchId, 'undo', step[0].id) } })
 }
 
-/** Deshace un paso concreto, y solo si sigue siendo el último: el servidor deshace siempre el más reciente. */
-async function undoStep(matchId: Id, step: Id): Promise<void> {
-  try {
-    if ((await enqueue(() => api.history(matchId, 50))).find((g) => !g.undone)?.id === step) return await stepHistory(matchId, 'undo')
-    toast(t('editor.deshacer_tarde'), { tone: 'info', ms: 6000 })
-  } catch (e) { toastError(e) }
+const RECENT = 50
+/** El paso que tocaría ahora, contando igual que el servidor. Sin saberlo seguro no se exige ninguno. */
+async function nextStep(matchId: Id, dir: 'undo' | 'redo'): Promise<Id | undefined> {
+  const recent = await api.history(matchId, RECENT)
+  // Los deshechos están arriba, seguidos: si llenan la lista, el que toca rehacer puede estar más abajo.
+  if (dir === 'redo' && recent.length === RECENT && recent.every((g) => g.undone)) return undefined
+  const live = recent.filter((g) => g.undone === (dir === 'redo') && !g.stuck)
+  return (dir === 'undo' ? live[0] : live.at(-1))?.id
 }
 
-/** Deshace o rehace el último paso del partido y dice cuál ha sido. */
-export async function stepHistory(matchId: Id, dir: 'undo' | 'redo'): Promise<void> {
+/**
+ * Deshace o rehace un paso del partido y dice cuál ha sido. El servidor solo lo hace si es el que se espera: en otra pestaña
+ * se puede haber cambiado algo entre medias. Con `step` es ese y ningún otro; sin él, el último que hay al pulsar.
+ */
+export async function stepHistory(matchId: Id, dir: 'undo' | 'redo', step?: Id): Promise<void> {
   expireActions(undoScope(matchId))
+  const back = dir === 'undo'
   try {
-    const { group } = await enqueue(() => api[dir](matchId))
-    if (!group) { toast(t(dir === 'undo' ? 'editor.nada_que_deshacer' : 'editor.nada_que_rehacer'), { tone: 'info' }); return }
-    toast(t(dir === 'undo' ? 'editor.deshecho' : 'editor.rehecho', { que: group.label }), {
-      scope: undoScope(matchId), action: dir === 'undo' ? { label: t('comun.rehacer'), run: () => void stepHistory(matchId, 'redo') } : { label: t('comun.deshacer'), run: () => void undoStep(matchId, group.id) },
+    const { group } = await enqueue(async () => api[dir](matchId, step ?? await nextStep(matchId, dir)))
+    if (!group) { toast(t(back ? 'editor.nada_que_deshacer' : 'editor.nada_que_rehacer'), { tone: 'info' }); return }
+    toast(t(back ? 'editor.deshecho' : 'editor.rehecho', { que: group.label }), {
+      scope: undoScope(matchId), action: { label: t(back ? 'comun.rehacer' : 'comun.deshacer'), run: () => void stepHistory(matchId, back ? 'redo' : 'undo', group.id) },
     })
   } catch (e) {
-    if (e instanceof ApiError && e.status === 404) toast(t(dir === 'undo' ? 'editor.nada_que_deshacer' : 'editor.nada_que_rehacer'), { tone: 'info' })
+    if (e instanceof ApiError && e.code === 'paso_cambiado') {
+      // El servidor dice qué paso toca ahora: se nombra y se ofrece, que en el móvil no hay teclas para seguir.
+      const now = e.detail as { group_id?: Id | null; label?: string | null } | null, next = now?.group_id
+      toast([t(back ? 'editor.deshacer_tarde' : 'editor.rehacer_tarde'), next && t(back ? 'editor.deshacer_ahora' : 'editor.rehacer_ahora', { que: now.label ?? '' })].filter(Boolean).join(' '), {
+        tone: 'info', ms: 9000, scope: undoScope(matchId), ...(next && { action: { label: t(back ? 'editor.deshacer_eso' : 'editor.rehacer_eso'), run: () => void stepHistory(matchId, dir, next) } }),
+      })
+    }
+    else if (e instanceof ApiError && e.status === 404) toast(t(back ? 'editor.nada_que_deshacer' : 'editor.nada_que_rehacer'), { tone: 'info' })
     else toastError(e)
   } finally { refreshSoon(matchId, 0) }
 }

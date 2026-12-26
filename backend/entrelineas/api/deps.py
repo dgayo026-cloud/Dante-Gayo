@@ -24,5 +24,17 @@ def conn_dep(request: Request) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def read_dep(request: Request) -> Iterator[sqlite3.Connection]:
+    """Toda la petición lee el mismo estado de la base, aunque a la vez se borre un partido. Si intenta escribir, falla."""
+    conn = db.connect(request.app.state.settings.db_path)
+    try:
+        conn.execute("PRAGMA query_only = ON")
+        with db.snapshot(conn):
+            yield conn
+    finally:
+        conn.close()
+
+
 Conn = Annotated[sqlite3.Connection, Depends(conn_dep)]
+Read = Annotated[sqlite3.Connection, Depends(read_dep)]
 Cfg = Annotated[Settings, Depends(settings_dep)]

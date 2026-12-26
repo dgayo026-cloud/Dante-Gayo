@@ -10,6 +10,7 @@ export const analisis = {
   // Minutos
   exposicion: 'Minutos que hay detrás', exp_por_partes: 'Ver por partes',
   exp_played: 'Jugados', exp_recorded: 'Grabados', exp_visible: 'En imagen', exp_reliable: 'Bien identificado', exp_calibrated: 'Con el campo medido', exp_reviewed: 'Revisados',
+  exp_falta_en: 'Falta en {n} de {m} partidos. En el resto suma {x}',
   exp_played_declared: 'Los que has indicado', exp_played_stints: 'Según los tramos en el campo que has marcado', exp_played_none: 'No consta cuánto jugó. Indícalo en Configurar',
   exp_recorded_es: 'Juego que sale en el vídeo', exp_recorded_falta: 'Sin vídeo',
   exp_visible_es: 'Se le ve en la imagen', exp_visible_falta: 'Nadie le ha seguido en el vídeo. Márcale en el editor',
@@ -18,7 +19,7 @@ export const analisis = {
   exp_reviewed_es: 'Etiquetados y dados por revisados', exp_reviewed_falta: 'Nada marcado como revisado',
 
   // Datos
-  principales: 'Lo principal', por_areas: 'Datos por apartados', csv: 'Descargar datos (CSV)', csv_bloqueado: 'La descarga no separa por {filtros}. Quita ese filtro para descargar las mismas cifras que ves.',
+  principales: 'Lo principal', por_areas: 'Datos por apartados', csv: 'Descargar datos (CSV)',
   sin_eventos: 'Todavía no hay jugadas etiquetadas', sin_eventos_texto: 'Los datos salen de las jugadas que etiquetas en el editor. Cuando haya alguna, aparecerán aquí.', ir_al_editor: 'Etiquetar en el editor',
   col_metrica: 'Dato', col_valor: 'Valor', col_de: 'De cuántas', col_tasa: 'Por minutos', col_muestra: 'Jugadas', col_cobertura: 'Minutos revisados', col_estado: 'Estado',
   n_de_m: '{n} de {m}', min_de_min: '{n} de {m} min', tasa: '{v} por {n} min', sin_resultado: '{n} sin resultado', propuestas_uno: '{n} propuesta sin confirmar', propuestas_otros: '{n} propuestas sin confirmar',

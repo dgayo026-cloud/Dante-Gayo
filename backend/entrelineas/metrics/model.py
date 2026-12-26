@@ -28,6 +28,8 @@ class Result:
 
     value: float | None
     events: list[Row] = field(default_factory=list)     # muestra que respalda el valor
+    tagged: list[Row] | None = None                     # lo que se cuenta, si no son esos eventos: de ahí sale si se etiquetó a mano
+    bare: list[Row] = field(default_factory=list)       # secuencias que cuentan y no tienen ninguna jugada: se abre su tramo
     n: int | None = None                                # tamaño de muestra si no son eventos
     numerator: float | None = None
     denominator: float | None = None

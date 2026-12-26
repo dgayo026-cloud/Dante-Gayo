@@ -180,7 +180,11 @@ def _position_by_possession(s: Scope) -> Result:
     for part, pts in used:
         time = control_time(part)
         for key in values:
-            mask = np.array([any(a <= t < b for a, b in time[key].get(p, [])) for p, t in zip(pts.period, pts.period_s, strict=True)], bool)
+            mask = np.zeros(len(pts.period_s), bool)
+            for pid, spans in time[key].items():
+                starts, ends = np.array(spans).reshape(-1, 2).T
+                i = np.searchsorted(starts, pts.period_s, side="right") - 1
+                mask |= (pts.period == pid) & (i >= 0) & (pts.period_s < ends[np.maximum(i, 0)] if len(ends) else False)
             values[key].append((pts.fx[mask], pts.weight_s[mask]))
     height, detail = {}, []
     for key, label in (("own", "Con balón"), ("rival", "Sin balón")):
@@ -193,27 +197,27 @@ def _position_by_possession(s: Scope) -> Result:
     return _space_result(s, height["own"] - height["rival"], detail, used, missing)
 
 
+def _rival_distance(part: MatchScope, e: Row) -> float | None:
+    """Metros hasta el rival visible más próximo a quien recibe. None sin calibración o sin rivales a la vista."""
+    from ..vision import paths
+
+    rival = next((t for t in part.sides if t != e["team_id"]), None) if e["team_id"] in part.sides else None
+    if rival is None or e["asset_id"] not in part.calibrated_assets:
+        return None
+    near = paths.positions(part.conn, part.id, e["asset_id"], max(0.0, e["t"] - 0.3), e["t"] + 0.3, ground=part.ground)
+    own = [p for p in near if e["player_id"] and p["player_id"] == e["player_id"]]
+    me = (e["field_x"], e["field_y"]) if e["field_x"] is not None else min(((abs(p["t"] - e["t"]), (p["x"], p["y"])) for p in own), default=(0, None))[1]
+    return min((hypot(p["x"] - me[0], p["y"] - me[1]) for p in near if p["team_id"] == rival), default=None) if me else None
+
+
 @metric("nearest_opponent", "advanced", "Rival visible más cercano al recibir", "m",
         "Mediana de la distancia al rival visible más próximo en cada recepción con calibración válida. Un rival fuera de plano o tapado no se ve, así que la distancia real puede ser menor.",
         inputs=("recepciones", "seguimiento de los dos equipos", "calibración válida", "medidas reales del campo"), source="Eventos y seguimiento proyectado al campo", needs=reviewed_self("participation"))
 def _nearest_opponent(s: Scope) -> Result:
-    from ..vision import paths
-
     pool = [e for e in s.mine if e["type"] == "reception"]
     if pool and not all(p.dims_known for p in s.parts):
         return Result(None, missing=NO_DIMS)
-    found: list[tuple[Row, float]] = []
-    for e in pool:
-        part = s.part_of(e)
-        rival = next((t for t in part.sides if t != e["team_id"]), None) if e["team_id"] in part.sides else None
-        if rival is None or e["asset_id"] not in part.calibrated_assets:
-            continue
-        near = paths.positions(part.conn, part.id, e["asset_id"], max(0.0, e["t"] - 0.3), e["t"] + 0.3)
-        own = [p for p in near if e["player_id"] and p["player_id"] == e["player_id"]]
-        me = (e["field_x"], e["field_y"]) if e["field_x"] is not None else min(((abs(p["t"] - e["t"]), (p["x"], p["y"])) for p in own), default=(0, None))[1]
-        rivals = [hypot(p["x"] - me[0], p["y"] - me[1]) for p in near if p["team_id"] == rival] if me else []
-        if rivals:
-            found.append((e, min(rivals)))
+    found = [(e, d) for e in pool if (d := s.part_of(e).once(f"rival:{e['id']}", lambda part, e=e: _rival_distance(part, e))) is not None]
     return Result(median(d for _, d in found) if found else None, [e for e, _ in found], **gaps("Recepciones sin calibración válida o sin rivales visibles", len(found), len(pool)),
                   breakdown=[{"key": e["id"], "label": e["clock"]["label"], "value": d, "n": 1, "event_ids": [e["id"]]} for e, d in found])
 

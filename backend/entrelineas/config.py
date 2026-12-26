@@ -56,6 +56,11 @@ class Settings:
         return self.data_dir / "copias"
 
     @property
+    def folders_path(self) -> Path:
+        """Carpetas de vídeos añadidas en Ajustes. Es de este equipo: no viaja en las copias (media/folders.py)."""
+        return self.data_dir / "carpetas.json"
+
+    @property
     def tmp_dir(self) -> Path:
         """Archivos a medio escribir. Se publican con os.replace al terminar y verificar."""
         return self.data_dir / "tmp"

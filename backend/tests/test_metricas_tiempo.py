@@ -253,6 +253,81 @@ def test_secuencias_que_acaban_en_tiro_y_llegan_al_area(conn, make):
     assert (box["numerator"], box["denominator"], box["unknown"], box["value"]) == (1, 2, 2, 50.0)
 
 
+def _sequence(conn, m, phase, a, b, **kw):
+    return db.insert(conn, "sequences", {"match_id": m.id, "asset_id": m.asset, "phase": phase, "team_id": m.home, "t_start": a, "t_end": b, **kw})
+
+
+def test_el_tiro_del_rival_enlazado_no_es_del_equipo_de_la_secuencia(conn, make):
+    """La jugada entera se enlaza a la secuencia, también lo que hace el rival al robar. Su tiro no es nuestro."""
+    m = match_with_player(conn, make, stints=FULL)
+    lost = m.tag("loss", at(1, 5) + 5, xy=(60, 34))
+    theirs = m.tag("shot", at(1, 5) + 12, "saved", team=m.away, xy=(5, 34))
+    _sequence(conn, m, "attack", at(1, 5), at(1, 5) + 15, event_ids=[lost["id"], theirs["id"]])
+    m.review_all(scope="all")
+    v = m.ask("sequence_shot_pct", "attacks_into_box_pct", "shot_sequence_origin", team_id=m.home)
+    assert [(x["numerator"], x["value"]) for x in v.values()] == [(0, 0), (0, 0), (0, 0)]
+    assert not any(theirs["id"] in x["event_ids"] for x in v.values())
+    # Una acción propia enlazada cuenta aunque caiga fuera del tramo, y una sin equipo es de quien es la secuencia.
+    late = m.tag("shot", at(1, 5) + 40, "saved", xy=(95, 34))
+    loose = m.tag("shot", at(1, 8) + 40, "saved", who=None)
+    _sequence(conn, m, "attack", at(1, 5) + 20, at(1, 5) + 30, event_ids=[late["id"]])
+    _sequence(conn, m, "attack", at(1, 8) + 20, at(1, 8) + 30, event_ids=[loose["id"]])
+    v = m.ask("sequence_shot_pct", team_id=m.home)
+    assert (v["numerator"], v["denominator"]) == (2, 3) and set(v["event_ids"]) == {late["id"], loose["id"]}
+
+
+def test_como_acaba_la_secuencia_cuenta_aunque_no_se_etiquete_el_tiro(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    carry = m.tag("carry", at(1, 5) + 5, "success", xy=(60, 34), to=(70, 34))
+    _sequence(conn, m, "attack", at(1, 5), at(1, 5) + 15, outcome="shot")
+    m.review_all(scope="all")
+    v = m.ask("sequence_shot_pct", "shot_sequence_origin", team_id=m.home)
+    assert (v["sequence_shot_pct"]["value"], v["sequence_shot_pct"]["numerator"], v["sequence_shot_pct"]["denominator"]) == (100, 1, 1)
+    assert v["shot_sequence_origin"]["value"] == 1 and v["sequence_shot_pct"]["event_ids"] == [carry["id"]]
+    _sequence(conn, m, "defence", at(1, 10), at(1, 10) + 15, outcome="goal")        # ese gol es del rival
+    _sequence(conn, m, "attack", at(1, 15), at(1, 15) + 15, outcome="cleared")
+    v = m.ask("sequence_shot_pct", "shot_sequence_origin", team_id=m.home)
+    assert (v["sequence_shot_pct"]["numerator"], v["sequence_shot_pct"]["denominator"], v["shot_sequence_origin"]["value"]) == (1, 2, 1)
+
+
+def test_una_secuencia_creada_a_mano_ensena_sus_jugadas_y_consta_como_manual(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    a, b, c = (m.tag("pass", at(1, 5) + s, "success") for s in (3, 6, 30))
+    _sequence(conn, m, "attack", at(1, 5), at(1, 5) + 15)                                       # sin enlazar nada: lo que cae dentro
+    _sequence(conn, m, "build_up", at(1, 5) + 20, at(1, 5) + 40, event_ids=[c["id"]])
+    m.review_all(scope="all")
+    v = m.ask("sequences", "sequence_duration", team_id=m.home)
+    for x in v.values():
+        assert x["event_ids"] == [a["id"], b["id"], c["id"]] and x["sources"] == {"manual": 2, "auto": 0, "import": 0} and x["n"] == 2
+    assert {r["key"]: r["event_ids"] for r in v["sequences"]["breakdown"]} == {"build_up": [c["id"]], "attack": [a["id"], b["id"]]}
+
+
+def test_una_secuencia_vacia_abre_su_tramo(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    bare = {"id": _sequence(conn, m, "attack", at(1, 5), at(1, 5) + 15, outcome="shot")["id"], "match_id": m.id}
+    inside = m.tag("pass", at(1, 10) + 3, "success")
+    _sequence(conn, m, "attack", at(1, 10), at(1, 10) + 15)
+    m.review_all(scope="all")
+    v = m.ask("sequences", "sequence_duration", "sequence_shot_pct", team_id=m.home)
+    assert (v["sequences"]["event_ids"], v["sequences"]["sequences"], v["sequence_duration"]["sequences"]) == ([inside["id"]], [bare], [bare])
+    assert v["sequences"]["breakdown"][0]["sequences"] == [bare]
+    assert (v["sequence_shot_pct"]["event_ids"], v["sequence_shot_pct"]["sequences"]) == ([], [bare])
+
+
+def test_una_secuencia_sin_equipo_pide_decir_cual_es_el_tuyo(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    db.update(conn, "matches", m.id, {"own_side": None})
+    _sequence(conn, m, "attack", at(1, 5), at(1, 10), team_id=None)
+    m.tag("pass", at(1, 6), "success")
+    m.review_all(scope="all")
+    v = m.ask("passes", phase="attack", team_id=m.home)
+    assert v["status"] == "unavailable" and "Indícalo en Configurar" in v["reason"] and "no hay ninguna" not in v["reason"]
+    v = m.ask("sequences", team_id=m.home)
+    assert v["status"] == "partial" and "Indícalo en Configurar" in v["reason"]
+    db.update(conn, "matches", m.id, {"own_side": "home"})
+    assert (m.ask("passes", phase="attack", team_id=m.home)["value"], m.ask("sequences", team_id=m.home)["value"]) == (1, 1)
+
+
 def test_las_fases_marcadas_en_el_editor_son_secuencias(conn, make):
     m = match_with_player(conn, make, stints=FULL)
     m.review_all(scope="team", team=m.home)
@@ -272,12 +347,12 @@ def test_sin_secuencias_marcadas_no_hay_cero(conn, make):
     m = match_with_player(conn, make, stints=FULL)
     m.review_all(scope="all")
     v = m.ask("sequences", "sequence_duration", team_id=m.home)
-    assert {(x["value"], x["status"]) for x in v.values()} == {(None, "pending")} and "Marca en el editor una Fase" in v["sequences"]["reason"]
+    assert {(x["value"], x["status"]) for x in v.values()} == {(None, "pending")} and "«Crear secuencia»" in v["sequences"]["reason"]
     other = match_with_player(conn, make, project_id=m.s.project_id, player=m.player, stints=FULL, title="Con secuencias")
     db.insert(conn, "sequences", {"match_id": other.id, "asset_id": other.asset, "phase": "attack", "team_id": other.home, "t_start": at(1, 5), "t_end": at(1, 6)})
     other.review_all(scope="all")
     both, = engine.compute(conn, {"match_ids": [m.id, other.id], "player_id": m.player["id"], "metric_ids": ["sequences"]})["metrics"]
-    assert (both["value"], both["status"]) == (1, "partial") and "Sin ninguna Fase marcada en: " + m.s.match["title"] in both["reason"]
+    assert (both["value"], both["status"]) == (1, "partial") and "Sin ninguna secuencia marcada en: " + m.s.match["title"] in both["reason"]
 
 
 def test_recuperacion_tras_perdida(conn, make):

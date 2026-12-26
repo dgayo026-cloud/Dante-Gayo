@@ -172,7 +172,7 @@ def create_demo(settings: Settings | None = None, analyse: bool = True) -> int:
     video = render_video(settings.data_dir / "demo" / f"partido-sintetico-{hashlib.sha256(source).hexdigest()[:8]}.mp4")
     match_id = seed_match(conn, settings, video)
     print("Preparando el vídeo…", flush=True)
-    core.run_pending(conn, settings, "media")
+    core.run_pending(conn, settings)
     if analyse:
         print("Siguiendo jugadores con el detector básico…", flush=True)
         seed_analysis(conn, settings, match_id)

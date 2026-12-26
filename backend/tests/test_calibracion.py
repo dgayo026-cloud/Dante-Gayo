@@ -11,7 +11,8 @@ from verdad import make_view, seed_players, seed_run
 
 from entrelineas import db, geometry, journal
 from entrelineas.errors import AppError
-from entrelineas.vision import calibration, paths
+from entrelineas.jobs import core
+from entrelineas.vision import calibration, motion, paths
 
 F11 = geometry.FORMATS["F11"]
 REFS = calibration.references(F11, 105.0, 68.0)
@@ -189,6 +190,21 @@ def test_camara_en_movimiento_y_deriva_medida(conn, settings, make, panning, mon
         assert np.hypot(x - 52.5, y - 40) < .6
 
 
+def test_deshacer_la_calibracion_cancela_su_trabajo_en_cola(conn, settings, make, panning, monkeypatch):
+    """Quien la deshace no tiene que encontrarse un fallo en Tareas: ya no hay nada que calcular."""
+    m, points = make.match(), panning.points(5, REFS, noise_px=.5, checks=3)
+    got = _create(conn, settings, m, points, compensate_motion=True)
+    journal.undo(conn, m.match["id"])
+    assert db.find(conn, "calibrations", got["id"]) is None
+    job, = core.run_pending(conn, settings, "analysis")
+    assert (job["kind"], job["status"], job["error"]) == ("calibration_motion", "canceled", None)
+
+    # Lo mismo si se deshace mientras se sigue la cámara.
+    again = _create(conn, settings, m, points, compensate_motion=True)
+    monkeypatch.setattr(motion, "estimate", lambda *a, **k: calibration.delete(conn, again["id"]) or {"t": np.array([5.0]), "H": np.eye(3)[None], "quality": np.ones(1)})
+    assert [j["status"] for j in core.run_pending(conn, settings, "analysis")] == ["canceled"]
+
+
 def test_segundo_fotograma_mide_y_recorta_la_deriva(conn, settings, make, panning, monkeypatch):
     m = make.match()
     aid = m.asset["id"]
@@ -268,6 +284,75 @@ def test_recalibrar_el_mismo_fotograma_sustituye_y_se_deshace(conn, settings, ma
     assert [c["id"] for c in calibration.list_views(conn, m.asset["id"])] == [b["id"]] and b["version"] == 2
     journal.undo(conn, m.match["id"])
     assert [c["id"] for c in calibration.list_views(conn, m.asset["id"])] == [a["id"]]
+
+
+def _spans(conn, m):
+    return [(c["t_start"], c["t_end"], c["version"]) for c in db.rows(conn, "SELECT * FROM calibrations WHERE asset_id=? ORDER BY t_start", (m.asset["id"],))]
+
+
+def _table(conn, m):
+    return db.rows(conn, "SELECT id, t_start, t_end, version, status, status_reason, drift, h FROM calibrations WHERE asset_id=? ORDER BY id", (m.asset["id"],))
+
+
+def test_recalibrar_un_trozo_no_borra_la_calibracion_del_resto(conn, settings, make, view):
+    m = make.match()
+    old = _create(conn, settings, m, view.points(5, REFS, checks=3))
+    before, center = _table(conn, m), calibration.field_at(conn, m.asset["id"], 15.0, [(.5, .5)])
+    _create(conn, settings, m, view.points(5, REFS, noise_px=1, checks=3), t_start=3.0, t_end=8.0)
+    assert _spans(conn, m) == [(0, 3, 1), (3, 8, 2), (8, 20, 1)]
+    assert db.get(conn, "calibrations", old["id"])["t_end"] == 3 and {c["status"] for c in _table(conn, m)} == {"valid"}
+    assert calibration.FieldMap.load(conn, m.asset["id"]).intervals() == [(0, 20)]
+    assert calibration.field_at(conn, m.asset["id"], 15.0, [(.5, .5)]) == center, "fuera del tramo nuevo vale la de antes"
+    assert calibration.field_at(conn, m.asset["id"], 5.0, [(.5, .5)]) != center, "dentro, la nueva"
+    journal.undo(conn, m.match["id"])
+    assert _table(conn, m) == before
+    journal.redo(conn, m.match["id"])
+    assert _spans(conn, m) == [(0, 3, 1), (3, 8, 2), (8, 20, 1)]
+    # Otra vez el mismo fotograma, ahora hasta el final salvo un pico que es redondeo: no queda un trozo de centésimas.
+    _create(conn, settings, m, view.points(5, REFS, checks=3), t_start=0.02, t_end=20.0)
+    assert _spans(conn, m) == [(0.02, 20, 3)]
+
+
+def test_recalibrar_un_trozo_con_la_camara_en_movimiento(conn, settings, make, panning, monkeypatch):
+    m = make.match()
+    aid = m.asset["id"]
+    _true_motion(panning, monkeypatch)
+    old = _create(conn, settings, m, panning.points(5, REFS, checks=3), compensate_motion=True)
+    calibration.run_motion(conn, settings, old["id"])
+    conn.execute("UPDATE jobs SET status='done'")
+    img = [(.5, .6)]
+    before, far = _table(conn, m), calibration.field_at(conn, aid, 15.0, img)
+    assert far[0] == pytest.approx(tuple(geometry.apply_h(np.linalg.inv(panning.h(15)), img)[0]), abs=.3)
+    new = _create(conn, settings, m, panning.points(5, REFS, checks=3), t_start=3.0, t_end=8.0, compensate_motion=True)
+    # Cada trozo sigue a la cámara con su movimiento, sin esperar a ningún cálculo: solo la nueva lo tiene pendiente.
+    assert _spans(conn, m) == [(0, 3, 1), (3, 8, 2), (8, 20, 1)]
+    assert calibration.field_at(conn, aid, 15.0, img)[0] == pytest.approx(far[0], abs=1e-6)
+    assert calibration.field_at(conn, aid, 1.0, img) != [None] and calibration.field_at(conn, aid, 5.0, img) == [None]
+    assert [j["payload"]["calibration_id"] for j in db.rows(conn, "SELECT payload FROM jobs WHERE status='queued'")] == [new["id"]]
+    calibration.run_motion(conn, settings, new["id"])
+    assert calibration.FieldMap.load(conn, aid).intervals()[0][0] <= .1 and calibration.field_at(conn, aid, 5.0, img) != [None]
+    journal.undo(conn, m.match["id"])
+    assert _table(conn, m) == before and calibration.field_at(conn, aid, 15.0, img) == far
+    # Al rehacer, el segundo trozo vuelve sin su movimiento: se calcula de nuevo desde su fotograma, que queda fuera de él.
+    journal.redo(conn, m.match["id"])
+    conn.execute("UPDATE jobs SET status='done'")
+    calibration.list_views(conn, aid)
+    last = db.one(conn, "SELECT id FROM calibrations WHERE t_start=8")
+    assert last["id"] in [j["payload"]["calibration_id"] for j in db.rows(conn, "SELECT payload FROM jobs WHERE status='queued'")]
+    calibration.run_motion(conn, settings, last["id"])
+    assert calibration.field_at(conn, aid, 15.0, img)[0] == pytest.approx(far[0], abs=1e-6)
+
+
+def test_lo_que_queda_de_una_calibracion_no_vale_mas_que_antes(conn, settings, make, panning):
+    """Otro fotograma demostró que la cámara se movía. Lo que queda a los lados del tramo nuevo sigue sin valer, aunque dentro ya no haya con qué medirlo."""
+    m = make.match()
+    _create(conn, settings, m, panning.points(5, REFS, checks=3))
+    _create(conn, settings, m, panning.points(9, REFS, checks=3), t_ref=9.0, t_start=8.5, t_end=9.5)
+    status = lambda: {(c["t_start"], c["t_end"]): c["status"] for c in _table(conn, m)}  # noqa: E731
+    assert status() == {(0, 20): "low_quality", (8.5, 9.5): "valid"}
+    _create(conn, settings, m, panning.points(5, REFS, checks=3), t_start=4.5, t_end=5.5)     # solo donde aún no se había movido
+    assert status() == {(0, 4.5): "low_quality", (4.5, 5.5): "valid", (5.5, 20): "low_quality", (8.5, 9.5): "valid"}
+    assert calibration.field_at(conn, m.asset["id"], 15.0, [(.5, .6)]) == [None]
 
 
 def test_deshacer_un_borrado_vuelve_a_calcular_el_movimiento(conn, settings, make, panning, monkeypatch):

@@ -34,8 +34,12 @@ _NULLIFY: dict[str, list[tuple[str, str]]] = {"periods": [("events", "period_id"
 
 # Filas que no se deshacen enteras, pero cuyo vínculo con algo que sí se deshace hay que poder devolver. De ellas solo se
 # apunta esa columna: deshacer no pisa un título de clip cambiado después.
-_LINKED: dict[str, list[tuple[str, str]]] = {"events": [("clips", "event_id")]}
+_LINKED: dict[str, list[tuple[str, str]]] = {"events": [("clips", "event_id")], "sequences": [("clips", "sequence_id")]}
 LINK_ONLY = {"clips"}
+
+# Lo etiquetado en un partido lleva el equipo, no el lado. Al cambiar quién juega pasa en bloque de un equipo a otro (`team_moves`).
+SIDES = ("home_team_id", "away_team_id")
+TEAM_TABLES = ("participations", "events", "control_intervals", "sequences", "review_coverage", "tracks")
 
 
 class Change:
@@ -75,6 +79,15 @@ class Change:
             self.conn.execute(f"UPDATE {table} SET {column}=? WHERE id=?", (value, id_))
             self._log(table, id_, {"id": id_, column: before}, {"id": id_, column: value})
 
+    def change_teams(self, patch: db.Row) -> None:
+        """Cambia quién juega, con las demás columnas del partido que van con ello. De la fila solo se apuntan esas; lo etiquetado se
+        mueve en bloque y en bloque vuelve al deshacer, también lo que un análisis haya añadido entretanto."""
+        before = db.get(self.conn, "matches", self.match_id)
+        after = {**before, **patch}
+        self.conn.execute(f"UPDATE matches SET {','.join(f'{c}=?' for c in patch)} WHERE id=?", (*patch.values(), self.match_id))
+        _move_teams(self.conn, self.match_id, before, after)
+        self._log("matches", self.match_id, *({k: row[k] for k in ("id", *dict.fromkeys((*SIDES, *patch)))} for row in (before, after)))
+
     def delete(self, table: str, id_: str) -> None:
         self._check(table)
         before = db.get(self.conn, table, id_)
@@ -113,6 +126,27 @@ def bump(conn: sqlite3.Connection, match_id: str) -> None:
     conn.execute("UPDATE matches SET revision=revision+1, updated_at=? WHERE id=?", (now_iso(), match_id))
 
 
+def team_moves(old: db.Row, new: db.Row) -> dict[str, str]:
+    """A qué equipo pasa lo de cada uno al cambiar los del partido. Quien sigue jugando se queda con lo suyo aunque cambie de lado; lo de
+    quien se va es de quien entra en su lugar. Nunca lleva dos equipos al mismo, así que al revés deshace el cambio."""
+    came = [new[s] for s in SIDES if new[s] and new[s] not in (old[SIDES[0]], old[SIDES[1]])]
+    moves = {old[s]: old[s] for s in SIDES if old[s] and old[s] in (new[SIDES[0]], new[SIDES[1]])}
+    for same_side in (True, False):
+        for s in SIDES:
+            to = new[s] if same_side else came[0] if came else None
+            if old[s] and old[s] not in moves and to in came:
+                moves[old[s]] = to
+                came.remove(to)
+    return moves
+
+
+def _move_teams(conn: sqlite3.Connection, match_id: str, old: db.Row, new: db.Row) -> None:
+    for a, b in team_moves(old, new).items():
+        if a != b:
+            for table in TEAM_TABLES:
+                conn.execute(f"UPDATE {table} SET team_id=? WHERE match_id=? AND team_id=?", (b, match_id, a))
+
+
 class _Gone(Exception):
     """El paso cita algo que se ha borrado después de la biblioteca."""
 
@@ -142,6 +176,8 @@ def _restore(conn: sqlite3.Connection, table: str, id_: str, now: db.Row | None,
             raise _Gone
         if row:
             conn.execute(f"UPDATE {table} SET {','.join(f'{c}=?' for c in row)} WHERE id=?", (*row.values(), id_))
+        if table == "matches":
+            _move_teams(conn, id_, now, target)
         return True
     for column, parent, rule in parents:
         if not _present(conn, parent, row.get(column)):
@@ -152,13 +188,30 @@ def _restore(conn: sqlite3.Connection, table: str, id_: str, now: db.Row | None,
     return True
 
 
+def _keep_links(conn: sqlite3.Connection, group_id: str, table: str, id_: str, known: set[tuple[str, str]], undo: bool) -> None:
+    """Lo que se va a quitar puede tener ya vínculos que el paso no conocía, como un clip hecho después: se apuntan en él para que, al
+    recorrerlo en el otro sentido, vuelvan."""
+    for child, column in _LINKED.get(table, []):
+        for r in db.rows(conn, f"SELECT id FROM {child} WHERE {column}=?", (id_,)):
+            if (child, r["id"]) not in known:
+                linked, loose = ({"id": r["id"], column: x} for x in (id_, None))
+                conn.execute("INSERT INTO changes (group_id, entity, entity_id, before, after) VALUES (?,?,?,?,?)",
+                             (group_id, child, r["id"], *((loose, linked) if undo else (linked, loose))))
+
+
 def _replay(conn: sqlite3.Connection, group: db.Row, *, undo: bool, keep: bool) -> bool:
     """Aplica el paso entero o nada; sin `keep`, solo lo prueba. Devuelve False si ya no se puede."""
     items = db.rows(conn, "SELECT * FROM changes WHERE group_id=? ORDER BY id " + ("DESC" if undo else "ASC"), (group["id"],))
+    items.sort(key=lambda c: c["entity"] in LINK_ONLY)      # un vínculo solo se puede devolver cuando ya está aquello a lo que apunta
+    known = {(c["entity"], c["entity_id"]) for c in items}
     conn.execute("SAVEPOINT paso")
     try:
-        sides = [(c["after"], c["before"]) if undo else (c["before"], c["after"]) for c in items]
-        done = [_restore(conn, c["entity"], c["entity_id"], *side) for c, side in zip(items, sides, strict=True)]
+        done = []
+        for c in items:
+            now, target = (c["after"], c["before"]) if undo else (c["before"], c["after"])
+            if target is None:
+                _keep_links(conn, group["id"], c["entity"], c["entity_id"], known, undo)
+            done.append(_restore(conn, c["entity"], c["entity_id"], now, target))
         possible = any(done) or not items      # aplazar un asunto es un paso sin datos que cambiar
     except (_Gone, sqlite3.IntegrityError):
         possible = False
@@ -168,8 +221,11 @@ def _replay(conn: sqlite3.Connection, group: db.Row, *, undo: bool, keep: bool) 
     return possible
 
 
-def _step(conn: sqlite3.Connection, match_id: str, *, undo: bool) -> db.Row | None:
+def _step(conn: sqlite3.Connection, match_id: str, expected: str | None, *, undo: bool) -> db.Row | None:
     """Un paso atrás o adelante.
+
+    `expected` es el paso que la persona ve en el botón. Si entretanto otro cambio se ha puesto delante, no se toca nada: se
+    desharía algo que no ha pedido.
 
     Un paso puede haber quedado sin sentido porque lo que citaba (un jugador, un equipo, un vídeo) ya no está en la biblioteca.
     Entonces se aparta y se dice; no se deshace otro en su lugar, porque no es el que la persona ha pedido, pero la próxima
@@ -178,7 +234,10 @@ def _step(conn: sqlite3.Connection, match_id: str, *, undo: bool) -> db.Row | No
     pending = f"SELECT * FROM change_groups WHERE match_id=? AND undone={0 if undo else 1} AND stuck=0 ORDER BY seq {'DESC' if undo else 'ASC'} LIMIT 1"
     lost: list[str] = []
     with db.tx(conn):
-        while group := db.one(conn, pending, (match_id,)):
+        group = db.one(conn, pending, (match_id,))
+        if expected and (group is None or group["id"] != expected):
+            raise _moved(group, undo)
+        while group:
             possible = _replay(conn, group, undo=undo, keep=not lost)
             if possible and not lost:
                 conn.execute("UPDATE change_groups SET undone=? WHERE id=?", (undo, group["id"]))
@@ -187,7 +246,9 @@ def _step(conn: sqlite3.Connection, match_id: str, *, undo: bool) -> db.Row | No
             if possible:
                 break
             conn.execute("UPDATE change_groups SET stuck=1 WHERE id=?", (group["id"],))
+            _forget_teams(conn, group, undo)
             lost.append(group["label"])
+            group = db.one(conn, pending, (match_id,))
     if not lost:
         return None
     verb = "deshacer" if undo else "rehacer"
@@ -196,13 +257,20 @@ def _step(conn: sqlite3.Connection, match_id: str, *, undo: bool) -> db.Row | No
     raise Conflict("no_se_puede_deshacer", f"{what} de algo que has borrado, como un jugador, un equipo o un vídeo. {rest}", {"steps": lost})
 
 
-def undo(conn: sqlite3.Connection, match_id: str) -> db.Row | None:
+def _moved(group: db.Row | None, undo: bool) -> Conflict:
+    verb = "deshacer" if undo else "rehacer"
+    now = f"Lo que tocaría {verb} es «{group['label']}». Si es lo que quieres, vuelve a pulsar." if group else f"Ya no queda nada que {verb}."
+    return Conflict("paso_cambiado", f"Ha habido otro cambio en este partido y no se ha tocado nada. {now}",
+                    {"group_id": group and group["id"], "label": group and group["label"]})
+
+
+def undo(conn: sqlite3.Connection, match_id: str, expected: str | None = None) -> db.Row | None:
     """Deshace la última acción. Devuelve el grupo, o None si no queda nada."""
-    return _step(conn, match_id, undo=True)
+    return _step(conn, match_id, expected, undo=True)
 
 
-def redo(conn: sqlite3.Connection, match_id: str) -> db.Row | None:
-    return _step(conn, match_id, undo=False)
+def redo(conn: sqlite3.Connection, match_id: str, expected: str | None = None) -> db.Row | None:
+    return _step(conn, match_id, expected, undo=False)
 
 
 def next_steps(conn: sqlite3.Connection, match_id: str) -> tuple[str | None, str | None]:
@@ -212,10 +280,14 @@ def next_steps(conn: sqlite3.Connection, match_id: str) -> tuple[str | None, str
     return undo and undo["label"], redo and redo["label"]
 
 
-def replace_team(conn: sqlite3.Connection, match_id: str, old: str, new: str) -> None:
-    """El equipo de un lado del partido se ha corregido: lo que se recupere deshaciendo tiene que volver con el bueno."""
-    conn.execute("""UPDATE changes SET before=replace(before, :old, :new), after=replace(after, :old, :new)
-        WHERE group_id IN (SELECT id FROM change_groups WHERE match_id=:match)""", {"old": old, "new": new, "match": match_id})
+def _forget_teams(conn: sqlite3.Connection, group: db.Row, undo: bool) -> None:
+    """Un cambio de equipos que ya no tiene vuelta, porque el de antes se ha borrado: lo que se recupere de los demás pasos vuelve con el que hay."""
+    for c in db.rows(conn, "SELECT before, after FROM changes WHERE group_id=? AND entity='matches'", (group["id"],)):
+        now, target = (c["after"], c["before"]) if undo else (c["before"], c["after"])
+        for gone, here in team_moves(target, now).items():
+            if not _present(conn, "teams", gone):
+                conn.execute("""UPDATE changes SET before=replace(before, :gone, :here), after=replace(after, :gone, :here)
+                    WHERE group_id IN (SELECT id FROM change_groups WHERE match_id=:match)""", {"gone": gone, "here": here, "match": group["match_id"]})
 
 
 def history(conn: sqlite3.Connection, match_id: str, limit: int = 100) -> list[db.Row]:

@@ -5,10 +5,21 @@
 import { create } from 'zustand'
 import { ApiError, uploadAsset } from '@/api/client'
 import { refresh, refreshMatch } from '@/api/queries'
-import type { Id } from '@/api/types'
+import type { Id, VideoAsset } from '@/api/types'
+import { t } from '@/i18n'
 import { errorText } from '@/ui'
 
-export interface Upload { id: number; matchId: Id; file: File; label: string; status: 'waiting' | 'uploading' | 'error' | 'canceled'; progress: number; error: string | null }
+/** `strange`: ha llegado, pero no es el vídeo que se quería traer de vuelta. */
+export interface Upload { id: number; matchId: Id; file: File; label: string; missing?: Missing; status: 'waiting' | 'uploading' | 'error' | 'canceled' | 'strange'; progress: number; error: string | null }
+/** El vídeo cuyo original falta y los que ya tenía su partido. */
+export interface Missing { id: Id; videos: Pick<VideoAsset, 'id' | 'label' | 'filename'>[] }
+
+/** El servidor reconoce un archivo por su contenido: si no es el que falta, entra como vídeo nuevo y las etiquetas siguen donde estaban. */
+export function strange(got: Pick<VideoAsset, 'id'>, missing: Missing | undefined): string | null {
+  if (!missing || got.id === missing.id) return null
+  const other = missing.videos.find((v) => v.id === got.id)
+  return other ? t('biblioteca.subida_es_otro', { nombre: other.label || other.filename }) : t('biblioteca.subida_es_nuevo')
+}
 
 const useStore = create<{ items: Upload[] }>(() => ({ items: [] }))
 export const useUploads = () => useStore((s) => s.items)
@@ -20,8 +31,8 @@ let current: { id: number; abort: AbortController } | null = null
 const patch = (id: number, p: Partial<Upload>) => useStore.setState((s) => ({ items: s.items.map((u) => (u.id === id ? { ...u, ...p } : u)) }))
 export const dismissUpload = (id: number) => useStore.setState((s) => ({ items: s.items.filter((u) => u.id !== id) }))
 
-export function enqueueUploads(matchId: Id, files: { file: File; label: string }[]) {
-  useStore.setState((s) => ({ items: [...s.items, ...files.map((f): Upload => ({ ...f, id: ++seq, matchId, status: 'waiting', progress: 0, error: null }))] }))
+export function enqueueUploads(matchId: Id, files: { file: File; label: string }[], missing?: Missing) {
+  useStore.setState((s) => ({ items: [...s.items, ...files.map((f): Upload => ({ ...f, id: ++seq, matchId, missing, status: 'waiting', progress: 0, error: null }))] }))
   void runNext()
 }
 export function cancelUpload(id: number) {
@@ -40,8 +51,9 @@ async function runNext(): Promise<void> {
   current = { id: next.id, abort }
   patch(next.id, { status: 'uploading' })
   try {
-    await uploadAsset(next.matchId, next.file, { label: next.label || undefined, signal: abort.signal, onProgress: (progress) => patch(next.id, { progress }) })
-    dismissUpload(next.id)
+    const got = await uploadAsset(next.matchId, next.file, { label: next.label || undefined, signal: abort.signal, onProgress: (progress) => patch(next.id, { progress }) })
+    const why = strange(got, next.missing)
+    if (why) patch(next.id, { status: 'strange', error: why }); else dismissUpload(next.id)
     refreshMatch(next.matchId)
     refresh(['jobs'])
   } catch (e) {

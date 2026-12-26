@@ -6,6 +6,7 @@ trabajo sin mezclar los errores de detección, que se miden en bench/vision_eval
 
 from __future__ import annotations
 
+import shutil
 import time
 from types import SimpleNamespace
 
@@ -15,7 +16,7 @@ import pytest
 from entrelineas import db
 from entrelineas.jobs import core
 from entrelineas.media import service
-from entrelineas.synth.coded import read_stamp
+from entrelineas.synth.coded import cfr, read_stamp, write_coded_video
 from entrelineas.synth.scenarios import Insert, Scenario, build
 from entrelineas.vision import jobs, profiles, teams
 from entrelineas.vision import samples as smp
@@ -62,7 +63,7 @@ def import_clip(conn, settings, make, clip):
     db.update(conn, "teams", m.home["id"], {"color_primary": "#cd3c28"})
     db.update(conn, "teams", m.away["id"], {"color_primary": "#e1e1e1"})
     asset = service.register_asset(conn, settings, m.match["id"], clip.path, filename="v.mp4", storage="linked", origin="synthetic")
-    core.run_pending(conn, settings, "media")
+    core.run_pending(conn, settings)
     m.asset = db.get(conn, "video_assets", asset["id"])
     assert m.asset["status"] == "ready", m.asset["error"]
     return m
@@ -93,6 +94,17 @@ def everything(lab, run_id) -> np.ndarray:
     """Todas las muestras de un análisis, ordenadas, para comparar dos ejecuciones."""
     s = np.concatenate([smp.read_track(lab.conn, t["id"]) for t in lab.tracks(run_id)])
     return np.sort(s, order=["t", "x", "y"])
+
+
+def test_no_se_analiza_un_enlazado_que_ahora_es_otro_video(lab, tmp_path):
+    """Con otro partido en la misma ruta saldrían pistas y cortes de un vídeo que no es el etiquetado."""
+    path = shutil.copyfile(lab.clip.path, tmp_path / "importar" / "partido.mp4")
+    db.update(lab.conn, "video_assets", lab.m.asset["id"], {"original_path": str(path), "linked_mtime_ns": path.stat().st_mtime_ns})
+    write_coded_video(path, cfr(2, 25))
+    assert lab.track("error")["error"]["code"] == "original_cambiado" and not lab.runs("done")
+    core.enqueue(lab.conn, "cuts", {"asset_id": lab.m.asset["id"], "force": True}, match_id=lab.m.match["id"], asset_id=lab.m.asset["id"])
+    (cuts,) = core.run_pending(lab.conn, lab.settings, "cuts")
+    assert (cuts["status"], cuts["error"]["code"]) == ("error", "original_cambiado")
 
 
 def test_un_seguimiento_completo(lab):
@@ -234,7 +246,9 @@ def test_repetir_un_rato_no_cambia_de_equipo_al_resto(lab, monkeypatch):
     # Si la persona dice que era al revés, cambia el vídeo entero y no solo el último trozo.
     db.update(conn, "teams", lab.m.home["id"], {"color_primary": "#e1e1e1"})
     db.update(conn, "teams", lab.m.away["id"], {"color_primary": "#cd3c28"})
+    revision = db.get(conn, "matches", lab.m.match["id"])["revision"]
     teams.remap(conn, second)
+    assert db.get(conn, "matches", lab.m.match["id"])["revision"] == revision + 1, "las métricas de equipo ya calculadas dejan de valer"
     assert {t["team_id"] for t in lab.tracks(second, "player") if t["color"]["rgb"][0] > t["color"]["rgb"][2] + 60} == {lab.m.away["id"]}
 
 

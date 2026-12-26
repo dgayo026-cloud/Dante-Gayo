@@ -185,6 +185,32 @@ def test_nadie_ha_contestado_no_es_un_cero(conn, make):
     assert (m.ask("passes_key")["value"], m.ask("passes_key")["status"]) == (0, "zero")
 
 
+def test_no_se_ve_no_cuenta_ni_como_si_ni_como_no(conn, make):
+    """«No se ve» rebaja cuánto se sabe, no el porcentaje: 1 giro de 2 recepciones en que se ve es un 50 %, no un 33 %."""
+    m = match_with_player(conn, make, stints=FULL)
+    said = [{"turned": True, "between_lines": True, "behind_defence": False}, {"turned": False, "between_lines": False, "behind_defence": True},
+            {"turned": "unknown", "between_lines": "unknown", "behind_defence": "unknown"}, {}]
+    e = [m.tag("reception", at(1, 5 + i), "success", attrs=attrs)["id"] for i, attrs in enumerate(said)]
+    supports = [m.tag("support", at(1, 20 + i), attrs=attrs)["id"] for i, attrs in enumerate(({"between_lines": True}, {"between_lines": False}, {"between_lines": "unknown"}, {}))]
+    m.review_all()
+    v = m.ask("turn_pct", "receptions_between_lines", "receptions_behind_defence", "supports")
+
+    turn = v["turn_pct"]
+    assert (turn["value"], turn["numerator"], turn["denominator"], turn["unknown"]) == (50.0, 1, 2, 2)
+    assert {r["label"]: r["event_ids"] for r in turn["breakdown"]} == {"Giró": e[:1], "No giró": e[1:2], "Sin resultado conocido": e[2:]}
+    for metric, yes in (("receptions_between_lines", e[0]), ("receptions_behind_defence", e[1])):
+        assert (v[metric]["value"], v[metric]["event_ids"], v[metric]["unknown"], v[metric]["status"]) == (1, [yes], 2, "partial"), metric
+        assert "1 de 4. No se ve: 1 de 4." in v[metric]["reason"], metric
+    assert {r["label"]: r["event_ids"] for r in v["supports"]["breakdown"]} == {"Entre líneas": supports[:1], "Otros": supports[1:2], "Sin determinar": supports[2:]}
+
+    # Si no se ve en ninguna, no hay dato: ni un cero ni un 0 %. Y ya no queda nada que contestar.
+    for i in e:
+        events.update(conn, i, {"attrs": {"turned": "unknown", "behind_defence": "unknown"}})
+    v = m.ask("turn_pct", "receptions_behind_defence")
+    assert [(x["value"], x["status"], x["unknown"]) for x in v.values()] == [(None, "unavailable", 4)] * 2
+    assert "No se ve: 4 de 4." in v["receptions_behind_defence"]["reason"] and "Contéstalo" not in v["receptions_behind_defence"]["reason"]
+
+
 def test_hay_un_solo_total_de_toques_y_cada_toque_abre_una_jugada(conn, make):
     m = match_with_player(conn, make, stints=FULL)
     for type_, dt, outcome in (("reception", 0, "success"), ("carry", .1, None), ("pass", .3, "intercepted"), ("loss", .3, None), ("pass", 60, "success")):

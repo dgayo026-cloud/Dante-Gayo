@@ -10,7 +10,7 @@ import { fmtTime } from '@/lib/time'
 import { Button, Check, cx, Field, Input, Kbd, Notice, Select, Status, toast } from '@/ui'
 import { clockToPeriod, isLive } from './clock'
 import { useMatchAction, useSetup } from './context'
-import { addablePeriods, clockClash, continuedClock, isProvisional, latestOf, moveEdge, periodSlots, playOf, provisionalEnd, usableEnd, withFollowers, type PeriodSlot } from './periods'
+import { addablePeriods, clockClash, continuedClock, isProvisional, latestOf, periodSlots, playOf, provisionalEnd, setEdge, withFollowers, type PeriodSlot } from './periods'
 import { SyncCameras } from './SyncCameras'
 import { TimeField } from './TimeField'
 
@@ -18,10 +18,9 @@ import { TimeField } from './TimeField'
 export interface ActivePart { slot: string | null; segment: string | null }
 const OTHER: Exclude<SegmentKind, 'play'>[] = ['break', 'stoppage', 'replay', 'closeup', 'no_field', 'excluded']
 
-/** Guarda un tramo y corrige el reloj de los que lo seguían en otros archivos. */
-async function saveSegment(match: MatchDetail, slot: PeriodSlot, id: Id, patch: Partial<Pick<Segment, 't_start' | 't_end' | 'period_start_s'>>) {
-  for (const e of withFollowers(playOf(match.segments, slot.period?.id), id, patch, slot.nominal_s, match.assets)) await api.updateSegment(e.id, e.patch)
-}
+/** Guarda un tramo y corrige el reloj de los que lo seguían en otros archivos: todo a la vez, y se deshace de una vez. */
+const saveSegment = (match: MatchDetail, slot: PeriodSlot, id: Id, patch: Partial<Pick<Segment, 't_start' | 't_end' | 'period_start_s'>>) =>
+  api.updateSegments(match.id, withFollowers(playOf(match.segments, slot.period?.id), id, patch, slot.nominal_s, match.assets))
 
 /** Marcar bordes. Vive aparte porque lo usan los botones del paso y las teclas de la página. */
 export function usePartMarks(active: ActivePart, setActive: (a: ActivePart) => void) {
@@ -32,7 +31,7 @@ export function usePartMarks(active: ActivePart, setActive: (a: ActivePart) => v
   const save = useMatchAction(async ({ slot, segment, edge, time }: { slot: PeriodSlot; segment: Segment | null; edge: 'start' | 'end'; time: number }) => {
     if (!asset) return null
     if (segment) {
-      const range = moveEdge(segment, edge, time, usableEnd(asset))
+      const range = setEdge(segment, edge, time, slot.nominal_s, asset, match.segments)
       if (!range) throw new Error(t('biblioteca.parte_fin_antes'))
       await saveSegment(match, slot, segment.id, range)
       return { slot: slot.key, segment: segment.id }
@@ -164,7 +163,7 @@ function PartSegment({ slot, segment: s, first, selected, busy, mark, onPick }: 
     <div className="cfg-edge">
       <span className="small muted">{t(which === 'start' ? 'biblioteca.parte_empieza' : 'biblioteca.parte_termina')}</span>
       <TimeField value={value} label={t(which === 'start' ? 'biblioteca.parte_empieza_en' : 'biblioteca.parte_termina_en', { nombre: slot.name })}
-        onCommit={(x) => { const range = moveEdge(s, which, x, source ? usableEnd(source) : Infinity); if (range) update.mutate({ patch: range }); else toast(t('biblioteca.parte_fin_antes'), { tone: 'bad' }) }} />
+        onCommit={(x) => { const range = setEdge(s, which, x, slot.nominal_s, source, match.segments); if (range) update.mutate({ patch: range }); else toast(t('biblioteca.parte_fin_antes'), { tone: 'bad' }) }} />
       <Button size="sm" icon={<Crosshair size={14} />} disabled={!here || busy} onClick={() => mark(which)}>{t(which === 'start' ? 'biblioteca.parte_empieza_aqui' : 'biblioteca.parte_termina_aqui')}</Button>
       <Button size="sm" variant="ghost" disabled={!here} onClick={() => player.current?.seek(value)}>{t('biblioteca.ir')}</Button>
     </div>
@@ -219,7 +218,7 @@ function Proposals() {
   const job = relevantJobs(match.jobs).find((j) => j.kind === 'cuts' && j.asset_id === asset?.id)
   const searched = match.jobs.some((j) => j.kind === 'cuts' && j.asset_id === asset?.id && j.status === 'done')
   const search = useMatchAction(() => api.startAnalysis(asset!.id, { kind: 'cuts' }))
-  const resolve = useMatchAction(({ ids, review_status }: { ids: string[]; review_status: 'confirmed' | 'rejected' }) => Promise.all(ids.map((id) => api.updateSegment(id, { review_status }))))
+  const resolve = useMatchAction(({ ids, review_status }: { ids: string[]; review_status: 'confirmed' | 'rejected' }) => api.updateSegments(match.id, ids.map((id) => ({ id, review_status }))))
   if (!asset) return null
   return (
     <section className="cfg-section">

@@ -21,7 +21,7 @@ import { usePeople } from '@/features/editor/people'
 import { usePrefs } from '@/features/editor/prefs'
 import { makeKeyOf } from '@/features/editor/QuickBar'
 import { ShortcutGuide } from '@/features/editor/ShortcutGuide'
-import { answerOf, applyPatch, nextStep, refinePatch, refineSteps, type RefineStep } from '@/features/editor/tagging'
+import { answerOf, applyPatch, nextStep, refinePatch, refineSteps, UNSEEN, type RefineStep } from '@/features/editor/tagging'
 import { outcomeLabel, typeOf } from '@/features/editor/taxonomy'
 import { useBindings, releasePointerFocus, useShortcuts } from '@/features/editor/useShortcuts'
 import { useTrackWindows } from '@/features/editor/useTrackWindows'
@@ -30,7 +30,7 @@ import { byMatchOrder, mapTime } from '@/features/player/matchClock'
 import { fmtNumber, t, tn } from '@/i18n'
 import { usePlace } from '@/lib/session'
 import { Button, Chip, cx, Empty, Field, Kbd, Modal, Notice, Segmented, Select, Status, toast } from '@/ui'
-import { BLANK, crosses, matches, receptionWindow, tally, toggleFilter, UNSEEN, writtenAttributes, type Filter } from './receiving'
+import { BLANK, crosses, matches, receptionWindow, tally, toggleFilter, writtenAttributes, type Filter } from './receiving'
 import { Countdown, ReceptionBar } from './ReceptionBar'
 import './receiving.css'
 
@@ -190,7 +190,8 @@ function Study({ match, tax, steps, event, list, onGo, onToggle, side }: {
         </div>
         <div ref={ask} className="br-ask">
           {steps.map((s, i) => (
-            <div key={s.id} className={cx('br-question', i === question && 'on')} onPointerDown={() => setQuestion(i)}>
+            // Al soltar y no al pulsar: las teclas que salen en la pregunta activa corren los botones, y el clic caería fuera. En captura, para que después mande la respuesta.
+            <div key={s.id} className={cx('br-question', i === question && 'on')} onClickCapture={() => setQuestion(i)}>
               <span className="small">{s.label}</span>
               <div className="ed-choice" role="group" aria-label={s.label}>
                 {s.options.map((o, k) => { const on = answerOf(event, s.id) === o.value; return <button key={String(o.value)} type="button" className={cx(on && 'on', o.value === UNSEEN && 'unseen')} aria-pressed={on} onClick={() => answer(i, o.value)}>{i === question && k < 9 && <Kbd>{keyOf(`respuesta.${k + 1}`)}</Kbd>}{o.label}</button> })}

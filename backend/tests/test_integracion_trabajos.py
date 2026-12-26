@@ -92,10 +92,22 @@ def test_salud_de_un_proceso_que_murio_sin_trabajo(client, settings):
 
     for lane in core.LANES:
         core.alive_file(settings, lane).touch()
-    assert alive() == {"media": True, "analysis": True}
+    assert set(alive().values()) == {True}
     old = time.time() - core.STALE_AFTER_S - 5
     os.utime(core.alive_file(settings, "analysis"), (old, old))
-    assert alive() == {"media": True, "analysis": False}
+    assert alive() == {"export": True, "media": True, "cuts": True, "analysis": False}
+
+
+def test_exportar_e_importar_no_esperan_a_que_se_busquen_los_planos(client, conn, settings, make):
+    """Buscar los planos de un partido entero tarda como verlo un cuarto y empieza solo: lo que se pide después no puede ir detrás."""
+    m = make.match()
+    for kind in ("cuts", "tracking", "backup", "export_clip", "ingest", "calibration_motion"):
+        core.enqueue(conn, kind, {}, match_id=m.match["id"], asset_id=m.asset["id"])
+    first = {lane: (core.claim_next(conn, f"{lane}-1", kinds) or {}).get("kind") for lane, kinds in core.LANES.items()}
+    assert first == {"export": "export_clip", "media": "backup", "cuts": "cuts", "analysis": "tracking"}
+    for lane, kinds in core.LANES.items():
+        assert {core.load_registry()[k].lane for k in kinds} == {lane}, "lo que dice cada trabajo y lo que hace el proceso es lo mismo"
+    assert {k for kinds in core.LANES.values() for k in kinds} == set(core.load_registry())
 
 
 def test_la_linea_de_ordenes_explica_el_error_sin_volcado(monkeypatch, capsys):

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/api/client'
 import { refreshMatch, useAction } from '@/api/queries'
 import type { EventInput, Id, MatchEvent } from '@/api/types'
+import { byMatchOrder } from '@/features/player/matchClock'
 import { t, tn } from '@/i18n'
 import { Button, Check as CheckBox, Empty, Field, Input, Kbd, Modal, Select, toast } from '@/ui'
 import { useEditor } from './context'
@@ -44,7 +45,7 @@ export function EventsPanel({ selected, createdId, onDelete }: { selected: Match
   const [filter, setFilter] = useState<ListFilter>({ what: '', status: 'active', mine: false, text: '' })
   const [checked, setChecked] = useState<Set<Id>>(new Set())
   const [anchor, setAnchor] = useState<Id | null>(null)
-  const list = useMemo(() => filterEvents(events, filter, playerId).sort((a, b) => (a.asset_id ?? '').localeCompare(b.asset_id ?? '') || a.t - b.t), [events, filter, playerId])
+  const list = useMemo(() => filterEvents(events, filter, playerId).sort(byMatchOrder(ed.match, (e) => e.t)), [ed.match, events, filter, playerId])
   const picked = useMemo(() => events.filter((e) => checked.has(e.id)), [events, checked])
   const [currentId, setCurrentId] = useState<Id | null>(() => selected?.id ?? nearestTo(events, ed.asset.id, ed.time.t)), top = useRef(0)
   useEffect(() => { if (selected) setCurrentId(selected.id) }, [selected])

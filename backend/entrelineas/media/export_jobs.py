@@ -16,8 +16,8 @@ from . import clip, exports, service
 BYTES_S = 12_000_000  # holgura por segundo de clip: la copia intermedia va casi sin comprimir
 
 
-@job("export_clip", lane="media")
-@job("export_montage", lane="media")
+@job("export_clip", lane="export")
+@job("export_montage", lane="export")
 def export(ctx: JobContext) -> dict[str, Any]:
     row = db.find(ctx.conn, "exports", ctx.payload["export_id"])
     if row is None:  # la borraron mientras esperaba

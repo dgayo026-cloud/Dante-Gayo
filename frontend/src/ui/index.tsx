@@ -75,9 +75,13 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
 const FIRST_FIELD = '.body :is(input:not([type="hidden"], [type="file"]), textarea, select):not(:disabled)'
 export function Modal({ open, title, onClose, children, footer, wide }: { open: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
+  // Tocar el fondo cierra, pero solo si el gesto empezó en él. Al abrir con el dedo, el navegador manda el «click» del toque al
+  // diálogo recién puesto; y quien selecciona un texto puede soltar fuera.
+  const fromBackdrop = useRef(false)
   useEffect(() => {
     const d = ref.current
     if (!d || !open) return
+    fromBackdrop.current = false
     const before = document.activeElement
     if (!d.open) d.showModal?.()
     // Sin esto el diálogo enfoca «Cerrar»: Intro lo cierra y lo que se teclea se pierde. El `autoFocus` de React no sirve,
@@ -91,7 +95,8 @@ export function Modal({ open, title, onClose, children, footer, wide }: { open: 
   }, [open])
   if (!open) return null
   return (
-    <dialog ref={ref} className={cx('modal', wide && 'wide')} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }} onClick={(e) => e.target === ref.current && onClose()}>
+    <dialog ref={ref} className={cx('modal', wide && 'wide')} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }}
+      onPointerDown={(e) => { fromBackdrop.current = e.target === ref.current }} onClick={(e) => { if (e.target === ref.current && fromBackdrop.current) onClose() }}>
       <header><h3>{title}</h3><Button variant="ghost" aria-label={t('comun.cerrar')} icon={<X size={18} />} onClick={onClose} /></header>
       <div className="body">{children}</div>
       {footer && <footer>{footer}</footer>}

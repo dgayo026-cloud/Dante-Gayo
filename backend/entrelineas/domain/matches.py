@@ -15,7 +15,6 @@ JOB_LABELS = {"ingest": "Preparación del vídeo", "cuts": "Búsqueda de cortes"
               "proposals": "Propuestas de eventos", "calibration_motion": "Calibración con movimiento"}
 JOB_FIELDS = ("id", "project_id", "match_id", "asset_id", "kind", "payload", "status", "cancel_requested", "stage", "stages_done",
               "progress", "message", "attempts", "max_attempts", "result", "error", "created_at", "started_at", "finished_at")
-TEAM_TABLES = ("participations", "events", "control_intervals", "sequences", "review_coverage", "tracks")
 
 
 def job_view(row: db.Row) -> dict[str, Any]:
@@ -142,6 +141,11 @@ PARTICIPATIONS_SQL = "SELECT pa.*, p.name AS player_name FROM participations pa 
 
 def detail(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
     """`MatchDetail` de types.ts."""
+    with db.snapshot(conn):
+        return _detail(conn, match_id)
+
+
+def _detail(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
     from ..media.service import asset_view
 
     match = db.get(conn, "matches", match_id)
@@ -196,6 +200,9 @@ def _resolve(conn: sqlite3.Connection, project_id: str, data: db.Row, current: d
             raise AppError("otro_proyecto", "Ese equipo o jugador es de otro proyecto.", status=422)
     home, away = (row.get(k, current.get(k)) for k in ("home_team_id", "away_team_id"))
     if home and home == away:
+        if home in (current.get("home_team_id"), current.get("away_team_id")):
+            name = db.get(conn, "teams", home)["name"]
+            raise AppError("mismo_equipo", f"«{name}» ya es el otro equipo de este partido. Si los dos están al revés, intercámbialos: cada uno conserva lo suyo.", status=422)
         raise AppError("mismo_equipo", "Un equipo no puede jugar contra sí mismo. Elige otro rival.", status=422)
     if "field_source" not in row and {"field_length_m", "field_width_m"} & set(row):
         length, width = (row.get(k, current.get(k)) for k in ("field_length_m", "field_width_m"))
@@ -226,14 +233,10 @@ def _entry(conn: sqlite3.Connection, match: db.Row, player_id: str) -> db.Row:
 def update(conn: sqlite3.Connection, match_id: str, patch: db.Row) -> None:
     with db.tx(conn):
         old = db.get(conn, "matches", match_id)
-        new = db.update(conn, "matches", match_id, _resolve(conn, old["project_id"], patch, old))
-        teams = (new["home_team_id"], new["away_team_id"])
-        for side in ("home_team_id", "away_team_id"):
-            # Cambiar el equipo de un lado es corregir quién jugó: lo ya etiquetado de ese lado va con él.
-            if old[side] and new[side] and old[side] not in teams:
-                for table in TEAM_TABLES:
-                    conn.execute(f"UPDATE {table} SET team_id=? WHERE match_id=? AND team_id=?", (new[side], match_id, old[side]))
-                journal.replace_team(conn, match_id, old[side], new[side])
+        row = _resolve(conn, old["project_id"], patch, old)
+        if any(row.get(side, old[side]) != old[side] for side in journal.SIDES):
+            _change_teams(conn, old, row)
+        new = db.update(conn, "matches", match_id, row)
         if (old["format"], old["kind"]) != (new["format"], new["kind"]):
             _swap_default_periods(conn, old, new)
         player = new["main_player_id"]
@@ -241,8 +244,42 @@ def update(conn: sqlite3.Connection, match_id: str, patch: db.Row) -> None:
             with journal.change(conn, match_id, "Añadir jugador al partido") as ch:
                 ch.insert("participations", _entry(conn, new, player))
         ignored = ("updated_at", "tags", "review_state")  # no cambian ningún dato calculado
-        if any(old[k] != new[k] for k in old if k not in ignored):
+        if any(old[k] != new[k] for k in old if k not in ignored) and new["revision"] == old["revision"]:
             journal.bump(conn, match_id)
+
+
+def _change_teams(conn: sqlite3.Connection, old: db.Row, row: db.Row) -> None:
+    """Corregir quién jugó, como un paso que se puede deshacer. Lo etiquetado sigue a su equipo y lo de uno nunca acaba en el otro (`journal.team_moves`).
+
+    Si un equipo cambia de lado, van con él el sentido de ataque, cuál es el tuyo y el marcador: en el vídeo no ha cambiado nada."""
+    home, away = journal.SIDES
+    new = {**old, **row}
+    moves = journal.team_moves(old, new)
+
+    def tagged(team_id: str) -> bool:
+        return any(conn.execute(f"SELECT 1 FROM {t} WHERE match_id=? AND team_id=? LIMIT 1", (old["id"], team_id)).fetchone() for t in journal.TEAM_TABLES)
+
+    for team in (old[home], old[away]):
+        if not team or moves.get(team) == team or not tagged(team):
+            continue
+        if team not in moves:
+            raise Conflict("equipo_con_datos", f"«{db.get(conn, 'teams', team)['name']}» ya tiene jugadas o jugadores en este partido y se quedarían sin equipo. "
+                           "Si el nombre está mal, escribe el bueno en su lugar. Si los dos equipos están al revés, intercámbialos.", {"team_id": team})
+        if tagged(moves[team]):
+            raise Conflict("equipo_con_datos", f"«{db.get(conn, 'teams', moves[team])['name']}» ya tiene jugadas o jugadores en este partido: se mezclarían con los de "
+                           f"«{db.get(conn, 'teams', team)['name']}». Cámbialos antes de equipo.", {"team_id": moves[team]})
+    label = "Intercambiar los equipos" if {new[home], new[away]} == {old[home], old[away]} else "Cambiar los equipos del partido"
+    with journal.change(conn, old["id"], label) as ch:
+        patch = {side: new[side] for side in journal.SIDES}
+        if moves.get(old[home], 0) == new[away] or moves.get(old[away], 0) == new[home]:
+            other = {"home": "away", "away": "home", "right": "left", "left": "right"}
+            if "own_side" not in row and old["own_side"]:
+                patch["own_side"] = other[old["own_side"]]
+            if not {"score_home", "score_away"} & set(row):
+                patch |= {"score_home": old["score_away"], "score_away": old["score_home"]}
+            for p in db.rows(conn, "SELECT id, home_attacks FROM periods WHERE match_id=? AND home_attacks IS NOT NULL", (old["id"],)):
+                ch.update("periods", p["id"], {"home_attacks": other[p["home_attacks"]]})
+        ch.change_teams(patch)
 
 
 def _swap_default_periods(conn: sqlite3.Connection, old: db.Row, new: db.Row) -> None:

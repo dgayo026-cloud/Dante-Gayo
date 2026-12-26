@@ -34,13 +34,14 @@ type Drag =
   | { kind: 'range-edge'; fixed: number }
   | { kind: 'clip'; edge: 'start' | 'end'; event: TimelineEvent; clip: Span }
 
-const EDGE = 7, MIN_CLIP = 0.2
+/** Hasta dónde se coge un borde, en píxeles. En la regla, con el dedo no se acierta igual que con el ratón. */
+const EDGE = 7, EDGE_TOUCH = 18, MIN_CLIP = 0.2
 
 export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timeline(p, ref) {
   const { model, time } = p
   const canvas = useRef<HTMLCanvasElement>(null), track = useRef<HTMLDivElement>(null), cursor = useRef<HTMLDivElement>(null)
   const palette = useRef<TimelinePalette | null>(null)
-  const drag = useRef<Drag | null>(null)
+  const drag = useRef<Drag | null>(null), tapped = useRef<TimelineItem | null>(null)
   const [width, setWidth] = useState(0)
   const [view, setView] = useState<View>({ start: 0, span: model.duration })
   const [clipDraft, setClipDraft] = useState<Span | null>(null)
@@ -135,16 +136,18 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
     const selected = row?.events.find((q) => q.id === p.selectedId)
     const idAt = <S extends Span & { id: Id }>(items: S[]) => items.findLast((s) => s.start <= at && at < s.end)?.id
     const item = band?.id === 'control' ? idAt(model.control) : band?.id === 'sequences' ? idAt(model.sequences) : undefined
-    const near = (time_: number) => Math.abs(xOf(view, width, time_) - x) <= EDGE
+    const away = (time_: number) => Math.abs(xOf(view, width, time_) - x), near = (time_: number) => away(time_) <= EDGE
+    const [grab, fixed] = !p.range ? [0, 0] : away(p.range.start) < away(p.range.end) ? [p.range.start, p.range.end] : [p.range.end, p.range.start]
     return {
       x, at, band, item: item ? { kind: band!.id === 'control' ? 'control' as const : 'sequence' as const, id: item } : null, event: row ? hitEvent(row.events, view, width, x) : null, selected,
       clipEdge: selected && (near(selected.clipStart) ? 'start' as const : near(selected.clipEnd) ? 'end' as const : null),
-      rangeEdge: p.range && band?.id === 'ruler' ? (near(p.range.start) ? p.range.end : near(p.range.end) ? p.range.start : null) : null,
+      rangeEdge: p.range && band?.id === 'ruler' && away(grab) <= (e.pointerType === 'touch' ? EDGE_TOUCH : EDGE) ? fixed : null,
     }
   }
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return
+    tapped.current = null
     e.currentTarget.setPointerCapture?.(e.pointerId)
     const at = locate(e)
     if (at.selected && at.clipEdge) { const clip = { start: at.selected.clipStart, end: at.selected.clipEnd }; drag.current = { kind: 'clip', edge: at.clipEdge, event: at.selected, clip }; setClipDraft(clip) }
@@ -173,25 +176,29 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
   const onPointerUp = () => {
     const d = drag.current
     drag.current = null
-    if (d?.kind === 'press') { if (d.hit) p.onSelect(d.hit.id); else if (d.item) p.onItem(d.item); else p.onSeek(d.t) }
+    if (d?.kind === 'press') { if (d.hit) p.onSelect(d.hit.id); else if (d.item) tapped.current = d.item; else p.onSeek(d.t) }
     if (d?.kind === 'clip') { setClipDraft(null); if (d.clip.start !== d.event.clipStart || d.clip.end !== d.event.clipEnd) p.onClipEdges(d.event.id, d.clip) }
   }
 
+  // Con el dedo, el «click» llega después de levantarlo: un diálogo abierto antes lo recibiría en el botón que quedase debajo.
+  const onClick = () => { const item = tapped.current; tapped.current = null; if (item) p.onItem(item) }
+
   return (
     <section className="ed-timeline" aria-label={t('editor.cronologia')}>
-      <div className="ed-timeline-tools">
+      <div className={cx('ed-timeline-tools', p.range && 'with-range')}>
         <div className="grow row wrap">{p.toolbar}</div>
         {model.control.length > 0 && <span className="ed-legend xs"><i style={{ background: 'var(--s1)' }} />{t('editor.balon_propio')}<i style={{ background: 'var(--s2)' }} />{t('editor.balon_rival')}</span>}
         <Button size="sm" variant="ghost" aria-label={t('editor.at_zoom_menos')} icon={<Minus size={15} />} onClick={() => zoom(1 / 1.6)} />
         <Button size="sm" variant="ghost" aria-label={t('editor.at_zoom_mas')} icon={<Plus size={15} />} onClick={() => zoom(1.6)} />
         <Button size="sm" variant="ghost" aria-label={t('editor.at_zoom_todo')} icon={<Maximize2 size={14} />} onClick={() => setView({ start: 0, span: model.duration })} />
       </div>
+      <p className="ed-touch-hint xs muted ed-with-touch">{t(p.range ? 'editor.cronologia_ayuda_borde' : 'editor.cronologia_ayuda_dedo')}</p>
       <div className="ed-timeline-body">
         <div className="ed-timeline-labels" style={{ height }} aria-hidden>
           {bands.map((b) => b.label && <span key={b.id} style={{ top: b.top + b.height / 2 - 8 }}>{b.label}</span>)}
         </div>
         <div ref={track} className="ed-timeline-track" style={{ height }} role="slider" tabIndex={0} aria-label={t('editor.posicion_video')} aria-valuemin={0} aria-valuemax={Math.round(model.duration)} aria-valuenow={0}
-          onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = null; setClipDraft(null) }} onPointerLeave={() => setHover(null)}>
+          onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onClick={onClick} onPointerCancel={() => { drag.current = null; setClipDraft(null) }} onPointerLeave={() => setHover(null)}>
           <canvas ref={canvas} aria-hidden style={{ width: '100%', height }} />
           <div ref={cursor} className="ed-cursor" />
           {hover && (

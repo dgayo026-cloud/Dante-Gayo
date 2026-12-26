@@ -44,8 +44,8 @@ make modelos
 
 ## Un partido, paso a paso
 
-1. **Importar** el vídeo (MP4, MOV o MKV; varios archivos si la grabación se cortó). Si está en `Vídeos` o `Descargas` se puede
-   enlazar sin copiarlo.
+1. **Importar** el vídeo (MP4, MOV, MKV, AVI o MTS; varios archivos si la grabación se cortó). Si está en `Vídeos` o `Descargas` se
+   puede enlazar sin copiarlo; otra carpeta o un disco externo se permiten al importar, o en **Ajustes › Carpetas de tus vídeos**.
 2. **Configurar**: dónde empieza cada parte, equipos y quién eres. Todo lo demás es opcional.
 3. **Editor**: reproduce y pulsa una tecla en cada jugada (`R` recepción, `P` pase, `X` pérdida…; `?` enseña todas). Con el
    resultado basta; los detalles se añaden después.

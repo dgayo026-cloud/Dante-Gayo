@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+import numpy as np
+
 Interval = tuple[float, float]
 EPS = 1e-6
 
@@ -53,3 +55,11 @@ def total(items: Iterable[Interval]) -> float:
 
 def contains(items: Iterable[Interval], t: float) -> bool:
     return any(a - EPS <= t < b + EPS for a, b in items)
+
+
+def mask(items: Iterable[Interval], t: np.ndarray) -> np.ndarray:
+    """`contains` para muchos instantes a la vez."""
+    out = np.zeros(len(t), bool)
+    for a, b in items:
+        out |= (t >= a - EPS) & (t < b + EPS)
+    return out

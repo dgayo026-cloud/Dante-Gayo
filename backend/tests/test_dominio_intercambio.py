@@ -296,6 +296,18 @@ def test_infinitos_y_formas_raras_se_quedan_en_su_fila(client, conn, m):
     assert found.status_code == 200 and found.json()["total"] == 1 + len(bad)
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_una_fila_que_falla_no_deja_a_su_jugador(client, conn, m, dry_run):
+    """El jugador se crea antes de comprobar el resto de la fila: si algo falla, se va con ella."""
+    before = {t: [r["id"] for r in db.rows(conn, f"SELECT id FROM {t} ORDER BY id")] for t in ("players", "participations", "change_groups")}
+    r = send(client, m, "tipo;t;jugador\nPase;999999;Zutano\n", create_players=True, dry_run=dry_run)
+    assert counts(r) == (0, 0, 0, 1) and r["warnings"] == []
+    assert before == {t: [r["id"] for r in db.rows(conn, f"SELECT id FROM {t} ORDER BY id")] for t in before}, "tampoco un paso de deshacer vacío"
+    r = send(client, m, "tipo;t;jugador\nPase;999999;Zutano\nPase;5;Zutano\nPase;6;Zutano\n", create_players=True, dry_run=dry_run)
+    assert counts(r) == (2, 0, 0, 1) and [(w["row"], w["message"]) for w in r["warnings"]] == [(3, "Se crea el jugador «Zutano».")]
+    assert db.one(conn, "SELECT count(*) AS n FROM players WHERE name='Zutano'")["n"] == (0 if dry_run else 1)
+
+
 def test_una_celda_mala_no_tumba_la_importacion(client, conn, m):
     r = send(client, m, "tipo;t;dorsal\nPase;2;8\nPase;3;nan\nPase;4;inf\nPase;5;6\n", create_players=True)
     assert counts(r) == (2, 0, 0, 2) and [(e["row"], e["field"]) for e in r["errors"]] == [(3, "player_number"), (4, "player_number")]

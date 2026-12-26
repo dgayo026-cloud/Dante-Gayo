@@ -312,7 +312,9 @@ export interface MetricValue {
   sources: { manual: number; auto: number; import: number }
   proposed: number | null
   event_ids: Id[]
-  breakdown: { key: string; label: string; value: number | null; n: number; event_ids?: Id[] }[]
+  /** Secuencias que cuentan y no tienen ninguna jugada dentro: se abre el tramo marcado. */
+  sequences: { id: Id; match_id: Id }[]
+  breakdown: { key: string; label: string; value: number | null; n: number; event_ids?: Id[]; sequences?: { id: Id; match_id: Id }[] }[]
   version: string; criteria_version: number
 }
 export interface Exposure {
@@ -429,6 +431,8 @@ export interface Job {
 export interface Health { ok: boolean; version: string; schema: number; workers: { lane: string; alive: boolean; busy: boolean }[]; data_dir: string; free_gb: number }
 export interface Storage { originals_bytes: number; derived_bytes: number; exports_bytes: number; db_bytes: number; free_bytes: number
   matches: { match_id: Id; title: string; originals_bytes: number; derived_bytes: number; exports_bytes: number }[] }
+/** `fixed`: viene de la configuración del equipo y no se quita desde Ajustes. `exists`: la carpeta está ahora mismo (un disco externo puede faltar). */
+export interface ImportDirs { dirs: { path: string; fixed: boolean; exists: boolean }[] }
 export interface Backup { name: string; size_bytes: number; created_at: Iso; includes_video: boolean; url: string }
 export interface FormatDef {
   id: MatchFormat; label: string; players: number; length_m: number | null; width_m: number | null

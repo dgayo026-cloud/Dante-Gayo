@@ -59,6 +59,49 @@ los correctos.
 modelo mínimo). Medido: solo CPU, en Linux. **CoreML (Mac) y CUDA (NVIDIA) están previstos pero sin probar**: si arrancan se usan los
 primeros.
 
+## Bibliotecas y licencias
+
+Para usar la aplicación en tu ordenador, ninguna de estas licencias pide nada. Importan si algún día la **repartes** a otras personas.
+
+Comprobado en lo instalado, no de memoria: los metadatos de cada paquete de Python y el campo `license` de cada `package.json` de
+`node_modules`. Los metadatos de scipy solo traen el aviso de derechos: se ha abierto su archivo de licencia.
+
+| Biblioteca | Versión | Licencia | Para qué |
+|---|---|---|---|
+| FastAPI | 0.168.5 | MIT | API |
+| Uvicorn | 0.58.0 | BSD-3-Clause | Servidor |
+| Pydantic | 2.14.4 | MIT | Comprobar lo que entra |
+| PyAV | 19.1.0 | BSD-3-Clause (lleva FFmpeg dentro: ver abajo) | Leer vídeo fotograma a fotograma |
+| NumPy | 2.5.5 | BSD-3-Clause; partes 0BSD, MIT, Zlib y CC0-1.0 | Cálculo |
+| SciPy | 1.18.1 | BSD-3-Clause | Unir pistas, ajustar la calibración y suavizar trayectorias |
+| OpenCV (`opencv-python-headless`) | 5.1.0.95 | Apache-2.0 (lleva FFmpeg dentro, LGPL) | Imagen y movimiento de cámara |
+| ONNX Runtime | 1.32.0 | MIT | Ejecutar el detector |
+| Pillow | 13.0.0 | MIT-CMU | Rótulos e imágenes |
+| React y React DOM | 19.3.1 | MIT | Interfaz |
+| React Router | 8.5.5 | MIT | Páginas |
+| TanStack Query | 5.108.10 | MIT | Datos en pantalla |
+| Zustand | 5.1.1 | MIT | Estado de la interfaz |
+| Lucide | 1.96.0 | ISC | Iconos |
+| Barlow y Barlow Semi Condensed | 6.0.0 | OFL-1.1 | Letra |
+
+Las dependencias de estas son MIT, BSD, Apache-2.0 o PSF-2.0. NumPy y SciPy incluyen además OpenBLAS y LAPACK (BSD), y la biblioteca de ejecución de GCC
+(GPL-3.0 con la excepción que permite usarla en cualquier programa); SciPy, también libquadmath (LGPL-2.1). Las herramientas de desarrollo
+(pytest, Ruff, Vite, Vitest, TypeScript, Oxlint…) no forman parte de la aplicación.
+
+### FFmpeg, x264 y x265
+
+La aplicación escribe sus vídeos en H.264 con **libx264**, por dos caminos: el programa `ffmpeg` que tengas instalado y el FFmpeg que
+trae PyAV. El paquete de PyAV incluye los archivos de **libx264 y libx265, que son GPL-2.0 o posterior**, aunque PyAV sea BSD y su FFmpeg se
+declare LGPL-3.0. Muchos `ffmpeg` de sistema también están compilados como GPL: `ffmpeg -L` lo dice.
+
+- **Uso personal**: sin consecuencias. La GPL no limita el uso ni lo que haces con los vídeos que salen.
+- **Repartir la aplicación** con esos archivos dentro (un instalador, por ejemplo): habría que cumplir la GPL en el conjunto, código
+  incluido, o quitarlos. Alternativas: pedir que cada persona instale su FFmpeg, o usar uno compilado sin x264 ni x265 con otro codificador.
+  Repartir solo el código, como ahora, no incluye ninguno de los dos.
+- H.264 y H.265 tienen además patentes en algunos países, que son un asunto distinto de la licencia del código.
+
+Esto es una lectura de las licencias, no un consejo legal: antes de repartirla, que lo mire alguien que se dedique a ello.
+
 ## Detector Básico
 
 Aprende el color del césped de cada fotograma, busca lo que destaca con proporción de persona, y aprende a qué altura en píxeles se ve

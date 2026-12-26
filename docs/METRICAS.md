@@ -185,12 +185,12 @@ Recepciones en que marcaste que miró por encima del hombro, entre las que se ve
 
 ### Gira al recibir · `turn_pct`
 
-Recepciones en que giró, entre las que tienen el giro marcado.
+Recepciones en que giró, entre las que tienen contestado si giró. Las que marcaste «No se ve» van aparte.
 
 - Unidad: %
 - Numerador: Recepciones con giro
-- Denominador: Recepciones con el giro marcado
-- Necesita: «Giró» marcado
+- Denominador: Recepciones en que se sabe si giró
+- Necesita: «Giró» contestado
 - Fuente: Eventos confirmados o corregidos
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
 - Versión: 1
@@ -945,10 +945,10 @@ Tiempo con control confirmado del equipo entre el tiempo con control atribuido a
 
 ### Secuencias · `sequences`
 
-Fases del equipo que marcas en el editor con inicio y fin, repartidas por tipo. Las que no tienen equipo cuentan como de tu equipo.
+Tramos del equipo que marcas en el editor con «Crear secuencia» o con un evento Fase con inicio y fin, repartidos por tipo. Los que no tienen equipo cuentan como de tu equipo.
 
 - Unidad: secuencias
-- Necesita: eventos Fase con inicio y fin
+- Necesita: secuencias o eventos Fase con inicio y fin
 - Fuente: Secuencias confirmadas
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol
 - Versión: 1
@@ -958,19 +958,19 @@ Fases del equipo que marcas en el editor con inicio y fin, repartidas por tipo. 
 Mediana de la duración de las secuencias.
 
 - Unidad: s
-- Necesita: eventos Fase con inicio y fin
+- Necesita: secuencias o eventos Fase con inicio y fin
 - Fuente: Secuencias confirmadas
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol
 - Versión: 1
 
 ### Secuencias que acaban en tiro · `sequence_shot_pct`
 
-Secuencias de salida, ataque, transición ofensiva o balón parado con al menos un tiro o penalti del equipo dentro.
+Secuencias de salida, ataque, transición ofensiva o balón parado con al menos un tiro o penalti del equipo dentro, o en las que indicaste que acaban en tiro o en gol.
 
 - Unidad: %
 - Numerador: Secuencias con tiro
 - Denominador: Secuencias con balón
-- Necesita: eventos Fase con inicio y fin; tiros etiquetados
+- Necesita: secuencias o eventos Fase con inicio y fin; tiros etiquetados
 - Fuente: Secuencias y tiros confirmados
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol
 - Versión: 1
@@ -982,7 +982,7 @@ Secuencias de ataque o transición ofensiva con un pase completado o conducción
 - Unidad: %
 - Numerador: Ataques que llegan al área
 - Denominador: Ataques en que se sabe
-- Necesita: eventos Fase con inicio y fin; ubicación de las acciones
+- Necesita: secuencias o eventos Fase con inicio y fin; ubicación de las acciones
 - Fuente: Secuencias y eventos confirmados
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol
 - Versión: 1
@@ -1243,6 +1243,16 @@ Recepciones que marcaste entre líneas. Solo a mano: hay que ver las dos líneas
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
 - Versión: 1
 
+### Recepciones a espaldas de la defensa · `receptions_behind_defence`
+
+Recepciones que marcaste a espaldas de la defensa. Solo a mano: hay que ver la última línea rival.
+
+- Unidad: recepciones
+- Necesita: «A espaldas de la defensa» marcado
+- Fuente: Eventos confirmados o corregidos
+- Filtros: periodo, fase, marcador, local o visitante, rival, rol, zona, presión
+- Versión: 1
+
 ### Conducciones progresivas · `carries_progressive`
 
 Conducciones logradas que acercan el balón a la portería rival lo que fija el criterio de progresión.
@@ -1416,7 +1426,7 @@ Pérdidas tras las que el rival progresó o tiró, entre las que tienen marcado 
 Secuencias del equipo con tiro, según el tercio de su primera acción con zona conocida.
 
 - Unidad: secuencias
-- Necesita: eventos Fase con inicio y fin; tiros; ubicación
+- Necesita: secuencias o eventos Fase con inicio y fin; tiros; ubicación
 - Fuente: Secuencias y eventos confirmados
 - Filtros: periodo, fase, marcador, local o visitante, rival, rol
 - Versión: 1

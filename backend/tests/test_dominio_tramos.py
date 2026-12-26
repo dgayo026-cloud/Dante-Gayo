@@ -143,6 +143,49 @@ def test_tramos_propuestos_no_cuentan_hasta_confirmarlos(client, conn, bare):
     assert client.patch(f"/api/segments/{s['id']}", json={"t_start": 20}).json()["review_status"] == "corrected"
 
 
+def test_varios_tramos_a_la_vez_son_un_solo_paso(client, conn, bare):
+    """Dos tramos contiguos que se corren 20 s: de uno en uno el primero se pisaría con el sitio que el segundo aún no ha dejado."""
+    h1 = client.post(f"/api/matches/{bare.id}/periods", json={"kind": "H1", "name": "1ª parte"}).json()
+    url = f"/api/matches/{bare.id}/segments"
+    base = {"asset_id": bare.asset["id"], "kind": "play", "period_id": h1["id"]}
+    a, b = (client.post(url, json={**base, "t_start": x, "t_end": x + 600}).json() for x in (0, 600))
+    assert b["period_start_s"] == 600
+
+    def now():
+        return [(s["t_start"], s["t_end"], s["period_start_s"]) for s in sorted(client.get(f"/api/matches/{bare.id}").json()["segments"], key=lambda s: s["t_start"])]
+
+    before = now()
+    assert code(client.patch(f"/api/segments/{a['id']}", json={"t_start": 20, "t_end": 620})) == (409, "tramos_solapados")
+    moved = client.patch(url, json={"items": [{"id": b["id"], "t_start": 620, "t_end": 1220}, {"id": a["id"], "t_start": 20, "t_end": 620}]})
+    assert moved.status_code == 200, moved.text
+    assert [s["id"] for s in moved.json()] == [b["id"], a["id"]], "en el orden pedido"
+    assert now() == [(20, 620, 0), (620, 1220, 600)]
+    assert client.post(f"/api/matches/{bare.id}/undo").json()["group"]["label"] == "Editar 2 tramos"
+    assert now() == before, "un solo paso los devuelve a los dos"
+
+    # Todo o nada: el segundo no vale, así que el primero tampoco se queda cambiado ni aparece un paso que deshacer.
+    revision = client.get(f"/api/matches/{bare.id}").json()["revision"]
+    assert code(client.patch(url, json={"items": [{"id": a["id"], "t_end": 500}, {"id": b["id"], "t_end": 100}]})) == (422, "rango_no_valido")
+    assert now() == before and client.get(f"/api/matches/{bare.id}").json()["revision"] == revision
+    assert code(client.patch(url, json={"items": [{"id": a["id"], "t_end": 500}, {"id": a["id"], "t_end": 400}]})) == (422, "tramo_no_valido")
+
+
+def test_confirmar_varios_tramos_propuestos(client, conn, make, bare):
+    url = f"/api/matches/{bare.id}/segments"
+    ids = [db.insert(conn, "segments", {"match_id": bare.id, "asset_id": bare.asset["id"], "kind": "replay", "t_start": x, "t_end": x + 5, "source": "auto", "review_status": "proposed"})["id"] for x in (10, 20)]
+    done = client.patch(url, json={"items": [{"id": i, "review_status": "confirmed"} for i in ids]}).json()
+    assert [s["review_status"] for s in done] == ["confirmed"] * 2
+    assert client.get(f"/api/matches/{bare.id}").json()["undo_label"] == "Confirmar 2 tramos"
+    client.post(f"/api/matches/{bare.id}/undo")
+    assert client.patch(url, json={"items": []}).json() == [] and client.get(f"/api/matches/{bare.id}").json()["can_redo"], "pedir nada no se lleva por delante lo que se podía rehacer"
+    assert [s["review_status"] for s in client.patch(url, json={"items": [{"id": ids[0], "t_end": 14}, {"id": ids[1], "review_status": "rejected"}]}).json()] == ["corrected", "rejected"]
+
+    other = make.match(bare.project_id)
+    theirs = db.one(conn, "SELECT id FROM segments WHERE match_id=?", (other.match["id"],))["id"]
+    assert code(client.patch(url, json={"items": [{"id": theirs, "review_status": "rejected"}]})) == (422, "tramo_no_valido")
+    assert code(client.patch("/api/matches/m_nada/segments", json={"items": []})) == (404, "no_encontrado")
+
+
 # ── Cobertura revisada ───────────────────────────────────────────────────────────────────────
 
 
@@ -207,6 +250,34 @@ def test_una_posesion_propuesta_se_confirma_se_corrige_o_se_descarta(client, con
     for _ in range(3):
         client.post(f"/api/matches/{m.id}/undo")
     assert [c["review_status"] for c in client.get(url).json()] == ["proposed"] * 3
+
+
+def test_varias_posesiones_se_confirman_o_descartan_en_un_paso(client, conn, make, m):
+    url = f"/api/matches/{m.id}/control"
+
+    def proposed(a, b, **kw):
+        return db.insert(conn, "control_intervals", {"match_id": m.id, "asset_id": m.asset["id"], "t_start": a, "t_end": b, "state": "team", "team_id": m.home["id"],
+                                                     "source": "auto", "confidence": 0.6, "review_status": "proposed", **kw})["id"]
+
+    ids = [proposed(200, 210), proposed(100, 110), proposed(300, 310)]
+    client.patch(f"/api/control/{ids[2]}", json={"team_id": m.away["id"]})          # corregida a mano: aceptar todas no la rebaja
+    done = client.patch(url, json={"ids": ids, "review_status": "confirmed"})
+    assert done.status_code == 200, done.text
+    assert [(c["id"], c["review_status"]) for c in done.json()] == [(ids[0], "confirmed"), (ids[1], "confirmed"), (ids[2], "corrected")]
+    assert client.post(f"/api/matches/{m.id}/undo").json()["group"]["label"] == "Confirmar 3 posesiones"
+    assert [c["review_status"] for c in client.get(url).json()] == ["proposed", "proposed", "corrected"], "un solo paso"
+    assert client.patch(url, json={"ids": ids[:2], "review_status": "rejected"}).status_code == 200
+    assert [c["id"] for c in client.get(url).json()] == [ids[2]]
+
+    # Todo o nada: una que ya no existe, una de otro partido o dos que se pisan dejan las demás como estaban.
+    fresh, crossed = proposed(400, 410), proposed(405, 415, review_status="rejected")
+    other = make.match(m.project_id)
+    theirs = proposed(1, 2, match_id=other.match["id"], asset_id=other.asset["id"])
+    for bad, want in ((theirs, (422, "control_no_valido")), ("ctl_nada", (404, "no_encontrado")), (crossed, (409, "control_solapado"))):
+        assert code(client.patch(url, json={"ids": [fresh, bad], "review_status": "confirmed"})) == want
+        assert db.get(conn, "control_intervals", fresh)["review_status"] == "proposed"
+    assert client.patch(url, json={"ids": [], "review_status": "confirmed"}).json() == []
+    assert client.patch(url, json={"ids": [fresh], "review_status": "corrected"}).status_code == 422
 
 
 # ── Deshacer ─────────────────────────────────────────────────────────────────────────────────

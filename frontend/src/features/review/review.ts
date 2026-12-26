@@ -2,13 +2,18 @@ import type { Id, MatchDetail, ReviewAction, ReviewItem, ReviewItemKind } from '
 import { byMatchOrder } from '@/features/player/matchClock'
 import type { TextKey } from '@/i18n'
 
+type Weight = Pick<ReviewItem, 'impact' | 'uncertainty'>
+export const level = (v: number): 'alto' | 'medio' | 'bajo' => (v >= 0.66 ? 'alto' : v >= 0.33 ? 'medio' : 'bajo')
 /** Lo que más cambia tus datos y más dudas tiene, primero. Un asunto casi seguro baja, pero no desaparece del orden. */
-export const priority = (i: Pick<ReviewItem, 'impact' | 'uncertainty'>) => i.impact * (0.5 + i.uncertainty / 2)
+export const priority = (i: Weight) => i.impact * (0.5 + i.uncertainty / 2)
+const RANK = { alto: 2, medio: 1, bajo: 0 }
+/** Manda el peso que se enseña en la fila: un «alto» no puede ir detrás de un «medio». El mismo orden que da la API. */
+const byWeight = (a: Weight, b: Weight) => RANK[level(b.impact)] - RANK[level(a.impact)] || priority(b) - priority(a)
 export type Order = 'priority' | 'time'
 
 export function queueOf(match: Pick<MatchDetail, 'periods' | 'assets'>, items: ReviewItem[], order: Order, kind: ReviewItemKind | ''): ReviewItem[] {
   const byTime = byMatchOrder<ReviewItem>(match, (i) => i.t_start)
-  return items.filter((i) => !kind || i.kind === kind).sort((a, b) => (order === 'priority' ? priority(b) - priority(a) : 0) || byTime(a, b))
+  return items.filter((i) => !kind || i.kind === kind).sort((a, b) => (order === 'priority' ? byWeight(a, b) : 0) || byTime(a, b))
 }
 export const countByKind = (items: ReviewItem[]) => {
   const n = new Map<ReviewItemKind, number>()
@@ -21,7 +26,6 @@ export function nextAfter(queue: ReviewItem[], id: Id): Id | null {
   const i = queue.findIndex((x) => x.id === id)
   return i < 0 ? queue[0]?.id ?? null : queue[i + 1]?.id ?? queue[i - 1]?.id ?? null
 }
-export const level = (v: number): 'alto' | 'medio' | 'bajo' => (v >= 0.66 ? 'alto' : v >= 0.33 ? 'medio' : 'bajo')
 
 /** Qué se puede hacer con cada asunto y con qué palabras. Lo que falta no se ofrece. */
 export const ACTIONS: Record<ReviewItemKind, Partial<Record<Exclude<ReviewAction, 'reopen' | 'defer'>, TextKey>>> = {

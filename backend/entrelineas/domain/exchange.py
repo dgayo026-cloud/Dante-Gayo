@@ -14,6 +14,8 @@ import logging
 import math
 import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from operator import itemgetter
 from typing import Any
 
@@ -429,7 +431,8 @@ class _Import:
         self._learn_types(readable)
         for n, raw in readable:
             try:
-                event_id = self._one(ch, n, raw, done)
+                with self._whole(ch):
+                    event_id = self._one(ch, n, raw, done)
             except _Bad as bad:
                 self.fail(n, bad.field, bad.message, bad.value)
                 continue
@@ -447,6 +450,27 @@ class _Import:
                 self.warn(n, "links", "Se omite un enlace: apunta a un evento que no está en el archivo ni en el partido.")
             else:
                 events.link(self.conn, mid, from_id, to_id, x["kind"], change=ch)
+
+    @contextmanager
+    def _whole(self, ch: journal.Change) -> Iterator[None]:
+        """Una fila entra entera o no deja nada: si falla después de crear a su jugador, el jugador también se va, y con él su aviso."""
+        counts, warned, touched = (self.created, self.updated, self.skipped), len(self.warnings), len(ch.touched)
+        known = [(d, set(d)) for d in (self.ctx.players, self.ctx.participations)]
+        self.conn.execute("SAVEPOINT fila")
+        try:
+            yield
+        except BaseException:
+            if self.conn.in_transaction:        # con el disco lleno, SQLite ya la ha deshecho por su cuenta
+                self.conn.execute("ROLLBACK TO fila")
+            self.created, self.updated, self.skipped = counts
+            del self.warnings[warned:], ch.touched[touched:]
+            for d, before in known:
+                for new in set(d) - before:
+                    del d[new]
+            raise
+        finally:
+            if self.conn.in_transaction:
+                self.conn.execute("RELEASE fila")
 
     def _learn_types(self, records: list[tuple[int, dict]]) -> None:
         """Los tipos que el proyecto no conoce se guardan como propios, con los atributos y resultados que traen."""

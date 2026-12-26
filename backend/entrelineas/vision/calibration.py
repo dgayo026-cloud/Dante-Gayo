@@ -6,6 +6,8 @@
 * Con la cámara en movimiento, `calibration_motion` guarda la homografía de cada instante hacia `t_ref`. Donde se pierde el
   seguimiento del fondo, o donde otro fotograma calibrado mide demasiada deriva, la calibración deja de valer.
 * Con dos fotogramas calibrados en el mismo tramo, entre ambos se usan los dos, con más peso para el más cercano.
+* Recalibrar un fotograma sustituye a la anterior solo en el tramo nuevo. Fuera de él sigue valiendo la de antes, partida en dos si hace
+  falta: por eso el tramo de una calibración puede no contener su `t_ref`.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from ..intervals import EPS, Interval
 MOTION = np.dtype([("t", "<f8"), ("h", "<f8", (3, 3)), ("q", "<f4")])
 MOTION_GAP_S = 0.5              # entre dos muestras de movimiento más separadas no se interpola
 MOTION_HZ = 10.0
+MIN_REST_S = 0.1                # lo que sobra de un tramo recalibrado y es más corto que esto es redondeo, no tramo
 STATIC_REACH_S = 0.05           # sin movimiento calculado, una calibración `compensated` solo vale en su fotograma
 MIN_IMG_GAP = 0.012             # dos referencias más juntas que esto (en alturas de imagen) son la misma a efectos prácticos
 MIN_FLAT_IMG, MIN_FLAT_M = 0.02, 1.5  # altura mínima de los triángulos que forman las referencias, en imagen y en metros
@@ -260,6 +263,8 @@ class _Frame:
     def __init__(self, row: dict[str, Any], motion: np.ndarray | None):
         self.row, self.motion, self.t_ref = row, motion, row["t_ref"]
         self.h = np.array(row["h"], float)
+        if motion is not None:      # columnas seguidas: buscar sobre un campo del registro lo copia entero en cada llamada
+            self.times, self.steps = motion["t"].copy(), motion["h"].copy()
 
     def spans(self) -> list[Interval]:
         r, drift = self.row, self.row["drift"] or {}
@@ -276,12 +281,12 @@ class _Frame:
         if self.motion is None or not len(self.motion):
             h = np.broadcast_to(self.h, (len(t), 3, 3)).copy()
         else:
-            m = self.motion
-            i = np.clip(np.searchsorted(m["t"], t), 1, max(1, len(m) - 1))
-            lo, hi = (i - 1, i) if len(m) > 1 else (np.zeros(len(t), int),) * 2
-            span = np.maximum(m["t"][hi] - m["t"][lo], 1e-9)
-            f = np.clip((t - m["t"][lo]) / span, 0, 1)[:, None, None]
-            h = self.h @ (m["h"][lo] * (1 - f) + m["h"][hi] * f)
+            known = self.times
+            i = np.clip(np.searchsorted(known, t), 1, max(1, len(known) - 1))
+            lo, hi = (i - 1, i) if len(known) > 1 else (np.zeros(len(t), int),) * 2
+            span = np.maximum(known[hi] - known[lo], 1e-9)
+            f = np.clip((t - known[lo]) / span, 0, 1)[:, None, None]
+            h = self.h @ (self.steps[lo] * (1 - f) + self.steps[hi] * f)
         w = h[:, 2] @ np.array([.5, .6, 1.0])
         return h / np.where(np.abs(w) < 1e-12, np.nan, w)[:, None, None]
 
@@ -501,8 +506,8 @@ def create(conn: sqlite3.Connection, settings: Settings, asset_id: str, body: di
         same = db.rows(conn, "SELECT * FROM calibrations WHERE asset_id=? AND t_start<? AND t_end>?", (asset_id, t1, t0))
         version = 1 + max((r["version"] for r in same), default=0)
         for r in same:
-            if abs(r["t_ref"] - t_ref) < 0.02:      # recalibrar el mismo fotograma sustituye a la anterior
-                ch.delete("calibrations", r["id"])
+            if abs(r["t_ref"] - t_ref) < 0.02:
+                _give_way(ch, r, (t0, t1))
         row = ch.insert("calibrations", {
             "asset_id": asset_id, "t_start": t0, "t_end": t1, "t_ref": t_ref, "version": version, "method": "manual", "motion": "compensated" if moving else "static",
             "points": points, "field_length_m": dims[0], "field_width_m": dims[1], "status": "draft" if moving else status,
@@ -510,8 +515,27 @@ def create(conn: sqlite3.Connection, settings: Settings, asset_id: str, body: di
         _refresh(conn, asset_id, lim, lambda id_, patch: ch.update("calibrations", id_, patch))
     if moving:
         _enqueue_motion(conn, row)
+    _requeue_motion(conn, asset_id)     # un trozo de otra que aún no tenía su movimiento
     _place_events(conn, match["id"], asset_id)
     return view(conn, db.get(conn, "calibrations", row["id"]))
+
+
+def _give_way(ch: journal.Change, row: dict[str, Any], taken: Interval) -> None:
+    """El fotograma de esta calibración se ha vuelto a marcar para el tramo `taken`: fuera de él, sigue siendo la que hay.
+
+    El primer trozo se queda con la fila y con su movimiento de cámara, que no está en el diario: así deshacer lo deja todo como estaba.
+    El segundo lleva una copia, y entera: lo que hay entre `t_ref` y el trozo es lo que permite medir su deriva.
+    """
+    motion = _load_motion(ch.conn, [row["id"]]).get(row["id"])
+    rests = [x for x in intervals.subtract([(row["t_start"], row["t_end"])], [taken])
+             if x[1] - x[0] >= MIN_REST_S and (motion is None or intervals.intersect([x], [(motion["t"][0], motion["t"][-1])]))]
+    if not rests:
+        ch.delete("calibrations", row["id"])
+        return
+    ch.update("calibrations", row["id"], {"t_start": rests[0][0], "t_end": rests[0][1]})
+    for a, b in rests[1:]:
+        copy = ch.insert("calibrations", {**{k: v for k, v in row.items() if k not in ("id", "created_at", "updated_at")}, "t_start": a, "t_end": b})
+        ch.conn.execute("INSERT INTO calibration_motion (calibration_id, n, data) SELECT ?, n, data FROM calibration_motion WHERE calibration_id=?", (copy["id"], row["id"]))
 
 
 def _place_events(conn: sqlite3.Connection, match_id: str, asset_id: str) -> None:
@@ -557,6 +581,11 @@ def reassess(conn: sqlite3.Connection, project_id: str) -> None:
         _place_events(conn, a["match_id"], a["asset_id"])
 
 
+def _reach(row: dict[str, Any]) -> Interval:
+    """Tramo por el que hay que haber seguido la cámara: el suyo y lo que lo separa de su fotograma, si quedó fuera al recalibrarlo."""
+    return min(row["t_start"], row["t_ref"]), max(row["t_end"], row["t_ref"])
+
+
 def _measure_drift(row: dict[str, Any], motion: np.ndarray | None, others: list[dict[str, Any]], limit: float) -> tuple[dict[str, Any] | None, str]:
     """Error de esta calibración en los puntos marcados en otros fotogramas de su tramo.
 
@@ -570,7 +599,12 @@ def _measure_drift(row: dict[str, Any], motion: np.ndarray | None, others: list[
         a, b = float(motion["t"][0]), float(motion["t"][-1])
         lost_from = round(b, 3) if b < row["t_end"] - 1.0 else None
         lost_before = round(a, 3) if a > row["t_start"] + 1.0 else None
-    frame = _Frame({**row, "drift": None}, motion)
+    a, b = _reach(row)
+    if row["motion"] == "static" and not row["t_start"] - EPS <= row["t_ref"] <= row["t_end"] + EPS:
+        # Un trozo de otra más larga: lo que demostró que la cámara no estaba fija sigue contando, aunque caiga en lo recalibrado.
+        same = [o for o in others if abs(o["t_ref"] - row["t_ref"]) < 0.02]
+        a, b = min(o["t_start"] for o in same), max(o["t_end"] for o in same)
+    frame = _Frame({**row, "drift": None, "t_start": a, "t_end": b}, motion)
     checked, worst = [], None
     for o in others:
         t = o["t_ref"]
@@ -624,23 +658,27 @@ def _requeue_motion(conn: sqlite3.Connection, asset_id: str) -> None:
 def run_motion(conn: sqlite3.Connection, settings: Settings, calibration_id: str, *, check: Callable[[], None] | None = None,
                on_progress: Callable[[float], None] | None = None) -> dict[str, Any]:
     """Cuerpo del trabajo `calibration_motion`: sigue el fondo desde t_ref, lo guarda y pone la calibración en servicio."""
+    from ..jobs.core import Canceled
     from . import motion, paths
-    row = db.get(conn, "calibrations", calibration_id)
+    row = db.find(conn, "calibrations", calibration_id)
+    if row is None:
+        raise Canceled      # se borró, o se deshizo el paso que la creó, antes de que le llegara el turno: no hay nada que seguir
     asset = db.get(conn, "video_assets", row["asset_id"])
-    tracks = [t["samples"] for t in paths.window_tracks(conn, asset["id"], row["t_start"], row["t_end"], classes=(*paths.PEOPLE, "referee"))]
+    t0, t1 = _reach(row)
+    tracks = [t["samples"] for t in paths.window_tracks(conn, asset["id"], t0, t1, classes=(*paths.PEOPLE, "referee"))]
 
     def boxes_at(t: float) -> np.ndarray:
         near = [s for s in tracks if s["t"][0] - .2 <= t <= s["t"][-1] + .2]
         boxes = np.concatenate([paths.boxes_at(s, np.array([t])) for s in near]) if near else np.zeros((0, 4))
         return boxes[np.isfinite(boxes[:, 0])]
 
-    est = motion.estimate(asset, row["t_start"], row["t_end"], row["t_ref"], settings=settings, hz=MOTION_HZ, boxes_at=boxes_at if tracks else None, check=check, on_progress=on_progress)
+    est = motion.estimate(asset, t0, t1, row["t_ref"], settings=settings, hz=MOTION_HZ, boxes_at=boxes_at if tracks else None, check=check, on_progress=on_progress)
     good = est["quality"] >= motion.MIN_QUALITY
     if not good.any():
         raise AppError("camara_no_seguida", "No se ha podido seguir el fondo de la imagen desde ese fotograma. Calibra otro más nítido del mismo plano.")
     with db.tx(conn):
         if db.find(conn, "calibrations", calibration_id) is None:
-            raise AppError("calibracion_borrada", "La calibración se borró mientras se calculaba el movimiento de la cámara.")
+            raise Canceled
         conn.execute("INSERT OR REPLACE INTO calibration_motion (calibration_id, n, data) VALUES (?,?,?)",
                      (calibration_id, int(good.sum()), pack_motion(est["t"][good], est["H"][good], est["quality"][good])))
         _refresh(conn, asset["id"], paths.limits(conn, row["match_id"]), lambda id_, patch: db.update(conn, "calibrations", id_, patch))

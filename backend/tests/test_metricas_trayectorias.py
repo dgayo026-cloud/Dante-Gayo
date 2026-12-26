@@ -11,9 +11,11 @@ from math import pi
 import numpy as np
 import pytest
 from metricas_ayudas import FULL, at, calibrate, circle, match_with_player, track
+from scipy.signal import savgol_filter
 from verdad import make_view, seed_run
 
 from entrelineas import db, geometry
+from entrelineas.clocks import Timeline
 from entrelineas.metrics import catalog_tracks, criteria, engine, load
 from entrelineas.vision import calibration, samples
 
@@ -274,3 +276,49 @@ def test_distancia_a_traves_de_la_camara_frente_a_la_simulacion(conn, settings, 
         ideal.append(smooth)
     assert min(true) > 70 and np.array(measured) == pytest.approx(np.array(true), rel=.07)
     assert np.array(measured) == pytest.approx(np.array(ideal), rel=.01)
+
+
+# ── Tiempo de respuesta ──────────────────────────────────────────────────────────────────────
+
+
+def test_la_calibracion_de_un_video_se_lee_una_vez_por_consulta(conn, make, monkeypatch):
+    """Trae el movimiento de la cámara de una parte entera: leerlo en cada recepción y en cada minuto hacía esperar 25 s por filtro."""
+    m = _runner(conn, make)
+    t = _seconds(100, 340)
+    track(m, t, np.full(len(t), 50.0), np.full(len(t), 34.0))
+    track(m, t, np.full(len(t), 54.0), np.full(len(t), 34.0), player=None, team=m.away)
+    for second in (110, 150, 210, 300):
+        m.tag("reception", second, "success")
+    m.review_all()
+    seen, original = [], calibration.FieldMap.load.__func__
+    monkeypatch.setattr(calibration.FieldMap, "load", classmethod(lambda cls, conn, asset, *a, **k: seen.append(asset) or original(cls, conn, asset, *a, **k)))
+    for who in ({"player_id": m.player["id"]}, {"team_id": m.home}, {}):
+        seen.clear()
+        result = engine.compute(conn, {"match_ids": [m.id], **who})
+        assert seen == [m.asset]
+        near = next(v for v in result["metrics"] if v["id"] == "nearest_opponent")
+        assert near["n"] == 4 and near["value"] == pytest.approx(4, abs=.1)
+    seen.clear()
+    engine.profile(conn, m.player["id"])        # la ficha pide cada partido y además el total
+    assert seen == [m.asset]
+
+
+@pytest.mark.parametrize("window", [5, 7, 11])
+def test_el_suavizado_es_el_de_scipy(window):
+    y = np.cumsum(np.random.default_rng(1).normal(size=60))
+    for n in (window, window + 1, 60):
+        for deriv in (0, 1):
+            assert load._savgol(y[:n], window, deriv) == pytest.approx(savgol_filter(y[:n], window, 2, deriv=deriv, delta=1 / load.HZ), abs=1e-9)
+
+
+def test_varios_instantes_a_la_vez_dan_el_mismo_reloj_que_uno_a_uno(conn, make):
+    m = match_with_player(conn, make)
+    for kind, a, b in (("replay", 200, 210), ("closeup", 2690, 2720)):
+        db.insert(conn, "segments", {"match_id": m.id, "asset_id": m.asset, "kind": kind, "t_start": a, "t_end": b, "review_status": "confirmed"})
+    tl = Timeline.load(conn, m.id)
+    t = np.r_[np.arange(0, 6600, 7.3), [s[k] for s in tl.play for k in ("t_start", "t_end")], 200, 210]
+    period, clock = tl.period_clock(m.asset, t)
+    for x, p, c in zip(t, period, clock, strict=True):
+        loc = tl.locate(m.asset, float(x))
+        here = loc.period_id if loc.observed else None
+        assert (p or None) == here and (np.isnan(c) if here is None else c == pytest.approx(loc.period_s))

@@ -30,6 +30,14 @@ export function mapTime(assets: VideoAsset[], from: Id | null, to: Id, t: number
   return synced(b) && b.sync_ref_asset_id === ref ? (tRef - b.sync_offset_s) / (1 + b.sync_drift) : null
 }
 
+/** Un tramo llevado a otro vídeo y recortado a lo que ese grabó. null si no están sincronizados o si en ese momento no grababa. */
+export function mapRange(assets: VideoAsset[], from: Id | null, to: Id, r: { start: number; end: number }): { start: number; end: number } | null {
+  const a = mapTime(assets, from, to, r.start), b = mapTime(assets, from, to, r.end)
+  if (a === null || b === null) return null
+  const start = Math.max(0, a), end = Math.min(assets.find((x) => x.id === to)?.duration_s ?? b, b)
+  return end > start ? { start, end } : null
+}
+
 const live = (s: Segment) => s.review_status === 'confirmed' || s.review_status === 'corrected'
 
 function playAt(match: ClockMatch, assetId: Id, t: number): Segment | null {

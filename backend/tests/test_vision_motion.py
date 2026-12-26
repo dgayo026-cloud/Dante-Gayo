@@ -84,7 +84,7 @@ def panning(tmp_path_factory):
     with coded.VideoWriter(path, W, HT, nominal_fps=20, audio=False) as out:
         for i in range(60):
             out.write(view(100 + 3 * i) if i < 40 else view(700, 900), i / 20)
-    return {"original_path": str(path), "storage": "linked", "id": "x", "match_id": "m"}
+    return {"original_path": str(path), "storage": "linked", "id": "x", "match_id": "m", "size_bytes": path.stat().st_size, "linked_mtime_ns": path.stat().st_mtime_ns, "sha256": None}
 
 
 def test_acumulado_hacia_la_referencia_y_corte(panning, settings):

@@ -28,3 +28,18 @@ describe('foco de los diálogos', () => {
     expect(document.activeElement).toBe(opener)
   })
 })
+
+describe('tocar el fondo de un diálogo', () => {
+  const opened = () => { render(<Page />); fireEvent.click(screen.getByText('Abrir')); return screen.getByRole('dialog', { hidden: true }) }
+  it('cierra', () => {
+    const d = opened()
+    fireEvent.pointerDown(d); fireEvent.click(d)
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull()
+  })
+  it('no cierra si el gesto empezó en otro sitio: el toque que lo abrió, o un texto que se estaba seleccionando', () => {
+    const d = opened()
+    fireEvent.click(d)
+    fireEvent.pointerDown(screen.getByLabelText('Nombre')); fireEvent.click(d)
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeTruthy()
+  })
+})

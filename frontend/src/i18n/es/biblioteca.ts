@@ -8,7 +8,7 @@ export const biblioteca = {
   sin_resultados: 'Ningún partido coincide', sin_resultados_texto: 'Prueba con menos filtros o con otra palabra.',
   vacio_titulo: 'Trae tu primer vídeo', vacio_texto: 'Suelta aquí la grabación de un partido o elígela desde tu equipo. En cuanto se pueda ver, ya puedes empezar a etiquetar.',
   solo_demo: 'Este partido es de ejemplo, para probar. Para empezar con el tuyo, suelta la grabación en esta ventana o pulsa «Importar vídeo».', demo_crear: 'Si antes quieres probar con un partido de ejemplo, ejecuta en la carpeta backend:',
-  soltar_titulo: 'Suelta el vídeo para importarlo', soltar_texto: 'MP4, MOV, MKV, AVI o MTS. Puedes soltar varios del mismo partido.',
+  soltar_titulo: 'Suelta el vídeo para importarlo', soltar_texto: 'MP4, MOV, MKV, AVI, MTS, M2TS o TS. Puedes soltar varios del mismo partido.',
   tipo_match: 'Partido', tipo_training: 'Entrenamiento', tipo_free: 'Vídeo libre',
   tipo_match_ayuda: 'Con partes, reloj y marcador', tipo_training_ayuda: 'Por bloques, sin rival', tipo_free_ayuda: 'Cualquier otra grabación',
   estado_pending: 'Por empezar', estado_processing: 'Procesando', estado_to_review: 'Por revisar', estado_ready: 'Listo', estado_error: 'Con un problema',
@@ -21,12 +21,13 @@ export const biblioteca = {
   // ── Importar ──
   importar_titulo: 'Importar vídeo', importar_a: 'Añadir vídeo a {titulo}', importar_crear: 'Importar', importar_anadir: 'Añadir al partido',
   importar_origen: 'De dónde sale el vídeo', importar_elegir: 'Elegir archivos', importar_ruta: 'Usar una ruta de este equipo',
-  importar_boton: 'Elegir vídeo', importar_otro: 'Añadir otro archivo', importar_soltar: 'o suéltalo en esta ventana. MP4, MOV, MKV, AVI o MTS.',
+  importar_boton: 'Elegir vídeo', importar_otro: 'Añadir otro archivo', importar_soltar: 'o suéltalo en esta ventana. MP4, MOV, MKV, AVI, MTS, M2TS o TS.',
   importar_varios_uno: 'Se guardará en este partido.', importar_varios_otros: 'Los {n} archivos se guardarán en el mismo partido, en este orden.',
-  importar_no_video: 'No se han añadido: {nombres}. Los vídeos que puedo leer son MP4, MOV, M4V, MKV, WebM, AVI y MTS.', importar_falta_video: 'Elige al menos un vídeo.',
+  importar_no_video: 'No se han añadido: {nombres}. Los vídeos que puedo leer son MP4, MOV, M4V, MKV, WebM, AVI, MTS, M2TS y TS.', importar_falta_video: 'Elige al menos un vídeo.',
   importar_mas: 'Fecha, equipos y más datos (puedes ponerlos luego)',
   importado: 'Importando el vídeo. Mientras, puedes preparar el partido.', importado_configurar: 'Preparar partido',
-  ruta: 'Ruta del archivo', ruta_ayuda: 'La ruta completa de un vídeo que ya está en este equipo. Solo valen las carpetas permitidas; si la tuya no lo es, te diré cuáles son y cómo añadirla.', ruta_falta: 'Escribe la ruta del vídeo.', ruta_ejemplo: '~/Movies/partido.mp4', ruta_que_hacer: 'Qué hacer con el archivo',
+  ruta: 'Ruta del archivo', ruta_ayuda: 'La ruta completa de un vídeo que ya está en este equipo o en un disco conectado. Si su carpeta no está permitida, podrás permitirla aquí mismo.', ruta_falta: 'Escribe la ruta del vídeo.', ruta_ejemplo: '~/Movies/partido.mp4', ruta_que_hacer: 'Qué hacer con el archivo',
+  ruta_permitir: 'Para leer el vídeo hace falta permitir su carpeta: {carpeta}. Quedará apuntada en Ajustes, en «Carpetas de tus vídeos».', ruta_permitir_boton: 'Permitir esta carpeta',
   ruta_copied: 'Copiarlo a la carpeta de Entre Líneas', ruta_copied_ayuda: 'Ocupa el doble, pero seguirá funcionando aunque muevas o borres el original.',
   ruta_linked: 'Dejarlo donde está', ruta_linked_ayuda: 'No ocupa espacio extra. El original no se toca.', ruta_linked_aviso: 'Si mueves, renombras o borras el archivo, este partido se quedará sin vídeo hasta que vuelva a su sitio.',
   video_etiqueta: 'Nombre para {nombre}', video_etiqueta_ejemplo: 'Primera parte, cámara 2…', video_quitar: 'Quitar {nombre}',
@@ -37,7 +38,8 @@ export const biblioteca = {
   titulo_falta: 'Pon un título para poder encontrarlo luego.',
   titulo_con_fecha_match: 'Partido del {fecha}', titulo_con_fecha_training: 'Entrenamiento del {fecha}', titulo_con_fecha_free: 'Vídeo del {fecha}',
   titulo_generico_match: 'Partido sin título', titulo_generico_training: 'Entrenamiento sin título', titulo_generico_free: 'Vídeo sin título',
-  subida_espera: 'En espera', subida_en_curso: 'Subiendo', subida_progreso: 'Subida de {nombre}', subida_cancelar: 'Cancelar la subida de {nombre}', subida_fallo: 'No se pudo subir', subida_cancelada: 'Subida cancelada', subida_reintentar: 'Subir otra vez', subida_descartar: 'Quitar {nombre} de la lista',
+  subida_espera: 'En espera', subida_en_curso: 'Subiendo', subida_progreso: 'Subida de {nombre}', subida_cancelar: 'Cancelar la subida de {nombre}', subida_fallo: 'No se pudo subir', subida_cancelada: 'Subida cancelada', subida_reintentar: 'Subir otra vez', subida_descartar: 'Quitar {nombre} de la lista', subida_distinta: 'No es el mismo vídeo',
+  subida_es_nuevo: 'Ha entrado como un vídeo nuevo, sin tus etiquetas: siguen en el que falta. Si no lo quieres, bórralo desde el lápiz del partido, en Partidos.', subida_es_otro: 'Es el de «{nombre}», que ya vuelve a tener su vídeo. El que falta aquí sigue pendiente.',
 
   // ── Datos del partido ──
   campo_title: 'Título', campo_kind: 'Qué es', campo_date: 'Fecha', campo_season: 'Temporada', campo_competition: 'Competición', campo_venue: 'Campo o sede', campo_tags: 'Etiquetas', campo_tags_ayuda: 'Separadas por comas', campo_notes: 'Notas',
@@ -52,9 +54,9 @@ export const biblioteca = {
   borrar_se_queda: 'Se queda:', borrar_enlazado: 'El archivo original {nombre}, en su carpeta', borrar_jugadores: 'Los jugadores, los equipos y el resto de partidos', borrar_definitivo: 'No se puede deshacer.', borrado: '{titulo}: borrado',
 
   // ── Trabajos ──
-  trabajo_ingest: 'Preparación del vídeo', trabajo_cuts: 'Búsqueda de cortes', trabajo_tracking: 'Seguimiento de jugadores', trabajo_proposals: 'Propuestas de jugadas', trabajo_calibration_motion: 'Ajuste del campo a la cámara', trabajo_export_clip: 'Exportación del clip', trabajo_export_montage: 'Montaje', trabajo_otro: 'Tarea',
+  trabajo_ingest: 'Preparación del vídeo', trabajo_cuts: 'Búsqueda de cortes', trabajo_tracking: 'Seguimiento de jugadores', trabajo_proposals: 'Propuestas de jugadas', trabajo_calibration_motion: 'Ajuste del campo a la cámara', trabajo_export_clip: 'Exportación del clip', trabajo_export_montage: 'Montaje', trabajo_backup: 'Copia de seguridad', trabajo_otro: 'Tarea',
   trabajo_en_cola: 'Esperando a que acabe lo anterior', trabajo_cancelando: 'Parando…', trabajo_cancelar: 'Cancelar: {que}', trabajo_hecho: '{que}: terminado', trabajo_fallo: '{que}: ha fallado', trabajo_cancelado: '{que}: cancelado', trabajo_detalle: 'Detalle técnico',
-  trabajo_ayuda_ingest: 'El archivo original no se ha tocado. Si vuelve a fallar, prueba a exportarlo otra vez a MP4.', trabajo_ayuda_tracking: 'Puedes seguir etiquetando a mano mientras tanto.', trabajo_ayuda_analisis: 'Lo que ya habías marcado sigue igual.',
+  trabajo_ayuda_ingest: 'El archivo original no se ha tocado. Si vuelve a fallar, prueba a exportarlo otra vez a MP4.', trabajo_ayuda_tracking: 'Puedes seguir etiquetando a mano mientras tanto.', trabajo_ayuda_analisis: 'Lo que ya habías marcado sigue igual.', trabajo_ayuda_backup: 'Tus datos y las copias que ya tenías siguen igual.',
 
   // ── Configurar: marco ──
   pasos: 'Pasos para preparar el partido', paso_partes: 'Partes', paso_equipos: 'Equipos y sentido', paso_jugador: 'Jugador', paso_campo: 'Campo', paso_resumen: 'Resumen',
@@ -82,6 +84,7 @@ export const biblioteca = {
 
   // ── Equipos y sentido ──
   equipos_intro: 'Los colores ayudan a distinguir a los equipos en pantalla.', equipos_intro_libre: 'Puedes dejarlo vacío si no hay dos equipos.', equipos_cual: '¿Cuál es tu equipo?', equipos_ninguno: 'Ninguno',
+  equipos_intercambiar: 'Intercambiar local y visitante', equipos_intercambiar_texto: 'Si están al revés. Cada equipo conserva sus jugadas y sus jugadores.',
   equipo_nombre_ejemplo: 'Nombre del equipo', equipo_color: 'Camiseta', equipo_color_2: 'Segundo color',
   color_blanco: 'Blanco', color_negro: 'Negro', color_rojo: 'Rojo', color_azul: 'Azul', color_celeste: 'Celeste', color_verde: 'Verde', color_amarillo: 'Amarillo', color_naranja: 'Naranja', color_granate: 'Granate', color_morado: 'Morado', color_otro: 'Otro color',
   sentido_titulo: '¿Hacia dónde ataca {equipo}?', sentido_tu_equipo: 'tu equipo', sentido_local: 'el local', sentido_texto: 'Mirando la imagen tal como se ve en el vídeo. Sirve para saber qué es adelante, atrás y último tercio.',
@@ -143,7 +146,7 @@ export const biblioteca = {
   jugador_en_partidos_uno: 'Aparece en {n} partido y saldría de él.', jugador_en_partidos_otros: 'Aparece en {n} partidos y saldría de ellos.', equipo_en_partidos_uno: 'Aparece en {n} partido, que se quedaría sin ese equipo.', equipo_en_partidos_otros: 'Aparece en {n} partidos, que se quedarían sin ese equipo.',
 
   // ── Ajustes ──
-  ajustes_criterios: 'Cómo se cuenta', ajustes_atajos: 'Atajos de teclado', ajustes_plantillas: 'Plantillas de etiquetas', ajustes_modelos: 'Modelos y equipo', ajustes_espacio: 'Espacio en disco', ajustes_copias: 'Copias de seguridad', ajustes_idioma: 'Idioma',
+  ajustes_criterios: 'Cómo se cuenta', ajustes_atajos: 'Atajos de teclado', ajustes_plantillas: 'Plantillas de etiquetas', ajustes_carpetas: 'Carpetas de tus vídeos', ajustes_modelos: 'Modelos y equipo', ajustes_espacio: 'Espacio en disco', ajustes_copias: 'Copias de seguridad', ajustes_idioma: 'Idioma',
   criterios_texto: 'Estos valores deciden cuándo un pase es progresivo, qué es un sprint o cuánto dura un clip. Al cambiarlos se recalcula todo; tus etiquetas no se tocan.', criterios_buscar: 'Buscar un criterio', criterios_ninguno: 'Ningún criterio coincide.', criterios_n_uno: '{n} criterio', criterios_n_otros: '{n} criterios', criterios_con_cambios: 'con cambios',
   criterios_cambiados_uno: '{n} cambiado por ti', criterios_cambiados_otros: '{n} cambiados por ti', criterios_restaurar_todo: 'Restaurar todos', criterios_sin_guardar: 'Tienes cambios sin guardar.', criterios_guardar: 'Guardar y recalcular', criterios_guardados: 'Guardado. Los datos ya usan los nuevos criterios.', criterio_volver: 'Volver a {valor}', criterio_fabrica: 'Valor por defecto', descartar: 'Descartar', numero_mal: 'Escribe un número.',
   atajos_texto: 'Pulsa una tecla de la lista y después la que prefieras. En pantallas distintas la misma tecla puede hacer cosas distintas.', atajos_repetidos: 'Hay teclas repetidas', atajos_sin_choques: 'Ninguna tecla se repite', atajos_restaurar: 'Restaurar todas', atajo_repetido: 'Repetida', atajo_ninguno: 'Sin tecla', atajo_pulsa: 'Pulsa una tecla', atajo_cambiar: '{accion}: {tecla}. Cambiar', atajo_ocupado: '«{tecla}» ya la usa «{accion}». Si la usas aquí, esa acción se queda sin tecla.', atajo_usar_aqui: 'Usarla aquí',
@@ -158,7 +161,9 @@ export const biblioteca = {
   equipo_sistema: 'Sistema', equipo_nucleos: 'Núcleos', equipo_memoria: 'Memoria', equipo_calculo: 'Cálculo con', perfiles_titulo: 'Tipos de análisis', perfil: 'Análisis', perfil_coste: 'Cuánto tarda', perfil_disponible: 'Disponible', coste_sin_medir: 'Sin medir en este equipo', coste_por_minuto: '{n} min por minuto de vídeo', coste_medido: 'Dato de {donde}',
   copiado: 'Copiado', copiar_no: 'No se pudo copiar. Selecciona el texto y cópialo a mano.',
   espacio_originales: 'Vídeos originales', espacio_derivados: 'Versión ligera y miniaturas', espacio_exportaciones: 'Exportaciones', espacio_datos: 'Datos', espacio_libre: 'Libre en el disco', espacio_total: 'Total', espacio_texto: 'Los vídeos que dejaste en su carpeta no cuentan aquí. Para liberar espacio, borra partidos desde la biblioteca.', espacio_carpeta: 'Todo se guarda en', espacio_vacio: 'Todavía no hay partidos guardados.',
-  copias_texto: 'Una copia guarda partidos, etiquetas, jugadores, equipos, notas y ajustes en un solo archivo.', copia_con_video: 'Incluir también los vídeos', copia_con_video_tamano: 'Incluir también los vídeos ({tamano} más)', copia_video_si: 'Tardará más y ocupará mucho, pero podrás recuperarlo todo solo con ese archivo.', copia_video_no: 'Sin los vídeos ocupa poco. Guarda aparte las grabaciones originales.', copia_crear: 'Crear copia', copia_haciendo: 'Creando la copia…', copia_hecha: 'Copia creada. Descárgala y guárdala en otro sitio.', copias_vacio: 'Todavía no has hecho ninguna copia.', copia: 'Copia', copia_contiene: 'Contiene', copia_todo: 'Datos y vídeos', copia_datos: 'Solo datos',
+  carpetas_texto: 'De estas carpetas, y de las que tengan dentro, puedes traer un vídeo escribiendo su ruta, sin subirlo. Si los guardas en un disco externo, añade aquí la suya.', carpeta_fija: 'Siempre permitida', carpeta_no_esta: 'Ahora no la encuentro. Si está en un disco externo, conéctalo.', carpeta_no_existe: 'No existe en este equipo',
+  carpeta_nueva: 'Añadir una carpeta', carpeta_nueva_ayuda: 'Su ruta completa. Quitarla después no borra nada ni afecta a los partidos que ya la usan.', carpeta_ejemplo: '/Volumes/MiDisco/Partidos o D:\\Partidos', carpeta_anadida: 'Carpeta añadida', carpeta_quitada: 'Carpeta quitada', carpeta_quitar: 'Quitar la carpeta {carpeta}',
+  copias_texto: 'Una copia guarda partidos, etiquetas, jugadores, equipos, notas y ajustes en un solo archivo.', copia_con_video: 'Incluir también los vídeos', copia_con_video_tamano: 'Incluir también los vídeos ({tamano} más)', copia_video_si: 'Tardará más y ocupará mucho, pero podrás recuperarlo todo solo con ese archivo.', copia_video_no: 'Sin los vídeos ocupa poco. Guarda aparte las grabaciones originales.', copia_crear: 'Crear copia', copia_mientras: 'Puedes seguir usando la aplicación mientras tanto.', copia_hecha: 'Copia creada. Descárgala y guárdala en otro sitio.', copias_vacio: 'Todavía no has hecho ninguna copia.', copia: 'Copia', copia_contiene: 'Contiene', copia_todo: 'Datos y vídeos', copia_datos: 'Solo datos',
   restaurar_titulo: 'Recuperar una copia', restaurar_1: 'Cierra Entre Líneas y abre un terminal en la carpeta backend.', restaurar_2: 'Ejecuta, con el nombre de tu archivo:', restaurar_3: 'Si ya hay datos, el comando se detiene. Para usar los de la copia en su lugar (los actuales se apartan en otra carpeta, no se borran):',
   idioma: 'Idioma de la aplicación', idioma_texto: 'Por ahora solo está completo el español.', idioma_pendiente: 'en preparación',
 }

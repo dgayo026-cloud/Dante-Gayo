@@ -44,16 +44,6 @@ def requirement(part: MatchScope, *, metres: bool) -> str | None:
     return None
 
 
-def _to_period(part: MatchScope, asset_id: str, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Parte y reloj de periodo de cada instante. '' fuera de juego."""
-    period, clock = np.full(len(t), "", dtype=object), np.full(len(t), np.nan)
-    for i, x in enumerate(t):
-        loc = part.tl.locate(asset_id, float(x))
-        if loc.period_id and loc.observed and loc.period_s is not None:
-            period[i], clock[i] = loc.period_id, loc.period_s
-    return period, clock
-
-
 def _usable(part: MatchScope) -> PeriodTime:
     return part.window if part.stints is None else pt_and(part.window, part.stints)
 
@@ -68,11 +58,11 @@ def player_points(part: MatchScope) -> Points:
     cols: list[tuple] = []
     max_gap = part.criteria["track_max_gap_s"] + 1 / POSITION_HZ
     for asset_id in part.calibrated_assets:
-        found = paths.positions(part.conn, part.id, asset_id, 0.0, _duration(part, asset_id), player_id=part.player_id, hz=POSITION_HZ)
+        found = paths.positions(part.conn, part.id, asset_id, 0.0, _duration(part, asset_id), player_id=part.player_id, hz=POSITION_HZ, ground=part.ground)
         if not found:
             continue
         t = np.array([p["t"] for p in found])
-        period, clock = _to_period(part, asset_id, t)
+        period, clock = part.tl.period_clock(asset_id, t)
         step = np.r_[np.diff(t), 0.0]
         step[step > max_gap] = 0.0
         for pid in {*period} - {""}:
@@ -112,7 +102,7 @@ def player_stretches(part: MatchScope) -> list[load.Stretch]:
     from ..vision import paths
 
     order = {a: i for i, a in enumerate(part.calibrated_assets)}
-    raw = [r for r in paths.player_track_metric(part.conn, part.id, part.player_id) if r["asset_id"] in order]
+    raw = [r for r in paths.player_track_metric(part.conn, part.id, part.player_id, part.ground) if r["asset_id"] in order]
     raw.sort(key=lambda r: (order[r["asset_id"]], r["t"][0]))
     area, used = _usable(part), {}
     out: list[load.Stretch] = []
@@ -121,7 +111,7 @@ def player_stretches(part: MatchScope) -> list[load.Stretch]:
         if r["asset_id"] != asset_id:           # lo que ya midió una cámara no lo vuelve a sumar otra
             used, pending, asset_id = pt_union([used, pending]), {}, r["asset_id"]
         for pid, spans in part.tl.video_to_period(asset_id, [(float(r["t"][0]), float(r["t"][-1]))]).items():
-            _, clock = _to_period(part, asset_id, r["t"])
+            _, clock = part.tl.period_clock(asset_id, r["t"])
             for a, b in intervals.subtract(intervals.intersect(spans, area.get(pid, [])), used.get(pid, [])):
                 inside = (clock >= a - 1e-6) & (clock <= b + 1e-6)
                 if inside.sum() < 2:
@@ -146,9 +136,7 @@ class Shape:
 
 def _windows(part: MatchScope, asset_id: str) -> list[tuple[float, float]]:
     """Trozos de vídeo calibrados y con juego. Se leen de minuto en minuto para no cargar 22 pistas de un partido a la vez."""
-    from ..vision.calibration import FieldMap
-
-    field = FieldMap.load(part.conn, asset_id)
+    field = part.ground.field(asset_id)
     spans = intervals.intersect(field.intervals(), part.observable(asset_id)) if field else []
     return [(a + i * SHAPE_CHUNK_S, min(b, a + (i + 1) * SHAPE_CHUNK_S)) for a, b in spans for i in range(ceil((b - a) / SHAPE_CHUNK_S))]
 
@@ -165,14 +153,12 @@ def team_shape(part: MatchScope) -> Shape:
     for asset_id in part.calibrated_assets:
         mine: dict[tuple[str, int], dict[str, tuple[float, float, bool]]] = {}
         for a, b in _windows(part, asset_id):
-            for p in paths.positions(part.conn, part.id, asset_id, a, b, hz=1.0):
-                if p["team_id"] != part.team_id:
+            found = [p for p in paths.positions(part.conn, part.id, asset_id, a, b, hz=1.0, ground=part.ground) if p["team_id"] == part.team_id]
+            for p, pid, period_s in zip(found, *part.tl.period_clock(asset_id, np.array([p["t"] for p in found])), strict=True):
+                right = part.tl.attacks_right(part.team_id, pid)
+                if right is None or not intervals.contains(part.window.get(pid, []), period_s):
                     continue
-                loc = part.tl.locate(asset_id, p["t"])
-                right = part.tl.attacks_right(part.team_id, loc.period_id)
-                if right is None or loc.period_s is None or not loc.observed or not intervals.contains(part.window.get(loc.period_id, []), loc.period_s):
-                    continue
-                key = (loc.period_id, int(loc.period_s))
+                key = (pid, int(period_s))
                 keeper = p["track_id"] in keepers or part.role_of(p["player_id"]) == "goalkeeper"
                 mine.setdefault(key, {})[p["player_id"] or p["track_id"]] = (*geometry.to_attack(p["x"], p["y"], *part.dims, right), keeper)
         for key, who in mine.items():

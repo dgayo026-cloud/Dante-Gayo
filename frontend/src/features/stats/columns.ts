@@ -47,5 +47,12 @@ export const filterOptions = (rivals: Named[], zones: { id: string; label: strin
   presion: PRESSURES.map((id) => ({ id, label: t(`analisis.presion_${id}`) })), fase: PHASES.map((id) => ({ id, label: t(`analisis.fase_${id}`) })), marcador: SCORES.map((id) => ({ id, label: t(`analisis.marcador_${id}`) })),
 })
 
+/**
+ * Lo que ya no se puede elegir se suelta (al cambiar a un equipo que era el rival, o un rival borrado): seguiría filtrando sin que
+ * se viera. Las zonas llegan del servidor: mientras no estén, se respetan.
+ */
+export const validFilters = (filters: Column['filters'], options: ReturnType<typeof filterOptions>): Column['filters'] =>
+  Object.fromEntries(COLUMN_FILTERS.flatMap((k) => (filters[k] && ((k === 'zona' && !options[k].length) || options[k].some((o) => o.id === filters[k])) ? [[k, filters[k]]] : [])))
+
 /** Una fila a cero o sin dato en todas las columnas no ayuda a comparar. No se borra: se enseña si se pide. */
 export const isFlat = (row: Pick<CompareResult['rows'][number], 'cells'>): boolean => row.cells.every((m) => !m.value)

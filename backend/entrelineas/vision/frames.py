@@ -21,6 +21,7 @@ import numpy as np
 
 from ..config import Settings, get_settings
 from ..errors import AppError
+from ..media import service
 from ..media.ffmpeg import DEMUXERS
 
 _ROTATE = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
@@ -34,13 +35,8 @@ class Frame:
 
 
 def source_path(asset: dict[str, Any], settings: Settings | None = None) -> Path:
-    """Archivo original de un vídeo. Falla con un mensaje claro si ya no está."""
-    settings = settings or get_settings()
-    path = Path(asset["original_path"]) if asset["storage"] == "linked" else settings.resolve(asset["original_path"])
-    if not path.is_file():
-        raise AppError("original_no_encontrado", "No encuentro el vídeo original. Si lo moviste o está en un disco externo, "
-                       "vuelve a conectarlo o impórtalo otra vez.", {"asset_id": asset["id"]}, status=409)
-    return path
+    """Archivo original de un vídeo, con la seguridad de que es el que se etiquetó: analizar otro partido daría pistas de gente que no estaba."""
+    return service.original_path(settings or get_settings(), asset)
 
 
 class FrameReader:
@@ -75,7 +71,7 @@ class FrameReader:
         self.close()
         try:
             # Mismas barreras que FFmpeg en la ingesta: solo archivos locales y contenedores conocidos.
-            self._container = av.open(f"file:{self._path}", options={"protocol_whitelist": "file", "format_whitelist": f"{DEMUXERS},mpegts"})
+            self._container = av.open(f"file:{self._path}", options={"protocol_whitelist": "file", "format_whitelist": DEMUXERS})
             self._stream = self._container.streams[self._index] if self._index is not None else self._container.streams.video[0]
         except (av.error.FFmpegError, IndexError) as exc:
             raise AppError("video_ilegible", "No se puede leer el vídeo original.", type(exc).__name__) from exc

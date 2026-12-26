@@ -12,6 +12,7 @@ import { SetupProvider, useFrame, type Setup } from './context'
 import { FindInVideo } from './FindInVideo'
 import { asset, match, period, segment } from './fixtures'
 import { offsetText, SyncCameras } from './SyncCameras'
+import { TeamsStep } from './TeamsStep'
 import { ZoneErrors } from './ZoneErrors'
 
 /** jsdom no reproduce vídeo: cada reproductor recuerda dónde está. */
@@ -38,6 +39,20 @@ describe('cómo va el paso de equipos', () => {
     expect(state({ own_side: null })?.text).toBe('Falta cuál es el tuyo')
     expect(state({ away_team_id: null })?.tone).toBe('idle')
     expect(state({ away_team_id: null, periods: [{ ...first, home_attacks: 'right' }, second] })?.text).toBe('Faltan los equipos')
+  })
+})
+
+describe('equipos al revés', () => {
+  beforeEach(() => { vi.spyOn(api, 'teams').mockResolvedValue([]); vi.spyOn(api, 'formats').mockResolvedValue([]) })
+  it('se intercambian los dos en una sola petición', async () => {
+    const save = vi.spyOn(api, 'updateMatch').mockResolvedValue({} as never)
+    show(<TeamsStep />, match({ home_team_id: 'a', away_team_id: 'b', home_team_name: 'Norte', away_team_name: 'Sur' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Intercambiar local y visitante' })) })
+    expect(save).toHaveBeenCalledExactlyOnceWith('m', { home_team_id: 'b', away_team_id: 'a' })
+  })
+  it('con un solo equipo no hay nada que intercambiar', () => {
+    show(<TeamsStep />, match({ home_team_id: 'a', home_team_name: 'Norte' }))
+    expect(screen.queryByRole('button', { name: /Intercambiar/ })).toBeNull()
   })
 })
 

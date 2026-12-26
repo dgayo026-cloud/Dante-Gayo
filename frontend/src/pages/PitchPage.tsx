@@ -4,22 +4,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/client'
 import { keys, useEvents, useFormats, useMetricCards } from '@/api/queries'
-import type { Id, MatchDetail, MatchEvent, PitchData, VideoAsset } from '@/api/types'
+import type { Id, MatchDetail, MatchEvent, PitchData, Sequence, VideoAsset } from '@/api/types'
 import { attacksRight } from '@/features/editor/MiniPitch'
 import { editorUrl } from '@/features/editor/openInEditor'
 import { outcomeLabel, useTaxonomy } from '@/features/editor/taxonomy'
 import { EvidenceDrawer, type EvidenceRequest } from '@/features/evidence/EvidenceDrawer'
 import { dimsOf, heatMax, nearest, passNodes, shown, turnGrid, type Dims, type Shown } from '@/features/pitch/coords'
 import { Connections, Heat, PointLegend, Points } from '@/features/pitch/layers'
-import { activeAt, byTime, LAYERS, positionAt, positionShown, sequencePoints, typesOf, type Layer } from '@/features/pitch/model'
+import { activeAt, LAYERS, positionAt, positionShown, sequencePoints, typesOf, type Layer } from '@/features/pitch/model'
 import { Pitch } from '@/features/pitch/Pitch'
-import { clockAt } from '@/features/player/matchClock'
+import { byMatchOrder, clockAt } from '@/features/player/matchClock'
 import { TimeSource, useAtTime } from '@/features/player/timeSource'
 import { ClockReadout, Transport } from '@/features/player/Transport'
 import { VideoPlayer, type PlayerHandle } from '@/features/player/VideoPlayer'
 import { MetricStatusTag } from '@/features/stats/MetricStatusTag'
 import { FilterBar, useSubjectName } from '@/features/stats/FilterBar'
-import { activeFilters, filterLabel, filterValueLabel, useFilters } from '@/features/stats/filters'
+import { activeFilters, filterLabel, filterValueLabel, ownTeamId, useFilters } from '@/features/stats/filters'
 import { fmtNumber, t, tn } from '@/i18n'
 import { Button, Check, cx, Empty, ErrorBox, Loading, Notice, Segmented, Select } from '@/ui'
 import { useMatchContext } from './AppShell'
@@ -57,8 +57,13 @@ export function Component() {
     queryFn: () => api.heatmap({ ...query, basis, ...(basis === 'events' ? { event_types: types } : {}) }),
   })
   const sequences = useQuery({ queryKey: keys.derived(match.id, 'sequences'), queryFn: () => api.sequences(match.id), enabled: layer === 'secuencias' })
-  const shownSequences = sequences.data?.filter((s) => (!filters.period || clockAt(match, s.asset_id, s.t_start).period?.id === filters.period) && (!filters.phase || s.phase === filters.phase)) ?? []
+  const playerId = filters.subject.kind === 'player' ? filters.subject.id : null
+  const teamId = filters.subject.kind === 'team' ? filters.subject.id : match.participations.find((p) => p.player_id === playerId)?.team_id ?? null
+  // Una secuencia sin equipo indicado cuenta como del propio, igual que en los datos.
+  const ownerOf = (s: Sequence) => s.team_id ?? ownTeamId(match)
+  const shownSequences = sequences.data?.filter((s) => (!teamId || ownerOf(s) === teamId) && (!filters.period || clockAt(match, s.asset_id, s.t_start).period?.id === filters.period) && (!filters.phase || s.phase === filters.phase)) ?? []
   const sequence = shownSequences.find((s) => s.id === params.get('secuencia')) ?? shownSequences[0] ?? null
+  const sequenceTeam = sequence && (ownerOf(sequence) ?? byId.get(sequence.event_ids[0])?.team_id ?? null)
 
   // ── Vídeo ──
   const player = useRef<PlayerHandle>(null)
@@ -77,12 +82,15 @@ export function Component() {
   const format = formats?.find((f) => f.id === (pitch.data?.format ?? match.format))
   const own = dimsOf(match, format)
   const ref: Dims | null = pitch.data ? { length: pitch.data.field_length_m, width: pitch.data.field_width_m } : own
-  const turns = useCallback((e: MatchEvent | undefined) => view === 'camara' && !!e && attacksRight(match, e.team_id, e.period_id) === false, [match, view])
-  const route = useMemo(() => (layer === 'secuencias' && sequence && own && ref ? sequencePoints(sequence, byId, own, ref) : null), [layer, sequence, byId, own?.length, own?.width, ref?.length, ref?.width]) // eslint-disable-line react-hooks/exhaustive-deps
+  // La parte sale del reloj: `period_id` solo está puesto si se fijó a mano. En una secuencia, todo está en el sentido de su equipo.
+  const turns = useCallback((e: MatchEvent | undefined) => view === 'camara' && !!e && attacksRight(match, layer === 'secuencias' ? sequenceTeam : e.team_id, e.clock.period_id) === false, [match, view, layer, sequenceTeam])
+  const route = useMemo(() => (layer === 'secuencias' && sequence && own && ref ? sequencePoints(sequence, byId, own, ref, sequenceTeam) : null), [layer, sequence, sequenceTeam, byId, own?.length, own?.width, ref?.length, ref?.width]) // eslint-disable-line react-hooks/exhaustive-deps
+  // En el orden del partido: con varios archivos, los segundos de vídeo vuelven a empezar en cada uno.
+  const order = useMemo(() => new Map([...byId.values()].sort(byMatchOrder(match, (e) => e.t)).map((e, i) => [e.id, i])), [byId, match])
   const points: Shown[] = useMemo(() => {
     const raw = layer === 'secuencias' ? route?.points ?? [] : layer === 'calor' || layer === 'conexiones' ? [] : pitch.data?.points ?? []
-    return ref ? byTime(raw.map((p) => shown(p, ref, turns(byId.get(p.event_id))))) : []
-  }, [layer, route, pitch.data, turns, byId, ref?.length, ref?.width]) // eslint-disable-line react-hooks/exhaustive-deps
+    return ref ? raw.map((p) => shown(p, ref, turns(byId.get(p.event_id)))).sort((a, b) => (order.get(a.event_id) ?? 0) - (order.get(b.event_id) ?? 0) || a.t - b.t) : []
+  }, [layer, route, pitch.data, turns, byId, order, ref?.length, ref?.width]) // eslint-disable-line react-hooks/exhaustive-deps
   const active = useAtTime(time, (at) => activeAt(points, asset?.id ?? null, at, chosen))
 
   const goTo = useCallback((id: Id | null, asset_id: Id | null, at: number) => {
@@ -99,7 +107,6 @@ export function Component() {
   }
 
   // Quién se sigue, si el campo está calibrado.
-  const playerId = filters.subject.kind === 'player' ? filters.subject.id : null
   const positions = useQuery({
     queryKey: keys.derived(match.id, 'positions', asset?.id, playerId), enabled: !!playerId && !!asset && asset.duration_s !== null, staleTime: 60_000,
     queryFn: () => api.positions(match.id, { asset_id: asset!.id, t_from: 0, t_to: asset!.duration_s!, player_id: playerId!, hz: 5 }),
@@ -107,7 +114,6 @@ export function Component() {
 
   // ── Mapa de calor en la vista de cámara: las partes con sentidos opuestos no se pueden sumar en un solo dibujo ──
   const periods = match.periods.filter((p) => !filters.period || p.id === filters.period)
-  const teamId = filters.subject.kind === 'team' ? filters.subject.id : filters.subject.kind === 'player' ? match.participations.find((p) => p.player_id === playerId)?.team_id ?? null : null
   const directions = new Set(periods.map((p) => attacksRight(match, teamId, p.id)))
   const oneWay = directions.size === 1 ? [...directions][0] : null
   const mixedHeat = layer === 'calor' && view === 'camara' && oneWay === null

@@ -6,8 +6,14 @@ Aquí se decide el estado de cada valor. Las fórmulas están en catalog_*.py y 
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
+import json
 import sqlite3
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import replace
+from threading import Lock
 from typing import Any
 
 from .. import db, geometry
@@ -167,7 +173,7 @@ def _value(m: Metric, s: Scope) -> db.Row:
         why = "Ningún partido cumple los filtros elegidos."
     counted = status != "pending" and not r.missing     # con denominador cero sí se enseñan los dos términos
     sources = dict.fromkeys(("manual", "auto", "import"), 0)
-    for e in r.events if not r.missing else []:
+    for e in (r.events if r.tagged is None else r.tagged) if not r.missing else []:
         sources[e["source"]] += 1
     proposed = None
     if s.query.get("include_proposed") and m.select and not reason:
@@ -181,7 +187,7 @@ def _value(m: Metric, s: Scope) -> db.Row:
         "coverage": {k: None if k in ("observed_min", "ratio") and r.missing and not r.coverage and not m.needs else _round(v) if isinstance(v, float) else v
                      for k, v in cov.as_dict().items()},
         "rate": _rate(m, s, r, cov, status), "small_sample": bool(small),
-        "sources": sources, "proposed": proposed, "event_ids": [e["id"] for e in r.events],
+        "sources": sources, "proposed": proposed, "event_ids": [e["id"] for e in r.events], "sequences": r.bare,
         "breakdown": [{**b, "value": _round(b["value"])} for b in r.breakdown],
         "version": m.version, "criteria_version": s.criteria["version"],
     }
@@ -203,10 +209,48 @@ def _values(s: Scope) -> list[db.Row]:
     return [_value(m, s) for m in _chosen(s.query, s.kind)]
 
 
+def value(metric_id: str, s: Scope) -> db.Row:
+    """MetricValue de una sola métrica sobre un ámbito ya leído."""
+    return _value(REGISTRY[metric_id], s)
+
+
 def compute(conn: sqlite3.Connection, query: db.Row) -> db.Row:
     """MetricsResult."""
     s = load(conn, query)
     return _result(s)
+
+
+KEPT = 24
+_ANSWERS: OrderedDict[tuple[str, str], tuple[str, db.Row]] = OrderedDict()
+_ANSWERS_LOCK = Lock()
+
+
+def _stamp(conn: sqlite3.Connection, match_ids: list[str]) -> str:
+    """Lo que puede cambiar un resultado: cada partido con su revisión y quién juega, y lo que no la sube (criterios, plantillas, equipos, jugadores y vídeos)."""
+    marks = ",".join("?" * len(match_ids))
+    found = [db.rows(conn, f"SELECT * FROM matches WHERE id IN ({marks}) ORDER BY id", match_ids),
+             *(db.rows(conn, f"SELECT * FROM {table} WHERE match_id IN ({marks}) ORDER BY id", match_ids) for table in ("participations", "video_assets"))]
+    for table, column in (("projects", "id"), ("taxonomies", "project_id"), ("teams", "project_id"), ("players", "project_id")):
+        found.append(db.rows(conn, f"SELECT * FROM {table} WHERE {column} IN (SELECT project_id FROM matches WHERE id IN ({marks})) ORDER BY id", match_ids))
+    return hashlib.sha256(repr(found).encode()).hexdigest()
+
+
+def remembered(conn: sqlite3.Connection, name: str, query: db.Row, make: Callable[[], db.Row]) -> db.Row:
+    """Guarda las últimas respuestas: un partido entero tarda segundos y la pantalla vuelve una y otra vez a los mismos filtros.
+    La respuesta es compartida: quien la recibe no la modifica."""
+    key = (conn.execute("PRAGMA database_list").fetchone()["file"], json.dumps([name, query], sort_keys=True))
+    stamp = _stamp(conn, query["match_ids"])        # antes de calcular: si algo cambia mientras tanto, lo guardado ya nace caducado
+    with _ANSWERS_LOCK:
+        if (kept := _ANSWERS.get(key)) and kept[0] == stamp:
+            _ANSWERS.move_to_end(key)
+            return kept[1]
+    answer = make()
+    with _ANSWERS_LOCK:
+        _ANSWERS[key] = (stamp, answer)
+        _ANSWERS.move_to_end(key)
+        while len(_ANSWERS) > KEPT:
+            _ANSWERS.popitem(last=False)
+    return answer
 
 
 def _result(s: Scope) -> db.Row:
@@ -355,7 +399,7 @@ def connections_of(events: list[db.Row]) -> list[db.Row]:
 
 
 FLAGS = ("progressive", "switch", "final_third", "into_box")
-MARKS = ("vertical", "line_break", "cross", "key", "assist", "deflected", "danger", "between_lines")
+MARKS = ("vertical", "line_break", "cross", "key", "assist", "deflected", "danger", "between_lines", "behind_defence")
 
 
 def pitch(conn: sqlite3.Connection, query: db.Row) -> db.Row:
@@ -471,18 +515,22 @@ def profile(conn: sqlite3.Connection, player_id: str, match_ids: list[str] | Non
     """Datos de PlayerProfile que dependen de métricas; las fichas de partido y jugador las pone la API."""
     db.get(conn, "players", player_id)
     ids = profile_scopes(conn, player_id, match_ids)
-    matches = []
-    for match_id in ids:
-        s = load(conn, {"match_ids": [match_id], "player_id": player_id})
-        for p in s.parts:
-            part = p.participation or {}
-            matches.append({"match_id": match_id, "role": p.role_of(player_id), "position_label": part.get("position_label") or "", "number": part.get("number"),
-                            "exposure": exposure_of(s), "metrics": _values(s)})
     query = {"match_ids": ids, "player_id": player_id}
     if not ids:
         blank = Scope(conn, query, {"version": 0, "coverage_complete": 1.0}, "player", [])
         return {"matches": [], "totals": {**_result(blank), "metrics": []}, "evolution_metrics": EVOLUTION}
-    return {"matches": matches, "totals": compute(conn, query), "evolution_metrics": EVOLUTION}
+    return remembered(conn, "profile", query, lambda: _profile(conn, query))
+
+
+def _profile(conn: sqlite3.Connection, query: db.Row) -> db.Row:
+    whole = load(conn, query)
+    matches = []
+    for p in whole.parts:       # cada partido se lee una vez: sus trayectorias sirven para su columna y para el total
+        s = replace(whole, query={**query, "match_ids": [p.id]}, parts=[p], skipped=[])
+        part = p.participation or {}
+        matches.append({"match_id": p.id, "role": p.role_of(p.player_id), "position_label": part.get("position_label") or "", "number": part.get("number"),
+                        "exposure": exposure_of(s), "metrics": _values(s)})
+    return {"matches": matches, "totals": _result(whole), "evolution_metrics": EVOLUTION}
 
 
 # ── CSV ──────────────────────────────────────────────────────────────────────────────────────

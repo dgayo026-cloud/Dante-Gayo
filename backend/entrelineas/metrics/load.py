@@ -12,9 +12,9 @@ Método, con los valores de criteria.py:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
-from scipy.signal import savgol_filter
 
 from ..db import Row
 
@@ -58,6 +58,21 @@ def _split(t: np.ndarray, x: np.ndarray, y: np.ndarray, c: Row) -> list[np.ndarr
     return [np.asarray(r) for r in runs]
 
 
+@lru_cache(maxsize=16)
+def _window_fit(window: int, deriv: int) -> np.ndarray:
+    """Fila i: pesos que dan, en la muestra i de la ventana, el valor (o la pendiente) de la parábola ajustada a toda ella."""
+    x = np.arange(window) - window // 2
+    fit = np.linalg.pinv(np.vander(x, 3, increasing=True).astype(float))
+    return (np.vander(x, 3, increasing=True) if deriv == 0 else np.c_[np.zeros(window), np.ones(window), 2 * x] * HZ) @ fit
+
+
+def _savgol(y: np.ndarray, window: int, deriv: int = 0) -> np.ndarray:
+    """Savitzky-Golay de orden 2; en los bordes vale la parábola de la primera y de la última ventana. Es el de SciPy, sin rehacer el mismo
+    ajuste en cada uno de los cientos de tramos de un partido."""
+    fit, half = _window_fit(window, deriv), window // 2
+    return np.r_[fit[:half] @ y[:window], np.correlate(y, fit[half], "valid"), fit[half + 1:] @ y[-window:]]
+
+
 def stretches(key: str, t: np.ndarray, x: np.ndarray, y: np.ndarray, c: Row) -> list[Stretch]:
     out: list[Stretch] = []
     runs = _split(np.asarray(t, float), np.asarray(x, float), np.asarray(y, float), c)
@@ -68,10 +83,9 @@ def stretches(key: str, t: np.ndarray, x: np.ndarray, y: np.ndarray, c: Row) -> 
             continue
         grid = np.arange(rt[0], rt[-1] + 1e-6, 1 / HZ)
         gx, gy = np.interp(grid, rt, rx), np.interp(grid, rt, ry)
-        vx, vy = (savgol_filter(g, window, 2, deriv=1, delta=1 / HZ) for g in (gx, gy))
-        speed = np.hypot(vx, vy)
-        accel = savgol_filter(speed, window, 2, deriv=1, delta=1 / HZ)
-        sx, sy = savgol_filter(gx, window, 2), savgol_filter(gy, window, 2)
+        speed = np.hypot(_savgol(gx, window, 1), _savgol(gy, window, 1))
+        accel = _savgol(speed, window, 1)
+        sx, sy = _savgol(gx, window), _savgol(gy, window)
         residual = float(np.sqrt(np.mean((np.interp(rt, grid, sx) - rx) ** 2 + (np.interp(rt, grid, sy) - ry) ** 2)))
         out.append(Stretch(key, float(rt[0]), speed, accel, residual))
     return out

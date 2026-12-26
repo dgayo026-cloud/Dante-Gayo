@@ -21,7 +21,7 @@ export const tax: TaxonomyDef = {
   ],
   attributes: {
     scan: { label: 'Miró por encima del hombro', type: 'enum', options: [{ id: 'yes', label: 'Sí' }, { id: 'no', label: 'No' }, { id: 'unknown', label: 'No se ve' }] },
-    turned: { label: 'Giró', type: 'bool' }, between_lines: { label: 'Entre líneas', type: 'bool', derivable: true }, options_seen: { label: 'Opciones', type: 'list' },
+    turned: { label: 'Giró', type: 'bool', unknown: true }, between_lines: { label: 'Entre líneas', type: 'bool', derivable: true }, options_seen: { label: 'Opciones', type: 'list' },
   },
   outcomes: { success: 'Completado', fail: 'Fallado' }, presets: [],
 } as unknown as TaxonomyDef

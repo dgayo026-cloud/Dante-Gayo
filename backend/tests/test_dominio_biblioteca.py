@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 import time
 
@@ -290,3 +291,35 @@ def test_borrar_proyecto(client, conn, settings, files):
     assert client.delete(f"/api/projects/{m.project_id}").status_code == 204
     assert not (settings.media_dir / m.match["id"]).exists() and (settings.media_dir / other.match["id"]).exists() and linked.exists()
     assert [p["id"] for p in client.get("/api/projects").json()] == [other.project_id]
+
+
+def test_leer_mientras_se_borra_un_partido(client, settings, make, monkeypatch):
+    """La biblioteca se calcula con varias consultas: si entre dos de ellas alguien borra un partido, la respuesta sigue siendo la de antes."""
+    from entrelineas.domain import matches
+
+    kept, gone = make.match().match["id"], make.match().match["id"]
+    original = matches._grouped
+
+    def mid_read(conn, ids, sql):
+        found = original(conn, ids, sql)
+        other = db.connect(settings.db_path)
+        other.execute("DELETE FROM matches WHERE id=?", (gone,))
+        other.close()
+        return found
+
+    monkeypatch.setattr(matches, "_grouped", mid_read)
+    during = client.get("/api/matches")
+    assert during.status_code == 200, during.text
+    assert {m["id"] for m in during.json()} == {kept, gone}
+    assert [m["id"] for m in client.get("/api/matches").json()] == [kept]
+
+
+def test_una_lectura_no_puede_escribir(settings, client):
+    from types import SimpleNamespace
+
+    from entrelineas.api.deps import read_dep
+
+    reading = read_dep(SimpleNamespace(app=client.app))
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        next(reading).execute("DELETE FROM matches")
+    reading.close()

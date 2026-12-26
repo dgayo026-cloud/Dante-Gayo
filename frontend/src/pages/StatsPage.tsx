@@ -1,22 +1,20 @@
 import { Download } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { api } from '@/api/client'
-import { useMetricCards } from '@/api/queries'
+import { useAction, useMetricCards } from '@/api/queries'
 import type { MetricValue } from '@/api/types'
 import { AssistantBox } from '@/features/assistant/AssistantBox'
 import { EvidenceDrawer, type EvidenceRequest } from '@/features/evidence/EvidenceDrawer'
 import { ExposureBars } from '@/features/stats/ExposureBars'
 import { FilterBar, useMetrics } from '@/features/stats/FilterBar'
-import { activeFilters, filterLabel, useFilters } from '@/features/stats/filters'
+import { scopeOf, useFilters } from '@/features/stats/filters'
 import { Highlights, MetricTable } from '@/features/stats/MetricTable'
 import { hasValue, HIGHLIGHTS } from '@/features/stats/value'
 import { t } from '@/i18n'
+import { saveFrom } from '@/lib/download'
 import { Button, cx, Empty, ErrorBox, Loading, Notice } from '@/ui'
 import { Link } from 'react-router'
 import { useMatchContext } from './AppShell'
-
-/** Lo que el CSV del servidor sabe separar. Con otro filtro puesto, descargarlo daría cifras distintas de las que se ven. */
-const IN_CSV = new Set(['period'])
 
 export function Component() {
   const match = useMatchContext()
@@ -24,6 +22,7 @@ export function Component() {
   const { filters, query, params, setParam } = state
   const [evidence, setEvidence] = useState<EvidenceRequest | null>(null)
   const cards = useMetricCards()
+  const csv = useAction(() => saveFrom(api.statsCsvUrl(match.id, scopeOf(filters)), `estadisticas-${match.id}.csv`))
   const result = useMetrics(match.id, { ...query, include_proposed: true })
   const byId = useMemo(() => new Map(cards.data?.metrics.map((c) => [c.id, c])), [cards.data])
 
@@ -35,15 +34,12 @@ export function Component() {
   const wanted = params.get('metrica')
   const area = areas.find((a) => a.id === params.get('area')) ?? areas.find((a) => a.metrics.some((m) => m.id === wanted)) ?? areas[0]
   const main = (HIGHLIGHTS[role] ?? HIGHLIGHTS.midfielder).flatMap((id): MetricValue[] => metrics.filter((m) => m.id === id))
-  const blocked = activeFilters(filters).filter((k) => !IN_CSV.has(k))
 
   return (
     <div className="st-page">
       <FilterBar match={match} state={state}>
-        {blocked.length ? <Button disabled icon={<Download size={16} />} title={t('analisis.csv_bloqueado', { filtros: blocked.map((k) => filterLabel(k).toLocaleLowerCase()).join(', ') })}>{t('analisis.csv')}</Button>
-          : <a className="btn" download href={api.statsCsvUrl(match.id, { ...(subject.kind === 'player' ? { player_id: subject.id } : subject.kind === 'team' ? { team_id: subject.id } : {}), ...(filters.period ? { period_ids: [filters.period] } : {}) })}><Download size={16} aria-hidden />{t('analisis.csv')}</a>}
+        <Button icon={<Download size={16} />} busy={csv.isPending} onClick={() => csv.mutate()}>{t('analisis.csv')}</Button>
       </FilterBar>
-      {blocked.length > 0 && <p className="xs muted">{t('analisis.csv_bloqueado', { filtros: blocked.map((k) => filterLabel(k).toLocaleLowerCase()).join(', ') })}</p>}
 
       {result.isError ? <ErrorBox error={result.error} onRetry={() => void result.refetch()} /> : cards.isError ? <ErrorBox error={cards.error} onRetry={() => void cards.refetch()} />
         : !result.data || !cards.data ? <><Loading height={220} /><Loading height={320} /></> : (
@@ -61,7 +57,7 @@ export function Component() {
                   <h2 id="principales">{t('analisis.principales')}</h2>
                   <Highlights metrics={main} onEvidence={setEvidence} />
                 </section>
-                <AssistantBox matchIds={[match.id]} playerId={subject.kind === 'player' ? subject.id : null} team={subject.kind === 'team'} onEvidence={setEvidence} />
+                <AssistantBox matchIds={[match.id]} playerId={subject.kind === 'player' ? subject.id : null} teamId={subject.kind === 'team' ? subject.id : null} onEvidence={setEvidence} />
                 <section aria-label={t('analisis.por_areas')}>
                   <div className="st-areas" role="group" aria-label={t('analisis.por_areas')}>
                     {areas.map((a) => <button key={a.id} type="button" aria-pressed={a.id === area?.id} onClick={() => setParam('area', a.id)}>{a.label} <span className="num xs muted">{a.metrics.filter(hasValue).length}/{a.metrics.length}</span></button>)}

@@ -30,7 +30,7 @@ from .config import Settings, get_settings
 from .errors import AppError, Conflict
 from .ids import now_iso
 from .jobs import core
-from .jobs.core import STALE_AFTER_S, JobContext, job
+from .jobs.core import STALE_AFTER_S, Canceled, JobContext, job
 from .media.service import EXTENSIONS as VIDEO
 
 FORMAT, VERSION = "entrelineas-copia", 1
@@ -181,9 +181,17 @@ def create(destino: Path | None = None, *, include_video: bool = True, settings:
 
 @job("backup", lane="media")
 def run_job(ctx: JobContext) -> dict[str, Any]:
-    """La copia pedida desde la aplicación. Cancelarla no deja nada: se escribe con otro nombre hasta que está comprobada."""
+    """La copia pedida desde la aplicación. Cancelarla no deja nada: se escribe con otro nombre hasta que está comprobada, y si se
+    cancela en el último momento, cuando ya tiene su nombre, se quita."""
     ctx.check(force=True)
-    return describe(create(include_video=ctx.payload["include_video"], settings=ctx.settings, on_progress=ctx.progress))
+    path = create(include_video=ctx.payload["include_video"], settings=ctx.settings, on_progress=ctx.progress)
+    try:
+        made = describe(path)
+        ctx.check(force=True)
+    except Canceled:
+        path.unlink(missing_ok=True)
+        raise
+    return made
 
 
 def enqueue(conn: sqlite3.Connection, *, include_video: bool) -> db.Row:
@@ -223,7 +231,8 @@ class Restored:
         if self.previous:
             lines.append(f"Los datos que había están en {self.previous}. Bórralos cuando compruebes que todo está bien.")
         if not self.includes_video:
-            lines.append("La copia se hizo sin vídeos. Para volver a verlos, copia la carpeta «media» de los datos de entonces dentro de esta.")
+            lines.append("La copia se hizo sin vídeos. Para volver a verlos, trae cada archivo a su partido: se reconoce y conserva tus etiquetas. "
+                         "Si guardas la carpeta «media» de los datos de entonces, también puedes copiarla dentro de esta.")
         if self.linked_videos:
             lines.append(f"Vídeos enlazados: {self.linked_videos}. No van en la copia y tienen que seguir en su carpeta original.")
         return "\n".join(lines)
@@ -236,8 +245,20 @@ def _broken(message: str, detail: Any = None) -> AppError:
 def _open(path: Path) -> zipfile.ZipFile:
     try:
         return zipfile.ZipFile(path)
+    except FileNotFoundError as exc:
+        raise AppError("copia_no_encontrada", f"No se encuentra «{path}».", status=404) from exc
     except (OSError, zipfile.BadZipFile) as exc:
-        raise _broken("Ese archivo no existe o no es una copia de Entre Líneas.") from exc
+        raise _broken(f"«{path.name}» no es una copia de Entre Líneas o no se puede leer.") from exc
+
+
+def _find(archivo: Path, settings: Settings) -> Path:
+    """La copia que se nombra: su ruta o, si ahí no hay nada, solo el nombre, que es lo que enseña la pantalla de copias."""
+    path = Path(archivo).expanduser()
+    if path.exists() or path.name != str(path):
+        return path
+    if not (kept := settings.backups_dir / path).exists():
+        raise AppError("copia_no_encontrada", f"No hay ninguna copia «{path}» ni en esta carpeta ni en {settings.backups_dir}. Escribe su ruta completa.", status=404)
+    return kept
 
 
 def _manifest(archive: zipfile.ZipFile) -> dict[str, Any]:
@@ -325,7 +346,7 @@ def restore(archivo: Path, force: bool = False, *, settings: Settings | None = N
     if has_data and not force:
         raise Conflict("ya_hay_datos", "Ya hay partidos en la carpeta de datos. Repite con --forzar: los actuales se apartan en otra carpeta, no se borran.")
 
-    with _open(Path(archivo).expanduser()) as archive:
+    with _open(_find(archivo, settings)) as archive:
         manifest = _manifest(archive)
         _check_names(archive, manifest, db_name)
         _require_space(data_dir.parent, sum(f["size"] for f in manifest["files"]))
@@ -367,10 +388,10 @@ def _swap(settings: Settings, staged: Path) -> Path | None:
         raise AppError("no_se_pudo_apartar", "El sistema no dejó mover la carpeta de datos, así que todo sigue como estaba. "
                        "Cierra lo que la esté usando y comprueba los permisos de la carpeta que la contiene.", str(exc), status=500) from exc
     if previous:
-        # Las copias y los modelos descargados no forman parte de los datos restaurados: siguen disponibles.
-        for folder in (settings.backups_dir, settings.models_dir):
-            if (previous / folder.name).is_dir():
-                os.rename(previous / folder.name, folder)
+        # Las copias, los modelos descargados y las carpetas de vídeos de este equipo no forman parte de los datos restaurados: siguen disponibles.
+        for own in (settings.backups_dir, settings.models_dir, settings.folders_path):
+            if (previous / own.name).exists():
+                os.rename(previous / own.name, own)
         if not any(p.is_file() for p in previous.rglob("*")):
             shutil.rmtree(previous)
             previous = None

@@ -4,13 +4,14 @@ import { useProject } from '@/api/queries'
 import '@/features/library/library.css'
 import { CriteriaSection } from '@/features/settings/CriteriaSection'
 import '@/features/settings/settings.css'
+import { FoldersSection } from '@/features/settings/FoldersSection'
 import { ShortcutsSection } from '@/features/settings/ShortcutsSection'
 import { BackupsSection, LanguageSection, ModelsSection, StorageSection } from '@/features/settings/SystemSections'
 import { TaxonomySection } from '@/features/settings/TaxonomySection'
 import { t } from '@/i18n'
 import { ErrorBox } from '@/ui'
 
-const SECTIONS = { criterios: CriteriaSection, atajos: ShortcutsSection, plantillas: TaxonomySection, modelos: ModelsSection, espacio: StorageSection, copias: BackupsSection, idioma: LanguageSection }
+const SECTIONS = { criterios: CriteriaSection, atajos: ShortcutsSection, plantillas: TaxonomySection, carpetas: FoldersSection, modelos: ModelsSection, espacio: StorageSection, copias: BackupsSection, idioma: LanguageSection }
 type Section = keyof typeof SECTIONS
 
 export function Component() {

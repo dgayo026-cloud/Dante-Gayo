@@ -3,8 +3,9 @@ import { Pencil, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '@/api/client'
 import { useAction } from '@/api/queries'
+import type { Id } from '@/api/types'
 import type { AnnotationsState } from '@/features/annotations/useAnnotations'
-import { labelAt } from '@/features/player/matchClock'
+import { byMatchOrder, labelAt } from '@/features/player/matchClock'
 import { t, type TextKey } from '@/i18n'
 import { readSession, writeSession } from '@/lib/session'
 import { Button, Empty, ErrorBox, Textarea } from '@/ui'
@@ -16,18 +17,21 @@ const KINDS: Record<string, TextKey> = { arrow: 'editor.an_flecha', line: 'edito
 export function NotesPanel({ annotations, onDraw }: { annotations: AnnotationsState; onDraw: () => void }) {
   const ed = useEditor(), { match, asset, events, playerId } = ed
   // Lo escrito sin guardar sobrevive a cambiar de pestaña del panel, de pantalla o a recargar.
-  const key = `nota.${match.id}`, [draft] = useState(() => readSession<{ text: string; at: number | null; asset: string }>(key))
+  const key = `nota.${match.id}`, [draft] = useState(() => readSession<{ text: string; at: number; asset: Id }>(key))
   const [text, setText] = useState(draft?.text ?? '')
-  const [at, setAt] = useState<number | null>(draft?.asset === asset.id ? draft.at : null)
-  useEffect(() => writeSession(key, text.trim() ? { text, at, asset: asset.id } : null), [key, text, at, asset.id])
+  // El sitio de la nota es el que se veía al empezar a escribirla, con su vídeo: se puede seguir viendo o cambiar de cámara.
+  const [at, setAt] = useState<{ asset: Id; t: number } | null>(draft && match.assets.some((a) => a.id === draft.asset) ? { asset: draft.asset, t: draft.at } : null)
+  useEffect(() => writeSession(key, at && text.trim() ? { text, at: at.t, asset: at.asset } : null), [key, text, at])
+  const write = (next: string) => { setText(next); if (!next.trim()) setAt(null); else if (!at) setAt({ asset: asset.id, t: ed.time.t }) }
+  const place = at ?? { asset: asset.id, t: ed.time.t }, video = match.assets.findIndex((a) => a.id === at?.asset)
   // Una nota es un evento «etiqueta propia»: así sale en la cronología, se busca, se exporta y se deshace igual.
-  const add = useAction(() => api.createEvent(match.id, { type: 'label', t: at ?? ed.time.t, asset_id: asset.id, player_id: playerId, notes: text.trim() }), { onSuccess: (e) => { cacheEvent(match.id, e); refreshSoon(match.id); setText(''); setAt(null) } })
-  const notes = events.filter((e) => e.notes && e.review_status !== 'rejected').sort((a, b) => a.t - b.t)
+  const add = useAction(() => api.createEvent(match.id, { type: 'label', t: place.t, asset_id: place.asset, player_id: playerId, notes: text.trim() }), { onSuccess: (e) => { cacheEvent(match.id, e); refreshSoon(match.id); setText(''); setAt(null) } })
+  const notes = events.filter((e) => e.notes && e.review_status !== 'rejected').sort(byMatchOrder(match, (e) => e.t))
   return (
     <div className="ed-panel-scroll">
       <section className="ed-block">
-        <Textarea rows={2} aria-label={t('editor.nota_nueva')} placeholder={t('editor.nota_escribe')} value={text} onFocus={() => { if (at === null) setAt(ed.time.t) }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && text.trim()) add.mutate() }} />
-        <div className="row between"><span className="xs muted">{at === null ? t('editor.nota_donde') : t('editor.nota_en', { t: labelAt(match, asset.id, at) })}</span><Button size="sm" variant="primary" disabled={!text.trim()} busy={add.isPending} onClick={() => add.mutate()}>{t('editor.nota_guardar')}</Button></div>
+        <Textarea rows={2} aria-label={t('editor.nota_nueva')} placeholder={t('editor.nota_escribe')} value={text} onChange={(e) => write(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && text.trim()) add.mutate() }} />
+        <div className="row between"><span className="xs muted">{!at ? t('editor.nota_donde') : t(at.asset === asset.id ? 'editor.nota_en' : 'editor.nota_en_video', { t: labelAt(match, at.asset, at.t), x: match.assets[video]?.label || t('editor.video_n', { n: video + 1 }) })}</span><Button size="sm" variant="primary" disabled={!text.trim()} busy={add.isPending} onClick={() => add.mutate()}>{t('editor.nota_guardar')}</Button></div>
       </section>
       <section className="ed-block">
         <h4>{t('editor.notas')}</h4>

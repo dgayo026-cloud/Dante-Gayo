@@ -1,6 +1,6 @@
 /** «Antes de recibir», sin interfaz: ventanas de vídeo, filtros y recuentos con su denominador. */
 import type { AttrDef, MatchEvent } from '@/api/types'
-import { answerOf, type RefineStep } from '@/features/editor/tagging'
+import { answerOf, UNSEEN, type RefineStep } from '@/features/editor/tagging'
 
 export interface ReceptionWindow { start: number; end: number; /** Segundos que faltan porque el vídeo empieza o acaba ahí. */ missingBefore: number; missingAfter: number }
 
@@ -10,8 +10,7 @@ export function receptionWindow(t: number, before: number, after: number, durati
   return { start, end, missingBefore: Math.max(0, before - t), missingAfter: Math.max(0, t + after - duration) }
 }
 
-/** «No se ve» es una respuesta; no haber contestado es otra cosa. */
-export const UNSEEN = 'unknown'
+/** No haber contestado, que es otra cosa que «No se ve». */
 export const BLANK = 'blank'
 export interface Tally {
   /** Recepciones en que se ve y se ha anotado: el denominador. */

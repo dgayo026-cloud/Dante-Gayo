@@ -23,6 +23,7 @@ Se puede hacer con la aplicación abierta: es una tarea más, con su progreso, y
 | Clips y montajes exportados | sí | no |
 | Vídeos **enlazados** (los que siguen en su carpeta original) | no | no |
 | Modelos descargados, temporales y otras copias | no | no |
+| Carpetas de vídeos añadidas en Ajustes (son de cada ordenador) | no | no |
 
 Antes de dar por buena una copia, la aplicación la vuelve a leer entera y compara cada archivo con su huella sha256. Mientras se
 escribe se llama `….zip.parcial`; si se interrumpe, ese resto se quita solo la siguiente vez que abras la aplicación.
@@ -38,6 +39,8 @@ Lo que has borrado no va en las copias que hagas después: ni nombres, ni notas,
 uv run entrelineas restaurar ~/Desktop/liga.zip
 ```
 
+Si la copia está en la carpeta `copias` de los datos, basta el nombre que sale en Ajustes: `uv run entrelineas restaurar entrelineas-20260301-101500.zip`.
+
 Si ya hay partidos en la carpeta de datos, se detiene. Para poner los de la copia en su lugar:
 
 ```sh
@@ -45,7 +48,8 @@ uv run entrelineas restaurar ~/Desktop/liga.zip --forzar
 ```
 
 **Restaurar nunca borra.** Lo que había se aparta en una carpeta al lado, `EntreLineas-anterior-<fecha>`, y el comando dice cuál es.
-Bórrala cuando hayas comprobado que todo está bien. Las copias y los modelos descargados se quedan donde estaban.
+Bórrala cuando hayas comprobado que todo está bien. Las copias, los modelos descargados y las
+carpetas de vídeos que añadiste en Ajustes se quedan como estaban.
 
 Antes de tocar nada se comprueba que el archivo es una copia de Entre Líneas, que sus rutas no salen de la carpeta de datos, que
 cada archivo coincide con su huella y que la base está sana. Si algo falla, los datos actuales siguen igual. Una copia hecha con una
@@ -53,8 +57,10 @@ versión anterior se actualiza al restaurarla; una hecha con una versión más n
 
 ### Después de restaurar
 
-- **Copia sin vídeos.** Los eventos, relojes, informes y tablas están; las imágenes no. Para volver a verlas, copia la carpeta
-  `media` de los datos de entonces dentro de la carpeta de datos nueva.
+- **Copia sin vídeos.** Los eventos, relojes, informes y tablas están; las imágenes no. Para volver a verlas, trae cada archivo a su
+  partido, como la primera vez: se reconoce que es el mismo, conserva todo lo etiquetado y se vuelve a preparar para reproducirlo. Tiene que ser
+  el archivo original, sin recortar ni convertir. Si guardas la carpeta `media` de los datos de entonces, también vale copiarla dentro de
+  la carpeta de datos nueva.
 - **Vídeos enlazados.** La base recuerda la ruta donde estaban. En otro ordenador, o si los has movido, no se encontrarán ahí. Vuelve
   a importar el archivo en su partido: se reconoce que es el mismo y se conecta con lo que ya tenías etiquetado.
 

@@ -11,7 +11,7 @@ from .. import db, journal
 from ..domain import matches, sharing
 from ..domain.text import matches_words
 from ..errors import AppError, Conflict
-from .deps import Cfg, Conn
+from .deps import Cfg, Conn, Read
 
 router = APIRouter(tags=["biblioteca"])
 Role = Literal["goalkeeper", "centre_back", "full_back", "midfielder", "winger", "forward", "other"]
@@ -105,7 +105,7 @@ def _team(conn, team_id: str) -> dict:
 
 
 @router.get("/teams")
-def list_teams(conn: Conn, project_id: str) -> list[dict]:
+def list_teams(conn: Read, project_id: str) -> list[dict]:
     db.get(conn, "projects", project_id)
     return db.rows(conn, f"{matches.TEAMS_SQL} WHERE t.project_id=? ORDER BY t.is_own DESC, t.name", (project_id,))
 
@@ -170,7 +170,7 @@ def _save_player(conn, project_id: str, player_id: str | None, data: dict) -> di
 
 
 @router.get("/players")
-def list_players(conn: Conn, project_id: str, team_id: str | None = None, q: str | None = None) -> list[dict]:
+def list_players(conn: Read, project_id: str, team_id: str | None = None, q: str | None = None) -> list[dict]:
     db.get(conn, "projects", project_id)
     found = db.rows(conn, f"{PLAYERS_SQL} WHERE p.project_id=:project AND (:team IS NULL OR p.team_id=:team) ORDER BY p.is_me DESC, p.name, p.default_number",
                     {"project": project_id, "team": team_id})
@@ -244,7 +244,7 @@ MATCH_NULLABLE = ("date", "field_length_m", "field_width_m", "home_team_id", "aw
 
 
 @router.get("/matches")
-def list_matches(conn: Conn, project_id: str | None = None, season: str | None = None, team_id: str | None = None,
+def list_matches(conn: Read, project_id: str | None = None, season: str | None = None, team_id: str | None = None,
                  rival_id: str | None = None, player_id: str | None = None, tag: str | None = None, status: str | None = None,
                  kind: str | None = None, q: str | None = None) -> list[dict]:
     return matches.search(conn, project_id=project_id, season=season, team_id=team_id, rival_id=rival_id, player_id=player_id,
@@ -257,7 +257,7 @@ def create_match(conn: Conn, body: NewMatch) -> dict:
 
 
 @router.get("/matches/{match_id}")
-def get_match(conn: Conn, match_id: str) -> dict:
+def get_match(conn: Read, match_id: str) -> dict:
     return matches.detail(conn, match_id)
 
 

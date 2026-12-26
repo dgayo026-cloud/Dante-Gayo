@@ -5,7 +5,7 @@ import { explainErrors, presetRange } from './calibration'
 import { clockAt, clockLabel, clockToPeriod, parseClock } from './clock'
 import { boxesAt, nudgeBox } from './FindInVideo'
 import { asset, F11, match, period, segment } from './fixtures'
-import { addablePeriods, clockClash, continuedClock, homeAttacks, isProvisional, latestOf, moveEdge, ownAttacks, periodSlots, playOf, proposedSide, provisionalEnd, withFollowers } from './periods'
+import { addablePeriods, clockClash, continuedClock, homeAttacks, isProvisional, latestOf, moveEdge, ownAttacks, periodSlots, playOf, proposedSide, provisionalEnd, setEdge, withFollowers } from './periods'
 import { readiness } from './readiness'
 
 const H1 = period(), H2 = period({ id: 'p2', kind: 'H2', name: '2.ª parte', ord: 2, clock_start_s: 2700 })
@@ -75,6 +75,14 @@ describe('marcar partes', () => {
     expect(moveEdge(s, 'end', 90, 6000)).toBeNull()
     expect(moveEdge(s, 'start', 500, 6000)).toEqual({ t_start: 500, t_end: 600 })
   })
+  it('corregir el inicio lleva detrás el final que puso la aplicación, pero no el que marcó la persona', () => {
+    const own = segment()                                                                 // 100–2800: la duración de la parte
+    expect(setEdge(own, 'start', 400, 2700, asset(), [own])).toEqual({ t_start: 400, t_end: 3100 })
+    expect(setEdge(own, 'start', 40, 2700, asset(), [own])).toEqual({ t_start: 40, t_end: 2740 })
+    expect(setEdge(own, 'start', 400, 2700, asset(), [own, segment({ id: 's2', t_start: 3000, t_end: 5700 })])).toEqual({ t_start: 400, t_end: 3000 })
+    expect(setEdge(segment({ t_end: 2925 }), 'start', 400, 2700, asset(), [])).toEqual({ t_start: 400, t_end: 2925 })
+    expect(setEdge(own, 'end', 2850, 2700, asset(), [own])).toEqual({ t_start: 100, t_end: 2850 })
+  })
   it('un segundo tramo sigue el reloj del primero', () => {
     const first = segment({ t_start: 100, t_end: 1300 })                                  // veinte minutos
     expect(continuedClock(first, 'v1', 1500)).toBe(1400)                                  // mismo vídeo: el reloj no se paró
@@ -86,7 +94,7 @@ describe('marcar partes', () => {
     const file = (n: number, t_start: number, t_end: number, period_start_s: number) => segment({ id: `s${n}`, asset_id: `v${n}`, t_start, t_end, period_start_s })
     const four = [1, 2, 3, 4].map((n) => asset({ id: `v${n}`, duration_s: 60 }))
     /** Aplica las ediciones como lo hará el servidor. */
-    const after = (own: ReturnType<typeof segment>[], edits: ReturnType<typeof withFollowers>) => own.map((s) => ({ ...s, ...edits.find((e) => e.id === s.id)?.patch }).period_start_s)
+    const after = (own: ReturnType<typeof segment>[], edits: ReturnType<typeof withFollowers>) => own.map((s) => ({ ...s, ...edits.find((e) => e.id === s.id) }).period_start_s)
 
     it('cada archivo sigue al que acaba más tarde en el partido, aunque su vídeo empiece en cero', () => {
       const own = [file(1, 30, 60, 0)]
@@ -99,9 +107,9 @@ describe('marcar partes', () => {
       expect(after(own, withFollowers(own, 's1', { t_start: 10 }, 2700, four))).toEqual([0, 50, 100, 900])
       expect(after(own, withFollowers(own, 's2', { t_end: 40 }, 2700, four))).toEqual([0, 30, 70, 900])
     })
-    it('en el mismo vídeo aparta primero los de detrás, para que el reloj no retroceda', () => {
+    it('en el mismo vídeo, mover el inicio mueve el reloj de lo de detrás y mover el final no', () => {
       const own = [segment({ t_start: 100, t_end: 1300 }), segment({ id: 's2', t_start: 1500, t_end: 2800, period_start_s: 1400 })]
-      expect(withFollowers(own, 's1', { t_start: 40 }, 2700, [asset()]).map((e) => [e.id, e.patch.period_start_s])).toEqual([['s2', 1460], ['s1', 0]])
+      expect(withFollowers(own, 's1', { t_start: 40 }, 2700, [asset()]).map((e) => [e.id, e.period_start_s])).toEqual([['s1', 0], ['s2', 1460]])
       expect(withFollowers(own, 's1', { t_start: 160 }, 2700, [asset()]).map((e) => e.id)).toEqual(['s1', 's2'])
       expect(withFollowers(own, 's1', { t_end: 1200 }, 2700, [asset()]).map((e) => e.id)).toEqual(['s1'])
     })

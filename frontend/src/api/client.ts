@@ -67,6 +67,10 @@ export const api = {
   storage: () => http<T.Storage>('GET', `/storage`),
   formats: () => http<T.FormatDef[]>('GET', `/meta/formats`),
   hardware: () => http<T.Hardware>('GET', `/meta/hardware`),
+  /** Carpetas de este equipo desde las que se puede enlazar un vídeo por su ruta. */
+  importDirs: () => http<T.ImportDirs>('GET', `/system/import-dirs`),
+  /** Lista completa de las añadidas desde Ajustes; las fijas (`fixed`) no se mandan ni se quitan. */
+  setImportDirs: (paths: string[]) => http<T.ImportDirs>('PUT', `/system/import-dirs`, { paths }),
   backups: () => http<T.Backup[]>('GET', `/backups`),
   createBackup: (include_video: boolean) => http<T.Backup>('POST', `/backups`, { include_video }),
   /** La misma copia como trabajo (`kind: 'backup'`): se sigue y se cancela en /jobs, y al terminar `result` es el Backup. */
@@ -116,17 +120,22 @@ export const api = {
   deletePeriod: (id: T.Id) => http<void>('DELETE', `/periods/${id}`),
   createSegment: (matchId: T.Id, b: Partial<T.Segment> & { asset_id: T.Id; kind: T.SegmentKind; t_start: number; t_end: number }) => http<T.Segment>('POST', `/matches/${matchId}/segments`, b),
   updateSegment: (id: T.Id, b: Partial<T.Segment>) => http<T.Segment>('PATCH', `/segments/${id}`, b),
+  /** Varios tramos a la vez: o entran todos o ninguno, y se deshacen de un solo paso. */
+  updateSegments: (matchId: T.Id, items: (Partial<T.Segment> & { id: T.Id })[]) => http<T.Segment[]>('PATCH', `/matches/${matchId}/segments`, { items }),
   deleteSegment: (id: T.Id) => http<void>('DELETE', `/segments/${id}`),
   /** "He revisado este rango entero": convierte la ausencia de eventos en un cero observado. */
   addCoverage: (matchId: T.Id, b: Omit<T.ReviewCoverage, 'id' | 'match_id'>) => http<T.ReviewCoverage>('POST', `/matches/${matchId}/coverage`, b),
   deleteCoverage: (id: T.Id) => http<void>('DELETE', `/coverage/${id}`),
   locate: (matchId: T.Id, asset_id: T.Id, t: number) => http<T.Clock>('GET', `/matches/${matchId}/locate`, undefined, { asset_id, t }),
-  undo: (matchId: T.Id) => http<{ group: T.ChangeGroup | null }>('POST', `/matches/${matchId}/undo`),
-  redo: (matchId: T.Id) => http<{ group: T.ChangeGroup | null }>('POST', `/matches/${matchId}/redo`),
+  /** Con `expected_group_id` solo se toca ese paso: si ya no es el siguiente, 409 `paso_cambiado` y no se mueve nada. */
+  undo: (matchId: T.Id, expected_group_id?: T.Id) => http<{ group: T.ChangeGroup | null }>('POST', `/matches/${matchId}/undo`, undefined, { expected_group_id }),
+  redo: (matchId: T.Id, expected_group_id?: T.Id) => http<{ group: T.ChangeGroup | null }>('POST', `/matches/${matchId}/redo`, undefined, { expected_group_id }),
   history: (matchId: T.Id, limit = 100) => http<T.ChangeGroup[]>('GET', `/matches/${matchId}/history`, undefined, { limit }),
   control: (matchId: T.Id) => http<T.ControlInterval[]>('GET', `/matches/${matchId}/control`),
   addControl: (matchId: T.Id, b: Partial<T.ControlInterval> & { asset_id: T.Id; t_start: number; t_end: number; state: string }) => http<T.ControlInterval>('POST', `/matches/${matchId}/control`, b),
   updateControl: (id: T.Id, b: Partial<T.ControlInterval>) => http<T.ControlInterval>('PATCH', `/control/${id}`, b),
+  /** Confirma o descarta varios intervalos propuestos: todo o nada y un solo paso de deshacer. */
+  updateControls: (matchId: T.Id, ids: T.Id[], review_status: 'confirmed' | 'rejected') => http<T.ControlInterval[]>('PATCH', `/matches/${matchId}/control`, { ids, review_status }),
   deleteControl: (id: T.Id) => http<void>('DELETE', `/control/${id}`),
   sequences: (matchId: T.Id) => http<T.Sequence[]>('GET', `/matches/${matchId}/sequences`),
   createSequence: (matchId: T.Id, b: Partial<T.Sequence> & { asset_id: T.Id; phase: T.Phase; t_start: number; t_end: number }) => http<T.Sequence>('POST', `/matches/${matchId}/sequences`, b),
@@ -207,8 +216,8 @@ export const api = {
   createCollection: (b: { project_id: T.Id; name: string; description?: string; kind?: string; clip_ids?: T.Id[] }) => http<T.CollectionDetail>('POST', `/collections`, b),
   updateCollection: (id: T.Id, b: { name?: string; description?: string; kind?: string }) => http<T.CollectionDetail>('PATCH', `/collections/${id}`, b),
   deleteCollection: (id: T.Id) => http<void>('DELETE', `/collections/${id}`),
-  /** Orden completo de la colección. Añade, quita y reordena de una vez. */
-  setCollectionItems: (id: T.Id, b: { items: { clip_id: T.Id; comment?: string }[] }) => http<T.CollectionDetail>('PUT', `/collections/${id}/items`, b),
+  /** Orden completo de la colección. Añade, quita y reordena de una vez. Con `expected_updated_at`, 409 `coleccion_cambiada` si otra ventana la cambió. */
+  setCollectionItems: (id: T.Id, b: { items: { clip_id: T.Id; comment?: string }[]; expected_updated_at?: T.Iso }) => http<T.CollectionDetail>('PUT', `/collections/${id}/items`, b),
   exportCollection: (id: T.Id, b: { render?: T.ClipRender; titles?: boolean }) => http<T.ExportItem>('POST', `/collections/${id}/export`, b),
   exports: (q: { match_id?: T.Id; project_id?: T.Id }) => http<T.ExportItem[]>('GET', `/exports`, undefined, q),
   exportItem: (id: T.Id) => http<T.ExportItem>('GET', `/exports/${id}`),
@@ -234,5 +243,6 @@ export const api = {
   deletePattern: (id: T.Id) => http<void>('DELETE', `/patterns/${id}`),
 
   // ── Asistente por reglas (api/assistant.py) ──
-  ask: (b: { question: string; match_ids: T.Id[]; player_id?: T.Id | null; create_collection?: boolean }) => http<T.AssistantAnswer>('POST', `/assistant/ask`, b),
+  /** Con `team_id` y sin jugador, «nosotros» es ese equipo y la respuesta sale de él. */
+  ask: (b: { question: string; match_ids: T.Id[]; player_id?: T.Id | null; team_id?: T.Id | null; create_collection?: boolean }) => http<T.AssistantAnswer>('POST', `/assistant/ask`, b),
 }

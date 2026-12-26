@@ -2,8 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { api } from '@/api/client'
 import { keys } from '@/api/queries'
-import type { Id, MatchDetail, MatchEvent, SegmentKind, TaxonomyDef, VideoAsset } from '@/api/types'
-import { clockAt, mapTime, mmss } from '@/features/player/matchClock'
+import type { Id, MatchDetail, MatchEvent, ReviewStatus, SegmentKind, TaxonomyDef, VideoAsset } from '@/api/types'
+import { clockAt, mapRange, mapTime, mmss } from '@/features/player/matchClock'
 import { t, type TextKey } from '@/i18n'
 import type { TimelineModel } from './drawTimeline'
 import { gapReason } from './gaps'
@@ -23,19 +23,22 @@ export function useTimelineModel(match: MatchDetail, asset: VideoAsset, tax: Tax
   return useMemo(() => {
     const path = paths?.find((p) => p.asset_id === asset.id)
     const duration = asset.duration_s ?? 0
+    // Lo marcado en otra cámara sincronizada es del mismo partido: se ve en su momento, como las jugadas. Si no, se marcaría dos veces.
+    const here = (x: { asset_id: Id; t_start: number; t_end: number; review_status: ReviewStatus }) => (x.review_status === 'rejected' ? null : mapRange(match.assets, x.asset_id, asset.id, { start: x.t_start, end: x.t_end }))
     return {
       duration, rows, sprite: asset.sprite,
-      segments: match.segments.filter((s) => s.asset_id === asset.id && s.review_status !== 'rejected').map((s) => ({
-        start: s.t_start, end: s.t_end, kind: s.kind, label: s.kind === 'play' ? match.periods.find((p) => p.id === s.period_id)?.name ?? s.label : s.label || t(SEGMENT_NAMES[s.kind]),
-      })),
+      // De otra cámara solo se traen las partes: una repetición o un corte lo son de la imagen que se está viendo.
+      segments: match.segments.filter((s) => s.asset_id === asset.id || s.kind === 'play').flatMap((s) => { const at = here(s); return at ? [{
+        ...at, kind: s.kind, label: s.kind === 'play' ? match.periods.find((p) => p.id === s.period_id)?.name ?? s.label : s.label || t(SEGMENT_NAMES[s.kind]),
+      }] : [] }),
       coverage: match.coverage.filter((c) => c.asset_id === asset.id).map((c) => ({ start: c.t_start, end: c.t_end, label: describeCoverage(c) })),
-      control: (control ?? []).filter((c) => c.asset_id === asset.id && c.review_status !== 'rejected').map((c) => ({
-        id: c.id, start: c.t_start, end: c.t_end, proposed: c.review_status === 'proposed' || c.review_status === 'deferred',
+      control: (control ?? []).flatMap((c) => { const at = here(c); return at ? [{
+        id: c.id, ...at, proposed: c.review_status === 'proposed' || c.review_status === 'deferred',
         who: c.state === 'team' ? (c.team_id === ownTeamId ? 'own' as const : 'rival' as const) : c.state,
-      })),
-      sequences: sequences.filter((s) => s.asset_id === asset.id && s.review_status !== 'rejected').map((s) => ({
-        id: s.id, start: s.t_start, end: s.t_end, label: sequenceName(s), who: s.team_id === null ? 'unknown' as const : s.team_id === ownTeamId ? 'own' as const : 'rival' as const,
-      })),
+      }] : [] }),
+      sequences: sequences.flatMap((s) => { const at = here(s); return at ? [{
+        id: s.id, ...at, label: sequenceName(s), who: s.team_id === null ? 'unknown' as const : s.team_id === ownTeamId ? 'own' as const : 'rival' as const,
+      }] : [] }),
       presence: (path?.spans ?? []).map((s) => ({ start: s.t_start, end: s.t_end, proposed: s.status === 'proposed' })),
       gaps: (path?.gaps ?? []).map((g) => ({ start: g.t_start, end: g.t_end, reason: gapReason(g.reason) })),
       hasPresence: !!path,

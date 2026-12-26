@@ -10,7 +10,7 @@ import type { Geometry } from '@/features/annotations/geometry'
 import { useAnnotations, useDrawnPauses } from '@/features/annotations/useAnnotations'
 import { useProposals } from '@/features/jobs/Proposals'
 import { isActive } from '@/features/jobs/useJobs'
-import { labelAt, mapTime } from '@/features/player/matchClock'
+import { labelAt, mapRange, mapTime } from '@/features/player/matchClock'
 import { TimeSource, useAtTime } from '@/features/player/timeSource'
 import { ClockReadout, runVideoShortcut, Transport, useFullscreen } from '@/features/player/Transport'
 import { VideoPlayer, type PlayerHandle } from '@/features/player/VideoPlayer'
@@ -88,12 +88,19 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
   const person = people.find((p) => p.id === playerId) ?? null, sides = sidesOf(match)
   const placed = useCallback((e: MatchEvent, at = e.t) => mapTime(match.assets, e.asset_id, asset.id, at), [match.assets, asset.id])
 
-  const switchTo = useCallback((assetId: Id, t: number) => { setPicked(null); time.set(t); setStart({ assetId, t }) }, [time])
+  const switchTo = useCallback((assetId: Id, t: number) => {
+    setPicked(null); time.set(t); setStart({ assetId, t })
+    // El rango señala un momento del partido, no unos segundos de archivo: pasa a la otra cámara y, si allí no existe, desaparece.
+    if (!range) return
+    const there = mapRange(match.assets, asset.id, assetId, range)
+    setRange(there); if (!there) setLoop(false)
+  }, [asset.id, match.assets, range, time])
   const goTo = useCallback((t: number, assetId?: Id | null) => {
     const here = assetId ? mapTime(match.assets, assetId, asset.id, t) : t
-    if (here !== null) player.current?.seek(here)
+    // La otra cámara puede no haber grabado ese momento: entonces se abre el vídeo que sí lo tiene.
+    if (here !== null && (!assetId || (here >= 0 && here <= (asset.duration_s ?? Infinity)))) player.current?.seek(here)
     else if (assetId) switchTo(assetId, t)
-  }, [asset.id, match.assets, switchTo])
+  }, [asset.id, asset.duration_s, match.assets, switchTo])
 
   const here = (): EditorTarget => ({ asset: match.assets.length > 1 ? asset.id : null, t: time.t, evento: selectedId, jugador: playerId === match.main_player_id ? null : playerId })
   // Al salir se apunta dónde se estaba, aunque el vídeo siguiera en marcha: al volver por la pestaña se retoma ahí.
@@ -318,7 +325,7 @@ export function Workspace({ match, tax, events }: { match: MatchDetail; tax: Tax
               <Button size="sm" busy={exclude.isPending} title={t('editor.excluir_ayuda')} onClick={() => exclude.mutate()}>{t('editor.excluir_rango')}</Button>
               <Button size="sm" variant="ghost" onClick={() => { setRange(null); setLoop(false) }}>{t('editor.at_rango_quitar')}</Button>
             </>
-          ) : <><Button size="sm" variant="ghost" onClick={() => setDialog('coverage')}>{t('editor.marcar_revisado')}…</Button><span className="xs muted ed-hint">{t('editor.cronologia_ayuda')}</span></>} />
+          ) : <><Button size="sm" variant="ghost" onClick={() => setDialog('coverage')}>{t('editor.marcar_revisado')}…</Button><span className="xs muted ed-with-keys">{t('editor.cronologia_ayuda')}</span></>} />
 
         {dialog === 'guide' && <ShortcutGuide bindings={bindings} onClose={() => setDialog(null)} />}
         {dialog === 'types' && <Palette title={t('editor.at_buscar_tipo')} items={typeItems()} onClose={() => setDialog(null)} />}

@@ -70,7 +70,7 @@ function ReportView({ report }: { report: Report }) {
       {editing && <p className="small muted no-print">{t('informes.editar_ayuda')}</p>}
       <ReportBody report={report} editing={editing} onEdits={(edits) => save.mutate({ edits })} onEvidence={setEvidence} />
       {exports.length > 0 && <section className="rp-section no-print"><h2>{t('informes.exportaciones')}</h2><ExportList items={exports} /></section>}
-      {report.match_ids.length > 0 && <div className="no-print rp-ask"><AssistantBox matchIds={report.match_ids} playerId={report.player_id} onEvidence={setEvidence} /></div>}
+      {report.match_ids.length > 0 && <div className="no-print rp-ask"><AssistantBox matchIds={report.match_ids} playerId={report.player_id} teamId={report.kind === 'team' ? report.team_id : null} onEvidence={setEvidence} /></div>}
       <Modal open={confirm} title={t('informes.borrar_informe')} onClose={() => setConfirm(false)} footer={<><Button onClick={() => setConfirm(false)}>{t('comun.cancelar')}</Button><Button variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>{t('informes.borrar_informe')}</Button></>}>{t('informes.borrar_informe_texto')}</Modal>
       <EvidenceDrawer request={evidence} onClose={() => setEvidence(null)} />
     </div>

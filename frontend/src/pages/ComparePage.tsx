@@ -1,12 +1,12 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Copy, Plus, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { api } from '@/api/client'
 import { keys, useMetricCards, useProject } from '@/api/queries'
 import type { CompareResult, Id, Match, MatchDetail, Player, Team } from '@/api/types'
 import { EvidenceDrawer, type EvidenceRequest } from '@/features/evidence/EvidenceDrawer'
-import { COLUMN_ALL, COLUMN_FILTERS, COLUMN_LABEL, columnParam, columnQuery, filterOptions, isFlat, MAX_COLUMNS, parseColumn, proposal, type Column } from '@/features/stats/columns'
+import { COLUMN_ALL, COLUMN_FILTERS, COLUMN_LABEL, columnParam, columnQuery, filterOptions, isFlat, MAX_COLUMNS, parseColumn, proposal, validFilters, type Column } from '@/features/stats/columns'
 import { parseSubject, subjectValue, type Subject } from '@/features/stats/filters'
 import { MatchPicker } from '@/features/stats/MatchPicker'
 import { Figure } from '@/features/stats/MetricTable'
@@ -29,8 +29,11 @@ export function Component() {
 function Compare({ players, teams, matches }: { players: Player[]; teams: Team[]; matches: Match[] }) {
   const [params, setParams] = useSearchParams()
   const [evidence, setEvidence] = useState<EvidenceRequest | null>(null)
-  const chosen = useMemo(() => params.getAll('col').flatMap((x) => parseColumn(x) ?? []).slice(0, MAX_COLUMNS), [params])
-  const put = (next: Column[]) => setParams((old) => { const p = new URLSearchParams(old); p.delete('col'); next.forEach((c) => p.append('col', columnParam(c))); return p }, { replace: true })
+  const zones = useMetricCards().data?.zones ?? []
+  const optionsFor = (s: Subject) => { const team = s.kind === 'player' ? players.find((p) => p.id === s.id)?.team_id : s.kind === 'team' ? s.id : null; return filterOptions(teams.filter((x) => x.id !== team), zones) }
+  const clean = (c: Column): Column => ({ ...c, filters: validFilters(c.filters, optionsFor(c.subject)) })
+  const chosen = params.getAll('col').flatMap((x) => parseColumn(x) ?? []).slice(0, MAX_COLUMNS).map(clean)
+  const put = (next: Column[]) => setParams((old) => { const p = new URLSearchParams(old); p.delete('col'); next.forEach((c) => p.append('col', columnParam(clean(c)))); return p }, { replace: true })
   const me = players.find((p) => p.is_me) ?? players.find((p) => matches.some((m) => m.main_player_id === p.id)), own = teams.find((x) => x.is_own) ?? teams[0]
   const first: Subject | null = me ? { kind: 'player', id: me.id } : own ? { kind: 'team', id: own.id } : players[0] ? { kind: 'player', id: players[0].id } : null
 
@@ -50,13 +53,11 @@ function Compare({ players, teams, matches }: { players: Player[]; teams: Team[]
   const suggesting = !chosen.length && !!first && (played.some((q) => q.isPending) || (!!last && !lastDetail && details.some((d) => d.isPending)))
   const columns = chosen.length ? chosen : suggested ?? []
 
-  const zones = useMetricCards().data?.zones ?? []
-  const optionsFor = (s: Subject) => { const team = s.kind === 'player' ? players.find((p) => p.id === s.id)?.team_id : s.kind === 'team' ? s.id : null; return filterOptions(teams.filter((x) => x.id !== team), zones) }
   const nameOf = (c: Column) => (c.subject.kind === 'player' ? players.find((p) => p.id === (c.subject as { id: Id }).id)?.name : teams.find((x) => x.id === (c.subject as { id: Id }).id)?.name) ?? t('analisis.quien_desconocido')
   const labelOf = (c: Column) => {
     const options = optionsFor(c.subject)
     return [nameOf(c), !c.matches.length ? t('analisis.todos_los_partidos') : c.matches.length === 1 ? matches.find((m) => m.id === c.matches[0])?.title : tn('analisis.partidos_elegidos', c.matches.length),
-      c.period && detailOf(c.matches)?.periods.find((p) => p.id === c.period)?.name, ...COLUMN_FILTERS.map((k) => c.filters[k] && (options[k].find((o) => o.id === c.filters[k])?.label ?? c.filters[k]))].filter(Boolean).join(' · ')
+      c.period && detailOf(c.matches)?.periods.find((p) => p.id === c.period)?.name, ...COLUMN_FILTERS.map((k) => c.filters[k] && options[k].find((o) => o.id === c.filters[k])?.label)].filter(Boolean).join(' · ')
   }
   const body = { columns: columns.map((c) => ({ label: labelOf(c), query: columnQuery(c, playedBy(c.subject) ?? []) })) }
   const ready = columns.length > 1 && body.columns.every((c) => c.query.match_ids.length) && details.every((d) => !d.isPending)

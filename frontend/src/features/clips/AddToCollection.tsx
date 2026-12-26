@@ -5,7 +5,7 @@ import { keys, useAction } from '@/api/queries'
 import type { Id } from '@/api/types'
 import { t, tn } from '@/i18n'
 import { Button, ErrorBox, Field, Input, Modal, Select, toast } from '@/ui'
-import { refreshClips } from './useClips'
+import { editCollection, refreshClips } from './useClips'
 
 /** Añade clips al final de una colección. Los que ya están no se repiten. */
 export function AddToCollection({ projectId, clipIds, onClose }: { projectId: Id; clipIds: Id[]; onClose: () => void }) {
@@ -15,9 +15,13 @@ export function AddToCollection({ projectId, clipIds, onClose }: { projectId: Id
   const target = chosen ?? list.data?.[0]?.id ?? ''
   const add = useAction(async () => {
     if (!target) return { id: (await api.createCollection({ project_id: projectId, name: name.trim(), clip_ids: clipIds })).id, added: clipIds.length }
-    const old = await api.collection(target), has = new Set(old.items.map((i) => i.clip.id)), fresh = clipIds.filter((id) => !has.has(id))
-    if (fresh.length) await api.setCollectionItems(target, { items: [...old.items.map((i) => ({ clip_id: i.clip.id, comment: i.comment })), ...fresh.map((clip_id) => ({ clip_id }))] })
-    return { id: target, added: fresh.length }
+    let added = 0
+    await editCollection(target, (items) => {
+      const has = new Set(items.map((i) => i.clip.id)), fresh = clipIds.filter((id) => !has.has(id))
+      added = fresh.length
+      return added ? [...items.map((i) => ({ clip_id: i.clip.id, comment: i.comment })), ...fresh.map((clip_id) => ({ clip_id }))] : null
+    })
+    return { id: target, added }
   }, {
     onSuccess: ({ id, added }) => {
       refreshClips()

@@ -2,27 +2,37 @@
 import { ChevronDown, ChevronRight, CirclePlay, ListTodo } from 'lucide-react'
 import { Fragment, useId, useState } from 'react'
 import { Link } from 'react-router'
-import type { CriteriaCard, MetricCard, MetricValue } from '@/api/types'
+import type { CriteriaCard, Id, MetricCard, MetricValue, Ref } from '@/api/types'
 import type { EvidenceRequest } from '@/features/evidence/EvidenceDrawer'
 import { fmtNumber, t, tn } from '@/i18n'
-import { cx } from '@/ui'
+import { Chip, cx } from '@/ui'
 import { MetricStatusTag } from './MetricStatusTag'
 import { beyondMinutes, commonText, fmtCoverage, fmtFigure, fmtPart, fmtRate, fmtRatio, fmtSeen, hasValue, shortUnit, STATUS, withUnit } from './value'
 import './stats.css'
 
 export type OpenEvidence = (r: EvidenceRequest) => void
 
+/** Lo que se abre en vídeo detrás de una cifra: sus jugadas y las secuencias que no tienen ninguna. */
+function shown(x: { event_ids?: Id[]; sequences?: { id: Id; match_id: Id }[] }) {
+  const event_ids = x.event_ids ?? [], refs: Ref[] = (x.sequences ?? []).map((s) => ({ kind: 'sequence', id: s.id, match_id: s.match_id, label: t('analisis.secuencia') }))
+  return { n: event_ids.length + refs.length, event_ids, ...(refs.length > 0 && { refs }) }
+}
+
 /** La cifra. Si hay vídeo detrás, es un botón que lo abre. */
 export function Figure({ metric: m, onEvidence, big }: { metric: MetricValue; onEvidence?: OpenEvidence; big?: boolean }) {
   const text = <><span className={big ? 'st-big' : 'st-num'}>{fmtFigure(m.value, m.unit)}</span>{m.value !== null && shortUnit(m.unit) && <span className="st-unit">{shortUnit(m.unit)}</span>}</>
-  if (!onEvidence || !m.event_ids.length) return <span className="st-figure num">{text}</span>
+  const { n, ...video } = shown(m)
+  if (!onEvidence || !n) return <span className="st-figure num">{text}</span>
   return (
-    <button type="button" className="st-figure num" aria-label={t('analisis.ver_jugadas_de', { nombre: m.name, valor: withUnit(m.value, m.unit), n: m.event_ids.length })}
-      onClick={() => onEvidence({ title: m.name, event_ids: m.event_ids, note: m.status === 'partial' ? m.reason ?? undefined : undefined })}>
+    <button type="button" className="st-figure num" aria-label={t('analisis.ver_jugadas_de', { nombre: m.name, valor: withUnit(m.value, m.unit), n })}
+      onClick={() => onEvidence({ title: m.name, ...video, note: m.status === 'partial' ? m.reason ?? undefined : undefined })}>
       {text}<CirclePlay size={big ? 16 : 14} aria-hidden />
     </button>
   )
 }
+
+/** Al lado de la cifra: 100 % de dos pases no dice lo mismo que de cuarenta, y tiene que verse sin abrir nada. */
+const SmallSample = ({ metric: m }: { metric: MetricValue }) => (m.small_sample ? <Chip outline title={m.reason ?? undefined}>{t('analisis.comparar_muestra')}</Chip> : null)
 
 export function MetricTable({ metrics, cards, criteria, onEvidence, reviewTo }: {
   metrics: MetricValue[]; cards: Map<string, MetricCard>; criteria: CriteriaCard[]
@@ -53,7 +63,7 @@ function MetricRow({ metric: m, common, card, criteria, onEvidence, reviewTo }: 
       <tr className={cx(open && 'st-open')}>
         <th scope="row"><button type="button" className="st-name" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><Chevron size={15} aria-hidden />{m.name}</button>
           {!!m.proposed && <Link className="st-proposed xs" to={reviewTo}><ListTodo size={13} aria-hidden />{tn('analisis.propuestas', m.proposed)}</Link>}</th>
-        <td className="right"><Figure metric={m} onEvidence={onEvidence} /></td>
+        <td className="right"><Figure metric={m} onEvidence={onEvidence} /><span className="st-block"><SmallSample metric={m} /></span></td>
         <td className="right num" data-label={t('analisis.col_de')}>{fmtRatio(m)}{!!m.unknown && <span className="xs muted st-block">{t('analisis.sin_resultado', { n: fmtNumber(m.unknown) })}</span>}</td>
         <td data-label={t('analisis.col_tasa')}>{m.rate && (m.rate.value === null ? <span className="xs muted">{m.rate.label}</span> : <><span className="num">{fmtSeen(m.rate.value)}</span> <span className="xs muted">{m.rate.label}</span></>)}</td>
         <td className="right num" data-label={t('analisis.col_muestra')}>{fmtNumber(m.n)}</td>
@@ -72,13 +82,13 @@ function Detail({ metric: m, card, criteria, onEvidence }: { metric: MetricValue
       <div className="col">
         {m.reason && <p><MetricStatusTag status={m.status} /> <span>{m.reason}</span></p>}
         {m.breakdown.length > 0 && (
-          <ul className="st-breakdown">{m.breakdown.map((b) => (
+          <ul className="st-breakdown">{m.breakdown.map((b) => { const { n, ...video } = shown(b); return (
             <li key={b.key}>
               <span>{b.label}</span>
               <span className="st-bar" aria-hidden>{top > 0 && b.value !== null && <i style={{ width: `${(100 * b.value) / top}%` }} />}</span>
-              {b.event_ids?.length ? <button type="button" className="st-figure num" aria-label={t('analisis.ver_jugadas_de', { nombre: `${m.name}: ${b.label}`, valor: fmtPart(b.value), n: b.event_ids.length })} onClick={() => onEvidence({ title: `${m.name}: ${b.label.toLocaleLowerCase()}`, event_ids: b.event_ids })}>{fmtPart(b.value)}<CirclePlay size={13} aria-hidden /></button> : <span className="num">{fmtPart(b.value)}</span>}
+              {n ? <button type="button" className="st-figure num" aria-label={t('analisis.ver_jugadas_de', { nombre: `${m.name}: ${b.label}`, valor: fmtPart(b.value), n })} onClick={() => onEvidence({ title: `${m.name}: ${b.label.toLocaleLowerCase()}`, ...video })}>{fmtPart(b.value)}<CirclePlay size={13} aria-hidden /></button> : <span className="num">{fmtPart(b.value)}</span>}
             </li>
-          ))}</ul>
+          ) })}</ul>
         )}
         <p className="xs muted">{t('analisis.fuentes', { manual: m.sources.manual, auto: m.sources.auto, importado: m.sources.import })}</p>
       </div>
@@ -148,7 +158,7 @@ export function Highlights({ metrics, onEvidence }: { metrics: MetricValue[]; on
         <span className="small muted">{m.name}</span>
         <Figure metric={m} onEvidence={onEvidence} big />
         <span className="xs muted">{hasValue(m) ? [fmtRatio(m), fmtRate(m.rate, rate)].filter(Boolean).join(' · ') || fmtCoverage(m.coverage) : m.reason}</span>
-        <MetricStatusTag status={m.status} title={m.reason} />
+        <span className="row wrap"><MetricStatusTag status={m.status} title={m.reason} /><SmallSample metric={m} /></span>
         {hasValue(m) && m.reason && m.reason !== common && <span className="xs muted">{m.reason}</span>}
       </li>
     ))}</ul>

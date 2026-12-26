@@ -18,13 +18,13 @@ export function UploadRow({ upload: u }: { upload: Upload }) {
       </div>
     )
   }
-  const failed = u.status === 'error'
+  const failed = u.status === 'error', other = u.status === 'strange'
   return (
-    <div className="job-row" role={failed ? 'alert' : undefined}>
+    <div className="job-row" role={failed || other ? 'alert' : undefined}>
       <div className="job-line">
-        <Status tone={failed ? 'bad' : 'idle'}>{t(failed ? 'biblioteca.subida_fallo' : 'biblioteca.subida_cancelada')}</Status>
+        <Status tone={failed ? 'bad' : other ? 'warn' : 'idle'}>{t(failed ? 'biblioteca.subida_fallo' : other ? 'biblioteca.subida_distinta' : 'biblioteca.subida_cancelada')}</Status>
         <span className="muted small truncate grow">{u.file.name}</span>
-        <Button size="sm" icon={<RotateCcw size={14} />} onClick={() => retryUpload(u.id)}>{t('biblioteca.subida_reintentar')}</Button>
+        {!other && <Button size="sm" icon={<RotateCcw size={14} />} onClick={() => retryUpload(u.id)}>{t('biblioteca.subida_reintentar')}</Button>}
         <Button size="sm" variant="ghost" icon={<X size={15} />} aria-label={t('biblioteca.subida_descartar', { nombre: u.file.name })} onClick={() => dismissUpload(u.id)} />
       </div>
       {u.error && <p className="small">{u.error}</p>}

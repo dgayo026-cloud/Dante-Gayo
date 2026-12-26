@@ -13,7 +13,7 @@ from ..domain import locations
 from ..errors import AppError
 from ..jobs import core
 from ..vision import calibration, identity, paths, review
-from .deps import Cfg, Conn
+from .deps import Cfg, Conn, Read
 from .events import EventPatch
 
 router = APIRouter(tags=["visión"])
@@ -68,7 +68,7 @@ def _profile(conn: Conn, cfg: Cfg, body: Analysis) -> str:
 
 
 @router.get("/matches/{match_id}/runs")
-def list_runs(conn: Conn, match_id: str) -> list[dict]:
+def list_runs(conn: Read, match_id: str) -> list[dict]:
     db.get(conn, "matches", match_id)
     return db.rows(conn, "SELECT * FROM analysis_runs WHERE match_id=? ORDER BY created_at DESC, id", (match_id,))
 
@@ -77,23 +77,23 @@ def list_runs(conn: Conn, match_id: str) -> list[dict]:
 
 
 @router.get("/assets/{asset_id}/tracks")
-def list_tracks(conn: Conn, asset_id: str, t_from: float | None = None, t_to: float | None = None, cls: str | None = None) -> list[dict]:
+def list_tracks(conn: Read, asset_id: str, t_from: float | None = None, t_to: float | None = None, cls: str | None = None) -> list[dict]:
     return identity.list_tracks(conn, asset_id, t_from, t_to, cls)
 
 
 @router.get("/assets/{asset_id}/track-window")
-def track_window(conn: Conn, asset_id: str, t_from: float, t_to: float, max_hz: Annotated[float | None, Query(gt=0)] = None) -> dict:
+def track_window(conn: Read, asset_id: str, t_from: float, t_to: float, max_hz: Annotated[float | None, Query(gt=0)] = None) -> dict:
     _window(t_from, t_to)
     return paths.track_window(conn, asset_id, t_from, t_to, max_hz)
 
 
 @router.get("/assets/{asset_id}/pick")
-def pick(conn: Conn, asset_id: str, t: float, x: float, y: float) -> dict:
+def pick(conn: Read, asset_id: str, t: float, x: float, y: float) -> dict:
     return identity.pick(conn, asset_id, t, x, y)
 
 
 @router.get("/matches/{match_id}/players/{player_id}/path")
-def player_path(conn: Conn, match_id: str, player_id: str, asset_id: str | None = None) -> list[dict]:
+def player_path(conn: Read, match_id: str, player_id: str, asset_id: str | None = None) -> list[dict]:
     db.get(conn, "players", player_id)
     if asset_id:
         db.get(conn, "video_assets", asset_id)
@@ -226,12 +226,12 @@ class NewCalibration(CalibrationPreview):
 
 
 @router.get("/matches/{match_id}/field-references")
-def field_references(conn: Conn, match_id: str) -> list[dict]:
+def field_references(conn: Read, match_id: str) -> list[dict]:
     return calibration.match_references(conn, match_id)
 
 
 @router.get("/assets/{asset_id}/calibrations")
-def list_calibrations(conn: Conn, asset_id: str) -> list[dict]:
+def list_calibrations(conn: Read, asset_id: str) -> list[dict]:
     return calibration.list_views(conn, asset_id)
 
 
@@ -251,7 +251,7 @@ def delete_calibration(conn: Conn, calibration_id: str) -> None:
 
 
 @router.get("/matches/{match_id}/positions")
-def positions(conn: Conn, match_id: str, asset_id: str, t_from: float, t_to: float, player_id: str | None = None,
+def positions(conn: Read, match_id: str, asset_id: str, t_from: float, t_to: float, player_id: str | None = None,
               hz: Annotated[float | None, Query(gt=0)] = None) -> list[dict]:
     if db.get(conn, "video_assets", asset_id)["match_id"] != match_id:
         raise AppError("video_de_otro_partido", "Ese vídeo es de otro partido.", {"asset_id": asset_id}, status=422)

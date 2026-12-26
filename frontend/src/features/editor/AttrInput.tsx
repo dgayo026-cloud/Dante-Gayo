@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { AttrDef } from '@/api/types'
 import { t } from '@/i18n'
 import { Button, cx, Input } from '@/ui'
+import { yesNo } from './tagging'
 
 export function Choice<V extends string | boolean>({ value, options, onChange, label, keys }: {
   value: V | null; options: { value: V; label: string }[]; onChange: (v: V | null) => void; label: string; keys?: (string | undefined)[]
@@ -49,7 +50,7 @@ export function AttrInput({ def, value, derived, onChange, keys }: { def: AttrDe
     case 'bool':
       return (
         <div className="col" style={{ gap: 4 }}>
-          <Choice label={def.label} keys={keys} value={(value as boolean | undefined) ?? null} options={[{ value: true, label: t('comun.si') }, { value: false, label: t('comun.no') }]} onChange={onChange} />
+          <Choice label={def.label} keys={keys} value={(value as boolean | string | undefined) ?? null} options={yesNo(def)} onChange={onChange} />
           {def.derivable && (value ?? null) === null && <span className="xs muted">{typeof derived === 'boolean' ? t('editor.calculado', { v: t(derived ? 'comun.si' : 'comun.no') }) : t('editor.calculado_sin_posicion')}</span>}
         </div>
       )

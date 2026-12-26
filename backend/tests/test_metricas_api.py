@@ -172,6 +172,31 @@ def test_ficha_de_jugador(client, conn, make, m):
     assert [x["match"]["id"] for x in only["matches"]] == [later.id] and {x["id"]: x["value"] for x in only["totals"]["metrics"]}["pass_pct"] == 0
 
 
+def test_volver_a_un_filtro_no_repite_el_calculo(client, conn, make, m, monkeypatch):
+    done, compute = [], engine.compute
+    monkeypatch.setattr(engine, "compute", lambda c, q: done.append(q) or compute(c, q))
+    q = {"match_ids": [m.id], "team_id": m.home}
+
+    def passes() -> float:
+        return next(v for v in post(client, "/metrics/query", q)["metrics"] if v["id"] == "passes")["value"]
+
+    assert passes() == passes() == 3 and len(done) == 1
+    post(client, "/metrics/query", {**q, "zone": "own_half"})
+    assert passes() == 3 and len(done) == 2
+    # Lo que cambia el partido sube su revisión; los criterios, los equipos y los jugadores, no. Todo tiene que notarse.
+    m.tag("pass", at(1, 9), "success")
+    assert passes() == 4 and len(done) == 3
+    for path, body in ((f"/teams/{m.away}", {"name": "Otro nombre"}), (f"/players/{m.mate['id']}", {"team_id": m.away}), (f"/projects/{m.s.project_id}", {"settings": {"criteria": {"small_sample_n": 2}}})):
+        assert client.patch(f"/api{path}", json=body).status_code == 200
+        n = len(done)
+        assert passes() == 4 and len(done) == n + 1, path
+
+
+def test_la_ficha_se_puede_pedir_dos_veces(client, m):
+    first, second = (client.get(f"/api/players/{m.player['id']}/profile").json() for _ in range(2))
+    assert first == second and first["matches"][0]["match"]["id"] == m.id
+
+
 def test_ficha_de_quien_no_ha_jugado(client, conn, make, m):
     new = make.player(m.s.project_id, "Recién Llegado")
     data = client.get(f"/api/players/{new['id']}/profile").json()
@@ -193,12 +218,19 @@ def test_csv_de_estadisticas(client, m):
     assert {k: x["valor"] for k, x in rows.items()} == {k: "" if v is None else str(v).replace(".", ",") for k, v in shown.items()}
 
 
-def test_el_csv_lleva_los_filtros_de_la_pantalla(conn, m):
-    text = engine.stats_csv(conn, m.id, player_id=m.player["id"], zone="own_half", pressure=None)
-    rows = {x["id"]: x for x in csv.DictReader(io.StringIO(text.removeprefix("\ufeff")), delimiter=";")}
+def test_el_csv_lleva_los_filtros_de_la_pantalla(client, m):
+    def rows_of(**filters):
+        r = client.get(f"/api/matches/{m.id}/stats.csv", params={"player_id": m.player["id"], **filters})
+        return {x["id"]: x for x in csv.DictReader(io.StringIO(r.content.decode("utf-8-sig")), delimiter=";")}
+
+    rows = rows_of(zone="own_half")
     shown = m.ask("passes", "recoveries", zone="own_half")
     assert {k: rows[k]["valor"] for k in shown} == {k: str(v["value"]) for k, v in shown.items()} == {"passes": "2", "recoveries": "0"}
     assert {x["filtros"] for x in rows.values()} == {"Zona: Campo propio"}
+    every = rows_of(zone="own_half", phase="attack", score_state="winning", pressure="none")
+    assert {x["filtros"] for x in every.values()} == {"Zona: Campo propio; Fase: Ataque organizado; Marcador: Ganando; Presión: Sin presión"}
+    r = client.get(f"/api/matches/{m.id}/stats.csv", params={"zone": "banda"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "filtro_no_valido", "un filtro mal escrito no da una cifra sin filtrar"
 
 
 def test_equipo_y_partido_completo(client, m):

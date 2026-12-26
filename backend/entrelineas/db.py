@@ -60,6 +60,20 @@ def tx(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise
 
 
+@contextmanager
+def snapshot(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Varias consultas sobre el mismo estado: lo que otro escriba o borre entre una y otra no se ve. Solo para leer."""
+    if conn.in_transaction:
+        yield conn
+        return
+    conn.execute("BEGIN")
+    try:
+        yield conn
+    finally:
+        if conn.in_transaction:
+            conn.execute("COMMIT")
+
+
 # ── Migraciones ──────────────────────────────────────────────────────────────────────────────
 
 

@@ -385,7 +385,7 @@ def _rebuild_review(ctx: JobContext) -> int:
 # ── Planos ───────────────────────────────────────────────────────────────────────────────────
 
 
-@job("cuts", lane="media")
+@job("cuts", lane="cuts")
 def cuts(ctx: JobContext) -> dict[str, Any]:
     """payload: asset_id, force?. Busca cortes y propone tramos en todo el vídeo."""
     conn = ctx.conn

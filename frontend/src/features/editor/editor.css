@@ -153,7 +153,12 @@
   .ed-scroll { flex: none; height: 60vh; overflow: auto; }
   .ed-timeline { order: 2; }
   .ed-timeline-body { grid-template-columns: 54px minmax(0, 1fr); max-height: 150px; }
-  .ed-hint, .ed-types kbd, .ed-refine kbd { display: none; }
+  /* Con un rango hay siete botones: en una fila que se desliza, para que la cronología siga a la vista mientras se ajusta. */
+  .ed-timeline-tools > .grow { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .ed-timeline-tools > .grow > * { flex: none; }
+  .ed-timeline-tools.with-range > .grow { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); padding-right: 24px; }
+  .ed-timeline-tools.with-range .ed-legend { display: none; }
+  .ed-touch-hint { padding: 0 12px 5px; }
+  .ed-types kbd, .ed-refine kbd { display: none; }
   .ed-type, .ed-choice button { min-height: 38px; padding: 0 11px; }
   .ed-types { flex-wrap: wrap; padding: 4px 6px 0; } .ed-types-scroll { order: 1; flex: 1 0 100%; min-height: 42px; } .ed-player { max-width: 190px; }
   .ed-with-keys { display: none; }

@@ -18,6 +18,11 @@ describe('qué se crea y qué se pregunta', () => {
   it('pregunta resultado y atributos de elegir; ni los calculables ni los de escribir', () => {
     expect(refineSteps(tax, reception).map((s) => s.id)).toEqual(['outcome', 'scan', 'turned'])
   })
+  it('en un sí o no, «No se ve» se ofrece solo donde el servidor lo admite', () => {
+    const only = (attr: string, extra: object) => refineSteps({ ...tax, attributes: { [attr]: { label: attr, type: 'bool', ...extra } } } as typeof tax, { ...reception, outcomes: [], attributes: [attr] })[0].options.map((o) => o.value)
+    expect(only('turned', { unknown: true })).toEqual([true, false, 'unknown'])
+    expect(only('propio', {})).toEqual([true, false])
+  })
   it('responder no pisa los demás atributos y borrar deja el dato sin contestar, no en falso', () => {
     const e = { outcome: null, attrs: { scan: 'yes' } as Record<string, unknown> }
     const turned = applyPatch(e, refinePatch('turned', false))

@@ -54,9 +54,16 @@ describe('qué se dibuja', () => {
   it('una secuencia sale en orden y cuenta aparte lo que no tiene sitio', () => {
     const e = (id: string, t: number, attack_x: number | null) => ({ id, t, type: 'pass', type_label: 'Pase', outcome: 'success', attack_x, attack_y: attack_x, attack_end_x: null, attack_end_y: null, clock: { label: '' }, match_id: 'm', asset_id: 'v', player_id: null }) as unknown as MatchEvent
     const events = new Map([e('2', 20, 10), e('1', 10, 5), e('3', 30, null)].map((x) => [x.id, x]))
-    const r = sequencePoints({ event_ids: ['2', '1', '3'] } as Sequence, events, { length: 50, width: 40 }, { length: 100, width: 60 })
+    const r = sequencePoints({ event_ids: ['2', '1', '3'] } as Sequence, events, { length: 50, width: 40 }, { length: 100, width: 60 }, null)
     expect(r.points.map((p) => [p.event_id, p.x, p.y])).toEqual([['1', 10, 7.5], ['2', 20, 15]])
     expect(r.missing).toBe(1)
+  })
+  it('en una secuencia, la jugada del rival cae donde ocurrió: cada equipo tiene guardado su propio sentido de ataque', () => {
+    const e = (id: string, team_id: string, t: number, at: number[]) => ({ id, team_id, t, type_label: '', clock: { label: '' }, attack_x: at[0], attack_y: at[1], attack_end_x: at[2] ?? null, attack_end_y: at[3] ?? null }) as unknown as MatchEvent
+    // El pase acaba en (60, 40) y el rival lo corta ahí mismo, que desde su lado es (45, 28).
+    const events = new Map([e('pase', 'a', 1, [30, 10, 60, 40]), e('corte', 'b', 2, [45, 28])].map((x) => [x.id, x]))
+    const { points } = sequencePoints({ event_ids: ['pase', 'corte'] } as Sequence, events, F11, F11, 'a')
+    expect(points.map((p) => [p.x, p.y, p.end_x, p.end_y])).toEqual([[30, 10, 60, 40], [60, 40, null, null]])
   })
 })
 

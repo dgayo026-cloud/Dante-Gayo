@@ -67,6 +67,7 @@ UNSUPPORTED = {
     "exclude": "La pregunta excluye algo («no», «sin», «excepto»…) y solo sé buscar por lo que la jugada sí tiene. Pregunta por lo que quieres ver.",
 }
 HALVES = {"own_half": "campo propio", "opp_half": "campo rival"}
+GENERIC = {"club", "futbol"}         # lo lleva cualquier equipo en el nombre: no dice cuál es
 WHO_ARE_YOU = "No sé quién eres. Marca «Soy yo» en tu ficha de jugador o elige el jugador principal del partido en Configurar."
 PERIOD_LABELS = {"H1": "1ª parte", "H2": "2ª parte", "ET1": "Prórroga 1", "ET2": "Prórroga 2"}
 
@@ -88,6 +89,7 @@ COUNTS = [
     Counted("passes", "pass"), Counted("passes_completed", "pass", _DONE),
     *(Counted(f"passes_{k}", "pass", _DONE, (f"{k}:true",)) for k in ("progressive", "switch", "final_third", "into_box", "vertical", "line_break", "key")),
     Counted("assists", "pass", _DONE, ("assist:true",), "asistencia"),
+    *(Counted(f"receptions_{k}", "reception", (), (f"{k}:true",)) for k in ("between_lines", "behind_defence")),
     Counted("shots", "shot"), Counted("shots_on_target", "shot", ("goal", "saved"), (), "tiro a puerta"), Counted("goals", "shot", ("goal",), (), "gol"),
     Counted("penalties", "penalty"), Counted("box_entries", "box_entry"), Counted("second_balls", "second_ball"), Counted("forced_losses", "forced_loss"), Counted("saves", "save"),
     *(Counted(metric, type_) for metric, type_ in (
@@ -117,8 +119,9 @@ HIGHLIGHTS: list[tuple[str, Any]] = [
 ]
 
 
-def answer(conn: sqlite3.Connection, question: str, match_ids: list[str], player_id: str | None = None, create_collection: bool = False) -> dict[str, Any]:
-    """AssistantAnswer de types.ts."""
+def answer(conn: sqlite3.Connection, question: str, match_ids: list[str], player_id: str | None = None, create_collection: bool = False,
+           *, team_id: str | None = None) -> dict[str, Any]:
+    """AssistantAnswer de types.ts. Con `team_id` y sin jugador habla ese equipo: «nosotros» son ellos y la respuesta sale de lo suyo."""
     if not match_ids:
         raise AppError("sin_partidos", "Elige al menos un partido para preguntar.")
     source = Source(conn, match_ids)
@@ -126,7 +129,12 @@ def answer(conn: sqlite3.Connection, question: str, match_ids: list[str], player
         raise AppError("partido_de_otro_proyecto", "Los partidos elegidos son de proyectos distintos.")
     if player_id:
         db.get(conn, "players", player_id)
-    names = _Names(source)
+        team_id = None
+    if team_id:
+        db.get(conn, "teams", team_id)
+        if not any(team_id in (m["home_team_id"], m["away_team_id"]) for m in source.matches):
+            raise AppError("equipo_no_valido", "Ese equipo no juega en ninguno de los partidos elegidos.", status=422)
+    names = _Names(source, team_id)
     vocabulary = names.vocabulary()
     parsed, typos = language.parse(question, vocabulary), []
     if parsed.unused:
@@ -145,9 +153,9 @@ def answer(conn: sqlite3.Connection, question: str, match_ids: list[str], player
 class _Names:
     """Quién y qué puede nombrar la pregunta: jugadores, equipos, etiquetas y vocabulario del proyecto."""
 
-    def __init__(self, source: Source):
+    def __init__(self, source: Source, team_id: str | None = None):
         conn, project = source.conn, source.project_id
-        self.source = source
+        self.source, self.team_id = source, team_id
         self.players = {p["id"]: p for p in db.rows(conn, "SELECT * FROM players WHERE project_id=? ORDER BY created_at, id", (project,))}
         self.teams = {t["id"]: t for t in db.rows(conn, "SELECT * FROM teams WHERE project_id=?", (project,))}
         self.participations = db.rows(conn, "SELECT * FROM participations WHERE match_id IN (SELECT value FROM json_each(?))", (source.match_ids,))
@@ -171,6 +179,15 @@ class _Names:
             # El nombre o el apellido suelto vale si es de uno solo y no es una palabra que ya signifique otra cosa.
             if len(owners) == 1 and len(word) > 2 and word in language.parse(word).unused:
                 names.setdefault(word, next(iter(owners)))
+        clubs, parts = {}, {}
+        for tid in dict.fromkeys(t for m in self.source.matches for t in (m["home_team_id"], m["away_team_id"]) if t):
+            called = [language.normalise(self.teams[tid][k] or "") for k in ("name", "short_name")]
+            clubs |= {n: tid for n in called if n and language.parse(n).unused}     # «Rival» o «Mi equipo» ya significan algo
+            for word in {w for n in called for w in n.split()} - GENERIC:
+                parts.setdefault(word, set()).add(tid)
+        for word, owners in parts.items():      # «Blancos» basta para «Blancos (sintético)» si el otro no lo lleva también
+            if len(owners) == 1 and len(word) > 2 and word not in names and not word.isdigit() and word in language.parse(word).unused:
+                clubs.setdefault(word, next(iter(owners)))
         own = {self.own_team(m) for m in self.source.matches}
         numbers: dict[bool, dict[int, list[str]]] = {True: {}, False: {}}
         for p in self.participations:
@@ -178,11 +195,13 @@ class _Names:
                 owners.append(p["player_id"])
         tags = {t for x in [*self.source.events, *self.source.sequences] for t in x["tags"]}
         return language.Vocabulary(
-            players=names, numbers=numbers[True], rival_numbers=numbers[False], tags={language.normalise(t): t for t in sorted(tags) if language.normalise(t)},
+            players=names, teams=clubs, numbers=numbers[True], rival_numbers=numbers[False], tags={language.normalise(t): t for t in sorted(tags) if language.normalise(t)},
             types={language.normalise(t["label"]): i for i, t in self.types.items() if i not in self.base_types})
 
     def own_team(self, match: db.Row) -> str | None:
         sides = {"home": match["home_team_id"], "away": match["away_team_id"]}
+        if self.team_id:
+            return self.team_id if self.team_id in sides.values() else None
         return sides.get(match["own_side"]) or next((t for t in sides.values() if t and self.teams[t]["is_own"]), None)
 
     @cached_property
@@ -197,6 +216,13 @@ class _Names:
         marked = [i for i, p in self.players.items() if p["is_me"]]
         main = list(dict.fromkeys(m["main_player_id"] for m in self.source.matches if m["main_player_id"]))
         return [i for i in marked if i in self.playing] or main or marked
+
+    def speaks(self, subject: str | None) -> str | None:
+        """Quién es el sujeto si se pregunta por un equipo: sin decirlo, el equipo; y «mis», la persona solo si juega en él."""
+        if self.team_id is None or subject not in (None, "me"):
+            return subject
+        mine = {t for i in self.me() for t in (self.players[i]["team_id"], *(p["team_id"] for p in self.participations if p["player_id"] == i))}
+        return "me" if subject and self.team_id in mine else "own_team"
 
     def value_label(self, key: str, value: str) -> str:
         attr = self.attributes.get(key, {})
@@ -231,6 +257,7 @@ class _Question:
         self.found: list[db.Row] = []       # todas las jugadas que cumplen, antes de recortar
         self.aside: dict[str, list[db.Row]] = {}    # por métrica, las que se parecen a lo que se pide y ella no cuenta
         self.measured = ""                  # en un porcentaje, qué se mide
+        self._scopes: dict[str, Scope] = {}
 
     # ── De la pregunta a los filtros ──
     def resolve(self) -> bool:
@@ -261,28 +288,36 @@ class _Question:
 
     def _who(self) -> None:
         q, names = self.q, self.names
+        subject = names.speaks(q.subject)
         if q.doubt:
             self._need("shirt", q.doubt)
         if q.receiver:
             self.receiver_ids = names.me() if q.receiver == "me" else [q.receiver]
             if not self.receiver_ids:
                 self._need("me", WHO_ARE_YOU)
-        if q.subject == "me":
+        if subject == "me":
             self.player_ids = names.me()
             if not self.player_ids:
                 self._need("me", WHO_ARE_YOU)
-        elif q.subject == "player":
+        elif subject == "player":
             self.player_ids = [q.player_id]
-        elif q.subject in ("own_team", "rival"):
+        elif subject == "team":
+            self.team_ids = list(q.team_ids)
+        elif q.against and q.subject is None and not self.requested_player:       # «tiros contra Blancos» son del otro
+            sides = [(m["home_team_id"], m["away_team_id"]) for m in self.source.matches]
+            self.team_ids = list(dict.fromkeys(t for s in sides for t in s if t and t not in q.against and set(s) & set(q.against)))
+        elif subject in ("own_team", "rival"):
             for m in self.source.matches:
                 own = names.own_team(m)
-                team = own if q.subject == "own_team" else next((t for t in (m["home_team_id"], m["away_team_id"]) if t and t != own), None) if own else None
+                team = own if subject == "own_team" else next((t for t in (m["home_team_id"], m["away_team_id"]) if t and t != own), None) if own else None
                 if team and team not in self.team_ids:
                     self.team_ids.append(team)
             if not self.team_ids:
                 self._need("team", "No sé qué equipo es el tuyo. Elígelo en Configurar para poder separar a tu equipo del rival.")
         elif self.requested_player:
             self.player_ids = [self.requested_player]
+        # Contra quién solo se sabe filtrar eligiendo los partidos: si alguno de los elegidos es contra otro, se dice.
+        q.unused += [f"contra {names.teams[t]['name']}" for t in q.against if any(t not in (m["home_team_id"], m["away_team_id"]) for m in self.source.matches)]
 
     def _filters(self) -> None:
         q = self.q
@@ -367,8 +402,7 @@ class _Question:
     def compute(self, metric_id: str) -> list[db.Row]:
         """La métrica tal como la calcula Datos, para cada jugador o equipo de la pregunta."""
         who = [{"player_id": p} for p in self.player_ids] or [{"team_id": t} for t in self.team_ids] or [{}]
-        query = {"match_ids": self.source.match_ids, "period_ids": self.filters.get("period_id"), "zone": self.q.half, "metric_ids": [metric_id]}
-        return [engine.compute(self.source.conn, {**query, **w})["metrics"][0] for w in who]
+        return [engine.value(metric_id, self._scope(zone=self.q.half, **w)) for w in who]
 
     def find(self, types: list[str] | None = None) -> list[db.Row]:
         """Las jugadas por las que se pregunta. Si Datos las cuenta con una métrica, son las suyas: la misma pregunta no puede dar dos cifras."""
@@ -474,11 +508,18 @@ class _Question:
         return f"«{label}» marcado" if values == ["true"] else f"{label.lower()} {either([f'«{self.names.value_label(key, v)}»' for v in values])}"
 
     # ── Qué puede faltar ──
+    def _scope(self, *, player_id: str | None = None, team_id: str | None = None, zone: str | None = None) -> Scope:
+        """Los partidos y partes de la pregunta para un sujeto. Leer un partido entero es lo que más tarda: se hace una vez para todas sus métricas."""
+        query = {"match_ids": self.source.match_ids, "period_ids": self.filters.get("period_id"), "player_id": player_id, "team_id": team_id, "zone": zone}
+        key = repr(query)
+        if key not in self._scopes:
+            self._scopes[key] = load_scope(self.source.conn, query)
+        return self._scopes[key]
+
     @cached_property
     def scope(self) -> Scope:
         """Los mismos partidos, partes y sujeto que se le piden al motor de métricas."""
-        return load_scope(self.source.conn, {"match_ids": self.source.match_ids, "period_ids": self.filters.get("period_id"),
-                                             "player_id": self.player_ids[0] if len(self.player_ids) == 1 else None, "team_id": self.team_ids[0] if len(self.team_ids) == 1 else None})
+        return self._scope(player_id=self.player_ids[0] if len(self.player_ids) == 1 else None, team_id=self.team_ids[0] if len(self.team_ids) == 1 else None)
 
     @cached_property
     def reviewed(self) -> tuple[float, float]:
@@ -672,12 +713,13 @@ class _Question:
 
     # ── Minutos ──
     def _minutes(self) -> None:
-        player = next(iter(self.player_ids or self.names.me()), None)
+        team = self.team_ids[0] if (self.names.team_id or self.q.team_ids) and self.team_ids else None
+        player = None if team else next(iter(self.player_ids or self.names.me()), None)
         self.player_ids = [player] if player else []
         name = self.names.players[player]["name"] if player else None
         for m in self.source.matches:
             periods = [p for p in self.filters.get("period_id") or [] if p in self.source.timelines[m["id"]].period_by_id] or None
-            x = engine.exposure(self.source.conn, m["id"], player, periods)
+            x = engine.exposure(self.source.conn, m["id"], player, periods, team)
             refs = [match_ref(m), *(metric_ref({"id": i, "name": n}, m["id"]) for i, n in EXPOSURE)]
             where = f"{m['title']}: " if len(self.source.matches) > 1 else ""
             recorded, seen = x["recorded_min"], x["visible_min"]
@@ -689,6 +731,8 @@ class _Question:
                 self._say(f"recorded:{m['id']}", self._start(where, f"hay {num(recorded)} min de juego grabados y {num(x['reviewed_min'])} revisados."), refs)
                 if player:
                     self._need(f"visible:{m['id']}", self._start(where, f"no se sabe cuántos de esos minutos sale {name} en imagen: nadie lo ha identificado en el vídeo. Analiza el vídeo y selecciónalo en el editor."), [match_ref(m)])
+                elif team:
+                    self._need(f"player:{m['id']}", self._start(where, "los minutos visibles son de cada jugador, no del equipo. Elige uno para saber cuánto sale en imagen."), [match_ref(m)])
                 else:
                     self._need(f"player:{m['id']}", self._start(where, "para saber los minutos visibles hace falta un jugador. Marca «Soy yo» en tu ficha o elige el jugador principal del partido."), [match_ref(m)])
             if x["played_min"] is not None:
@@ -704,12 +748,13 @@ class _Question:
         """Busca la palabra en etiquetas y patrones guardados. Si no la hay, reparte ese tipo de acción por zonas."""
         wanted = {_stem(w) for w in self.q.keywords} | {_stem(w) for t in self.q.tags for w in language.normalise(t).split()}
         found: dict[str, tuple[str, list[dict[str, Any]], list[db.Row]]] = {}
+        only = self.team_ids if self.names.team_id or self.q.team_ids else []
         for tag in dict.fromkeys(t for x in [*self.source.sequences, *self.source.events] for t in x["tags"]):
             if tag in self.q.tags or (not self.q.tags and wanted & {_stem(w) for w in language.normalise(tag).split()}):
-                events, sequences = tagged(self.source, tag)
+                events, sequences = ([x for x in found if not only or x["team_id"] in only] for found in tagged(self.source, tag))
                 refs = sorted([*map(sequence_ref, sequences), *event_refs(events)], key=lambda r: (self.source.match_ids.index(r["match_id"]), r["asset_id"] or "", r["t"]))
                 found.setdefault(fold(tag), (tag, refs, events))
-        teams = {t for m in self.source.matches for t in (m["home_team_id"], m["away_team_id"]) if t}
+        teams = set(only) or {t for m in self.source.matches for t in (m["home_team_id"], m["away_team_id"]) if t}
         for p in (p for t in sorted(teams) for p in patterns.of_team(self.source.conn, t)):
             if fold(p["tag"] or "") not in found and wanted & {_stem(w) for w in language.normalise(f"{p['title']} {p['tag'] or ''}").split()}:
                 found.setdefault(p["id"], (p["title"], patterns.observe(self.source, p).refs, []))
@@ -723,7 +768,7 @@ class _Question:
         if found:
             ids = {r["id"] for _, refs, _ in found.values() for r in refs if r["kind"] == "event"}
             self.events = [e for e in self.source.events if e["id"] in ids]
-            self.filters = {"match_id": self.source.match_ids, "review_status": ["confirmed", "corrected"], "tag": [name for name, _, _ in found.values()]}
+            self.filters = {"match_id": self.source.match_ids, "review_status": ["confirmed", "corrected"], "tag": [name for name, _, _ in found.values()], **({"team_id": only} if only else {})}
             return
         if self.q.types:
             self.events = self.found = self.find()
@@ -775,9 +820,10 @@ class _Question:
 
     def _reviewed_share(self, kind: str) -> tuple[float, float]:
         seen = total = 0.0
-        for m in self.source.match_ids:
-            ids = [p["id"] for p in self.source.timelines[m].periods if p["kind"] == kind]
-            x = engine.exposure(self.source.conn, m, next(iter(self.player_ids), None), ids)
+        for m in self.source.matches:
+            ids = [p["id"] for p in self.source.timelines[m["id"]].periods if p["kind"] == kind]
+            team = next((t for t in self.team_ids if t in (m["home_team_id"], m["away_team_id"])), None)
+            x = engine.exposure(self.source.conn, m["id"], next(iter(self.player_ids), None), ids, team)
             seen, total = seen + x["reviewed_min"], total + x["recorded_min"]
         return seen, total
 

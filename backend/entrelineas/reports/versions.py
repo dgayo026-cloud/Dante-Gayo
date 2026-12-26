@@ -44,7 +44,7 @@ def is_stale(conn: sqlite3.Connection, row: db.Row) -> bool:
 # De dónde salen las cifras y las frases. La revisión del partido sube también con lo que no las mueve: un dibujo, una nota, un asunto aplazado.
 _SOURCES = ("matches", "video_assets", "periods", "segments", "participations", "events", "review_coverage", "control_intervals", "sequences", "identity_links",
             "calibrations", "analysis_runs", "tracks")
-_APART = {"notes", "revision", "review_state", "created_at", "updated_at"}
+_APART = {"notes", "revision", "review_state", "created_at", "updated_at", "updated_by"}     # quién lo tocó por última vez cambia con una nota
 _ASSET = ("id", "ord", "origin", "duration_s", "usable_until_s", "sync_ref_asset_id", "sync_offset_s", "sync_drift")     # lo demás es del archivo, no del partido
 
 

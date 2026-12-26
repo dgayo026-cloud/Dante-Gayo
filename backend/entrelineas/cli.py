@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from .errors import AppError, from_system
+from .jobs.core import LANES
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -28,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 DAMAGED = """La base de datos está dañada o no es de Entre Líneas, así que no se ha abierto ni cambiado nada.
-Para volver a una copia: uv run entrelineas restaurar copia.zip --forzar
+Para volver a una copia: uv run entrelineas restaurar <nombre de la copia>.zip --forzar
 Lo que hay ahora se aparta en otra carpeta, no se borra. Las copias están en la carpeta «copias» de los datos."""
 
 
@@ -40,7 +41,7 @@ def _run(argv: list[str] | None) -> int:
     s.add_argument("--port", type=int)
     s.add_argument("--sin-worker", action="store_true", help="No lanza los procesos de análisis")
     w = sub.add_parser("worker", help="Proceso de análisis de un carril")
-    w.add_argument("--lane", choices=["media", "analysis"], required=True)
+    w.add_argument("--lane", choices=list(LANES), required=True)
     w.add_argument("--parent-pid", type=int)
     sub.add_parser("migrate", help="Crea o actualiza la base de datos")
     sub.add_parser("demo", help="Genera un partido sintético etiquetado y lo importa")
@@ -48,7 +49,7 @@ def _run(argv: list[str] | None) -> int:
     c.add_argument("destino", nargs="?", type=Path)
     c.add_argument("--sin-video", action="store_true", help="Solo base de datos e informes")
     r = sub.add_parser("restaurar", help="Restaura una copia en una carpeta de datos vacía")
-    r.add_argument("archivo", type=Path)
+    r.add_argument("archivo", type=Path, help="Ruta de la copia, o solo su nombre si está en la carpeta «copias» de los datos")
     r.add_argument("--forzar", action="store_true", help="Aparta los datos actuales y restaura encima")
     m = sub.add_parser("modelos", help="Descarga y verifica los pesos del detector")
     m.add_argument("accion", choices=["descargar", "estado"], nargs="?", default="estado")

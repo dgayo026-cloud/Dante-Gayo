@@ -19,10 +19,10 @@ const SUGGESTIONS = ['informes.pregunta_1', 'informes.pregunta_2', 'informes.pre
 /** Frase con la que el servidor avisa de que la colección es solo una propuesta. Deja de ser verdad al guardarla. */
 const DRAFT = 'collection:draft'
 
-export function AssistantBox({ matchIds, playerId, team, onEvidence }: { matchIds: Id[]; playerId: Id | null; /** Hay un equipo elegido en los filtros. La pregunta no lo tiene en cuenta: se dice. */ team?: boolean; onEvidence: (r: EvidenceRequest) => void }) {
+export function AssistantBox({ matchIds, playerId, teamId = null, onEvidence }: { matchIds: Id[]; playerId: Id | null; /** Sin jugador, el equipo del que se habla: «nosotros» son ellos. */ teamId?: Id | null; onEvidence: (r: EvidenceRequest) => void }) {
   const [text, setText] = useState('')
   const id = useId()
-  const ask = useAction((question: string) => api.ask({ question, match_ids: matchIds, player_id: playerId }), { onError: () => undefined })
+  const ask = useAction((question: string) => api.ask({ question, match_ids: matchIds, player_id: playerId, team_id: teamId }), { onError: () => undefined })
   const send = (question: string) => { setText(question); if (question.trim()) ask.mutate(question.trim()) }
   const submit = (e: FormEvent) => { e.preventDefault(); send(text) }
   const suggestions = ask.data?.suggestions.length ? ask.data.suggestions : ask.data ? [] : SUGGESTIONS.map((k) => t(k))
@@ -33,16 +33,15 @@ export function AssistantBox({ matchIds, playerId, team, onEvidence }: { matchId
         <Input value={text} onChange={(e) => setText(e.target.value)} aria-labelledby={id} placeholder={t('informes.pregunta_1')} maxLength={500} />
         <Button type="submit" icon={<Search size={16} />} busy={ask.isPending} disabled={!text.trim()}>{t('comun.buscar')}</Button>
       </form>
-      {team && <p className="xs muted">{t('informes.solo_partido')}</p>}
       {ask.isError ? <ErrorBox error={ask.error} onRetry={() => send(text)} /> : ask.isPending ? <Loading height={90} /> : ask.data && (
-        <Answer key={ask.submittedAt} answer={ask.data} matchIds={matchIds} playerId={playerId} onEvidence={onEvidence} onClose={() => { ask.reset(); setText('') }} />
+        <Answer key={ask.submittedAt} answer={ask.data} matchIds={matchIds} playerId={playerId} teamId={teamId} onEvidence={onEvidence} onClose={() => { ask.reset(); setText('') }} />
       )}
       {suggestions.length > 0 && <div className="as-try"><span className="small muted">{t(ask.data ? 'informes.prueba_con' : 'informes.por_ejemplo')}</span>{suggestions.map((s) => <button key={s} type="button" className="as-sug" onClick={() => send(s)}>{s}</button>)}</div>}
     </section>
   )
 }
 
-function Answer({ answer, matchIds, playerId, onEvidence, onClose }: { answer: AssistantAnswer; matchIds: Id[]; playerId: Id | null; onEvidence: (r: EvidenceRequest) => void; onClose: () => void }) {
+function Answer({ answer, matchIds, playerId, teamId, onEvidence, onClose }: { answer: AssistantAnswer; matchIds: Id[]; playerId: Id | null; teamId: Id | null; onEvidence: (r: EvidenceRequest) => void; onClose: () => void }) {
   const tax = useTaxonomy(useProject().project?.id).taxonomy
   /** Filtros después de quitar alguno. null = los de la respuesta, tal cual. */
   const [changed, setChanged] = useState<EventFilters | null>(null)
@@ -57,7 +56,7 @@ function Answer({ answer, matchIds, playerId, onEvidence, onClose }: { answer: A
   const proposal = !changed && answer.statements.some((s) => s.id === DRAFT)
   const save = useAction(async () => {
     // Una colección propuesta se guarda tal como se ha explicado; con otra pregunta, son los clips de las jugadas encontradas.
-    if (proposal) return (await api.ask({ question: answer.question, match_ids: matchIds, player_id: playerId, create_collection: true })).created_collection_id
+    if (proposal) return (await api.ask({ question: answer.question, match_ids: matchIds, player_id: playerId, team_id: teamId, create_collection: true })).created_collection_id
     return (await api.clipsFromEvents({ event_ids: events!.map((e) => e.id), merge_overlaps: true, collection_name: title })).collection_id
   }, { onSuccess: (id) => { matchIds.forEach(refreshMatch); refresh(['collections']); setSaved(id); toast(t('informes.coleccion_creada')) } })
 

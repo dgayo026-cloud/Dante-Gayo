@@ -2,24 +2,32 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
+import { api } from '@/api/client'
 import type { Exposure, MetricValue, PlayerProfile } from '@/api/types'
 import { columnParam, columnQuery, isFlat, parseColumn, proposal } from './columns'
 import { evolutionOf, segmentsOf } from './evolution'
 import { EvolutionChart } from './EvolutionChart'
 import { ExposureBars, niceMax } from './ExposureBars'
-import { readFilters, toQuery } from './filters'
+import { readFilters, scopeOf, toQuery } from './filters'
 import { Highlights, MetricTable } from './MetricTable'
 import { pickMatches, readPlayerFilters, writePlayerFilters } from './playerFilters'
 import { commonText, fmtCoverage, fmtPart, fmtRate, fmtRatio, positionText, withUnit } from './value'
 
 const metric = (over: Partial<MetricValue> = {}): MetricValue => ({
   id: 'passes', name: 'Pases', area: 'passing', unit: 'pases', value: 15, status: 'ok', reason: null, numerator: null, denominator: null, unknown: null, n: 15,
-  coverage: { observed_min: 90, scope_min: 90, ratio: 1, basis: 'reviewed' }, rate: null, sources: { manual: 15, auto: 0, import: 0 }, proposed: null, event_ids: [], breakdown: [], version: '1', criteria_version: 1, ...over,
+  coverage: { observed_min: 90, scope_min: 90, ratio: 1, basis: 'reviewed' }, rate: null, sources: { manual: 15, auto: 0, import: 0 }, proposed: null, event_ids: [], sequences: [], breakdown: [], version: '1', criteria_version: 1, ...over,
 })
 const table = (metrics: MetricValue[], onEvidence = vi.fn()) => {
   render(<MemoryRouter><MetricTable metrics={metrics} cards={new Map()} criteria={[]} onEvidence={onEvidence} reviewTo="/revision" /></MemoryRouter>)
   return onEvidence
 }
+
+it('una secuencia sin ninguna jugada dentro también se abre en vídeo', async () => {
+  const seen = table([metric({ id: 'sequences', name: 'Secuencias', unit: 'secuencias', value: 2, event_ids: ['e1'], sequences: [{ id: 's1', match_id: 'm' }],
+    breakdown: [{ key: 'attack', label: 'Ataque', value: 1, n: 1, event_ids: [], sequences: [{ id: 's1', match_id: 'm' }] }] })])
+  await userEvent.click(screen.getByRole('button', { name: /ver.*2/i }))
+  expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ event_ids: ['e1'], refs: [expect.objectContaining({ kind: 'sequence', id: 's1', match_id: 'm' })] }))
+})
 
 describe('cómo se escribe un dato', () => {
   it('lo desconocido no es cero', () => {
@@ -74,6 +82,15 @@ describe('estados de una métrica', () => {
     await userEvent.click(within(row).getByRole('button', { name: 'Pases completados %: 87 %. Ver las jugadas (2)' }))
     expect(open).toHaveBeenCalledWith({ title: 'Pases completados %', event_ids: ['a', 'b'], note: 'Observado: 40 de 90 min.' })
   })
+  it('un porcentaje con pocas acciones lo lleva escrito junto a la cifra, en la tabla y entre las principales', () => {
+    const few = metric({ id: 'duels', name: 'Duelos ganados %', unit: '%', value: 100, status: 'partial', small_sample: true, numerator: 2, denominator: 2, n: 2 })
+    table([metric(), few])
+    const cell = (name: RegExp) => within(screen.getByRole('row', { name })).getAllByRole('cell')[0]
+    expect(within(cell(/Duelos ganados %/)).getByText('Muestra pequeña')).toBeTruthy()
+    expect(within(cell(/Pases/)).queryByText('Muestra pequeña')).toBeNull()
+    render(<Highlights metrics={[few]} onEvidence={vi.fn()} />)
+    expect(within(screen.getByRole('listitem')).getByText('Muestra pequeña')).toBeTruthy()
+  })
   it('lo pendiente y lo no disponible van aparte, con lo que les falta y sin ningún cero', () => {
     table([
       metric({ id: 'a', name: 'Duelos ganados', value: null, status: 'pending', n: 0, reason: 'Hay 3 propuestas sin confirmar.' }),
@@ -113,6 +130,14 @@ describe('minutos', () => {
     // Eje hasta 40: grabados llena la barra y en imagen, 25/40.
     expect([...container.querySelectorAll<HTMLElement>('.exp-track i')].map((i) => i.style.width)).toEqual(['100%', '62.5%', '0%'])
   })
+  it('en varios partidos dice en cuántos falta y cuánto suma el resto; no el motivo de uno solo', () => {
+    const y = { ...x, visible_min: null }
+    render(<ExposureBars exposure={y} each={[x, y, { ...x, visible_min: 10 }]} player />)
+    const row = (name: string) => within(screen.getByText(name).closest('li')!)
+    expect(row('En imagen').getByText('Falta en 1 de 3 partidos. En el resto suma 35 min')).toBeTruthy()
+    expect(row('En imagen').getByText('No disponible')).toBeTruthy()
+    expect(row('Bien identificado').getByText('Falta confirmar en el editor quién es')).toBeTruthy()
+  })
   it('el eje acaba en un número redondo que lo cubre todo', () => expect([0, 2.7, 40, 41, 93].map(niceMax)).toEqual([1, 3, 40, 50, 100]))
 })
 
@@ -150,6 +175,10 @@ describe('filtros y columnas en la dirección', () => {
     expect(toQuery('m', readFilters(new URLSearchParams(), match))).toEqual({ match_ids: ['m'], player_id: 'yo' })
     expect(toQuery('m', readFilters(new URLSearchParams('quien=e:otro&parte=p1&presion=tight&fase=inventada&marcador=losing'), match))).toEqual({ match_ids: ['m'], team_id: 'otro', period_ids: ['p1'], pressure: 'tight', score_state: 'losing' })
     expect(readFilters(new URLSearchParams('parte=de-otro-partido'), match).period).toBeNull()
+  })
+  it('la descarga lleva los mismos filtros que la pantalla', () => {
+    const url = api.statsCsvUrl('m', scopeOf(readFilters(new URLSearchParams('quien=e:otro&parte=p1&zona=final&fase=attack&marcador=losing&presion=tight'), match)))
+    expect(Object.fromEntries(new URL(url, 'http://x').searchParams)).toEqual({ team_id: 'otro', period_ids: 'p1', zone: 'final', phase: 'attack', score_state: 'losing', pressure: 'tight' })
   })
   it('una columna se guarda y se recupera igual', () => {
     const c = { subject: { kind: 'player' as const, id: 'j1' }, matches: ['m1'], period: 'p2', filters: {} }

@@ -252,7 +252,7 @@ def _sequences(source: Source, mine: list[db.Row]) -> Section:
     order = {e["id"]: n for n, e in enumerate(mine)}
     statements = [s for _, s in sorted(out, key=lambda x: order[x[0]["id"]])]
     if not statements:
-        statements = [statement("sequence:missing", f"No hay secuencias marcadas ni jugadas con {CHAIN_MIN} acciones etiquetadas seguidas. Marca en el editor una Fase con su inicio y su fin para tener ejemplos completos.",
+        statements = [statement("sequence:missing", f"No hay secuencias marcadas ni jugadas con {CHAIN_MIN} acciones etiquetadas seguidas. Marca en el editor el inicio y el fin de alguna y pulsa «Crear secuencia» para tener ejemplos completos.",
                                 _match_refs(source), "missing")]
     return {"id": "sequences", "title": "Jugadas representativas", "kind": "statements", "statements": statements}
 
@@ -300,7 +300,7 @@ def _phases(source: Source, team_id: str) -> Section:
         out.append(statement(f"phase:{phase}", f"{label}: {count(len(sequences), 'secuencia')}, {num(seconds, 0)} s etiquetados.{how}",
                              map(sequence_ref, sequences)))
     if not out:
-        out = [statement("phase:missing", "No hay ninguna Fase de este equipo con inicio y fin. Márcalas en el editor para ver cuánto dura cada una.", _match_refs(source), "missing")]
+        out = [statement("phase:missing", "No hay ninguna secuencia de este equipo. Márcalas en el editor con «Crear secuencia» para ver cuánto dura cada una.", _match_refs(source), "missing")]
     return {"id": "phases", "title": "Fases de juego", "kind": "statements", "statements": out}
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 import socket
 import threading
 import time
@@ -159,6 +160,60 @@ def test_solo_desde_las_carpetas_permitidas(client, conn, tmp_path, video):
     assert attempt(inside / "no-esta.mp4") == (404, "ruta_no_encontrada")
     assert attempt(inside) == (404, "ruta_no_encontrada")
     assert attempt(inside / "bien.mp4")[0] == 201
+
+
+def test_carpetas_de_videos_anadidas_en_ajustes(client, conn, settings, tmp_path):
+    """Quien no es técnico no puede tocar una variable de entorno: la carpeta se añade desde la propia aplicación."""
+    url, fixed = "/api/system/import-dirs", {"path": str(tmp_path / "importar"), "fixed": True, "exists": True}
+    assert client.get(url).json() == {"dirs": [fixed]}
+    disk = tmp_path / "disco" / "partidos"
+    disk.mkdir(parents=True)
+    video = write_coded_video(disk / "ida.mp4", cfr(1, 25), audio=False)
+    mid = new_match(conn)["id"]
+
+    def bring(path):
+        return client.post(f"/api/matches/{mid}/assets/from-path", json={"path": str(path), "storage": "linked"})
+
+    error = bring(video).json()["error"]
+    assert error["code"] == "ruta_no_permitida" and error["detail"] == {"suggested": str(disk)}
+    assert "Ajustes" in error["message"] and "ENTRELINEAS" not in error["message"]
+    assert bring(tmp_path / "nada" / "ida.mp4").json()["error"]["detail"] == {"suggested": None}, "una carpeta que no existe no se propone"
+
+    own = {"path": str(disk), "fixed": False, "exists": True}
+    assert client.put(url, json={"paths": [f'"{disk}/"', str(disk), fixed["path"]]}).json() == {"dirs": [fixed, own]}, "sin repetir, y las fijas no se guardan como añadidas"
+    assert bring(video).status_code == 201
+    with TestClient(create_app(settings)) as again:         # la aplicación se cierra y se vuelve a abrir
+        assert again.get(url).json() == {"dirs": [fixed, own]}
+
+    # Un disco sin enchufar no impide cambiar las demás, y al quitar la carpeta deja de valer.
+    os.rename(tmp_path / "disco", tmp_path / "guardado")
+    other = tmp_path / "otra"
+    other.mkdir()
+    r = client.put(url, json={"paths": [str(disk), str(other)]})
+    assert r.status_code == 200 and [(d["path"], d["exists"]) for d in r.json()["dirs"][1:]] == [(str(disk), False), (str(other), True)]
+    assert client.put(url, json={"paths": []}).json() == {"dirs": [fixed]}
+    os.rename(tmp_path / "guardado", tmp_path / "disco")
+    assert bring(video).status_code == 403
+
+
+def test_carpetas_de_videos_que_no_se_admiten(client, conn, settings, tmp_path):
+    file = tmp_path / "suelto.mp4"
+    file.write_bytes(b"x")
+    (tmp_path / "atajo").symlink_to(settings.data_dir)
+    good = tmp_path / "buena"
+    good.mkdir()
+    for bad, words in (("/", "disco entero"), (settings.data_dir, "guarda sus datos"), (settings.media_dir, "guarda sus datos"), (tmp_path / "atajo", "guarda sus datos"),
+                       (file, "es un archivo"), (tmp_path / "nada", "No hay ninguna carpeta"), ("Videos", "ruta completa"), ("", "ruta completa"), ("/tmp/\x00", "ninguna carpeta"), ("/" + "x" * 5000, "ninguna carpeta")):
+        r = client.put("/api/system/import-dirs", json={"paths": [str(good), str(bad)]})
+        assert r.status_code == 422 and r.json()["error"]["code"] == "carpeta_no_valida" and words in r.json()["error"]["message"], bad
+    assert len(client.get("/api/system/import-dirs").json()["dirs"]) == 1, "si una no vale no se guarda ninguna"
+
+    # Permitir la carpeta que contiene la de datos (la personal, casi siempre) no deja enlazar lo que ya es de la aplicación.
+    assert client.put("/api/system/import-dirs", json={"paths": [str(tmp_path)]}).status_code == 200
+    inside = settings.media_dir / "otro.mp4"
+    inside.write_bytes(b"x")
+    r = client.post(f"/api/matches/{new_match(conn)['id']}/assets/from-path", json={"path": str(inside), "storage": "linked"})
+    assert r.status_code == 403 and r.json()["error"]["detail"] == {"suggested": None}
 
 
 # ── Segunda cámara ───────────────────────────────────────────────────────────────────────────

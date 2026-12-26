@@ -17,6 +17,7 @@ from ..domain import sharing
 from ..domain.matches import job_view
 from ..errors import NotFound
 from ..jobs import core
+from ..media import folders
 from .deps import Cfg, Conn
 
 router = APIRouter(tags=["sistema"])
@@ -51,6 +52,20 @@ def _worker(conn: sqlite3.Connection, cfg: Settings, lane: str, kinds: tuple[str
 @router.get("/storage")
 def storage(conn: Conn, cfg: Cfg) -> dict:
     return sharing.storage(conn, cfg)
+
+
+class ImportDirs(BaseModel):
+    paths: list[str]
+
+
+@router.get("/system/import-dirs")
+def import_dirs(cfg: Cfg) -> dict:
+    return folders.listing(cfg)
+
+
+@router.put("/system/import-dirs")
+def set_import_dirs(cfg: Cfg, body: ImportDirs) -> dict:
+    return folders.save(cfg, body.paths)
 
 
 @router.get("/meta/formats")

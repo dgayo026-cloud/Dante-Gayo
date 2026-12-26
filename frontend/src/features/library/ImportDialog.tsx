@@ -1,16 +1,18 @@
 import { FileVideo, FolderInput, Upload as UploadIcon, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import { keys, refresh, refreshMatch } from '@/api/queries'
 import type { Id, Match } from '@/api/types'
 import { t, tn } from '@/i18n'
-import { Button, ErrorBox, Field, Input, Modal, Notice, Segmented } from '@/ui'
+import { Button, ErrorBox, Field, Input, Modal, Notice, Segmented, toast } from '@/ui'
 import { fmtBytes, seasonOf } from './format'
 import { defaultFormat, draftPayload, emptyDraft, MatchFields, type MatchDraft } from './MatchFields'
+import { changeDirs } from './importDirs'
 import { suggestTitle } from './title'
-import { enqueueUploads } from './uploads'
+import { enqueueUploads, strange, type Missing } from './uploads'
 import { ACCEPT, isVideoFile, useFileDrop } from './useFileDrop'
+import './library.css'
 
 interface Picked { file: File; label: string }
 interface Props {
@@ -19,12 +21,14 @@ interface Props {
   initial: File[]
   /** Con partido, solo añade vídeo a ese partido. */
   match?: Pick<Match, 'id' | 'title'> | null
+  /** Vídeo que se trae de vuelta: si llega otro archivo, se avisa. */
+  missing?: Missing
   onClose: () => void
   onImported: (matchId: Id) => void
 }
 const byName = (a: Picked, b: Picked) => a.file.name.localeCompare(b.file.name, undefined, { numeric: true })
 
-export function ImportDialog({ projectId, initial, match, onClose, onImported }: Props) {
+export function ImportDialog({ projectId, initial, match, missing, onClose, onImported }: Props) {
   const [picked, setPicked] = useState<Picked[]>([])
   const [skipped, setSkipped] = useState<string[]>([])
   const [mode, setMode] = useState<'files' | 'path'>('files')
@@ -72,8 +76,11 @@ export function ImportDialog({ projectId, initial, match, onClose, onImported }:
       const names = draft.kind === 'match' ? { home_team_name: draft.home.trim() || undefined, away_team_name: draft.away.trim() || undefined } : {}
       if (!match) created = (await api.createMatch({ project_id: projectId, ...draftPayload(draft), ...names })).id
       const matchId = match?.id ?? created!
-      if (mode === 'files') enqueueUploads(matchId, picked)
-      else await api.importFromPath(matchId, { path: path.trim(), storage })
+      if (mode === 'files') enqueueUploads(matchId, picked, missing)
+      else {
+        const why = strange(await api.importFromPath(matchId, { path: path.trim(), storage }), missing)
+        if (why) toast(why, { tone: 'warn', ms: 12_000 })
+      }
       refreshMatch(matchId)
       refresh(['jobs'], ['teams'], ['tags'])
       onImported(matchId)
@@ -83,6 +90,14 @@ export function ImportDialog({ projectId, initial, match, onClose, onImported }:
       setError(e)
       setBusy(false)
     }
+  }
+
+  /** Carpeta que falta por permitir, si el servidor sabe cuál es. */
+  const blocked = error instanceof ApiError && error.code === 'ruta_no_permitida' ? (error.detail as { suggested?: string | null } | null)?.suggested : null
+  async function allow(dir: string) {
+    setBusy(true)
+    try { await changeDirs((own) => [...own, dir]) } catch (e) { setError(e); setBusy(false); return }
+    await submit()
   }
 
   return (
@@ -122,8 +137,9 @@ export function ImportDialog({ projectId, initial, match, onClose, onImported }:
         ) : (
           <div className="col">
             <Field label={t('biblioteca.ruta')} hint={t('biblioteca.ruta_ayuda')} error={showErrors && noVideo ? t('biblioteca.ruta_falta') : null}>
-              {(p) => <Input {...p} value={path} spellCheck={false} placeholder={t('biblioteca.ruta_ejemplo')} onChange={(e) => setPath(e.target.value)} />}
+              {(p) => <Input {...p} value={path} spellCheck={false} placeholder={t('biblioteca.ruta_ejemplo')} onChange={(e) => { setPath(e.target.value); setError(null) }} />}
             </Field>
+            {blocked && <div role="alert"><Notice tone="warn"><p className="lib-dir">{t('biblioteca.ruta_permitir', { carpeta: blocked })}</p><Button size="sm" busy={busy} onClick={() => void allow(blocked)}>{t('biblioteca.ruta_permitir_boton')}</Button></Notice></div>}
             <fieldset className="lib-radio">
               <legend className="sr-only">{t('biblioteca.ruta_que_hacer')}</legend>
               {(['copied', 'linked'] as const).map((v) => (
@@ -147,7 +163,7 @@ export function ImportDialog({ projectId, initial, match, onClose, onImported }:
             </details>
           </>
         )}
-        {error !== null && <ErrorBox error={error} />}
+        {error !== null && !blocked && <ErrorBox error={error} />}
         {mode === 'path' && storage === 'linked' && <Notice><FolderInput size={14} aria-hidden /> {t('biblioteca.ruta_linked_aviso')}</Notice>}
       </form>
     </Modal>

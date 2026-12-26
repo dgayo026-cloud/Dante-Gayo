@@ -11,7 +11,7 @@ import { ExportList } from '@/features/clips/ExportList'
 import { AspectField } from '@/features/clips/RenderSettings'
 import { follow, move, placeAfter } from '@/features/clips/reorder'
 import { SortableList } from '@/features/clips/SortableList'
-import { refreshClips, useExports } from '@/features/clips/useClips'
+import { editCollection, refreshClips, useExports } from '@/features/clips/useClips'
 import { itemOfClip } from '@/features/evidence/chain'
 import { ChainPlayer, type ChainHandle } from '@/features/evidence/ChainPlayer'
 import { fmtNumber, t, tn } from '@/i18n'
@@ -35,8 +35,8 @@ function Collection({ data }: { data: CollectionDetail }) {
   const go = useNavigate()
   const chain = useRef<ChainHandle>(null)
   const [index, setIndex] = useState(0)
-  const [name, setName] = useState(data.name)
-  const [description, setDescription] = useState(data.description)
+  // Mientras no se escriben, siguen a lo guardado: con el texto de hace un rato, salir del campo desharía lo cambiado en otra pestaña.
+  const [name, setName] = useState<string | null>(null), [description, setDescription] = useState<string | null>(null)
   const [confirm, setConfirm] = useState(false)
   /** Ajustes comunes a todo el montaje. null: cada clip sale como esté configurado. */
   const [same, setSame] = useState<ClipRender | null>(null)
@@ -50,19 +50,28 @@ function Collection({ data }: { data: CollectionDetail }) {
   /** Lo último que se sabe que hay guardado: sirve para notar que otra pestaña lo ha cambiado. */
   const stored = useRef(sign(items))
   useEffect(() => { if (!queryClient.isMutating({ mutationKey: saving })) stored.current = sign(items) })
-  // La API guarda la lista entera. Por eso cada cambio se aplica sobre lo que haya guardado en ese momento: con la lista de esta pestaña se borraría lo añadido en otra.
   const order = useAction(async ({ id, edit }: Change) => {
-    const now = (await api.collection(data.id)).items
-    if (!now.some((i) => i.id === id)) { toast(t('informes.coleccion_sin_clip'), { tone: 'warn', ms: 6000 }); return }
-    if (sign(now) !== stored.current) toast(t('informes.coleccion_cambiada'), { tone: 'warn', ms: 6000 })
-    stored.current = sign((await api.setCollectionItems(data.id, { items: edit(now).map((i) => ({ clip_id: i.clip.id, comment: i.comment })) })).items)
+    let elsewhere = false
+    const saved = await editCollection(data.id, (now) => {
+      elsewhere = sign(now) !== stored.current
+      return now.some((i) => i.id === id) ? edit(now).map((i) => ({ clip_id: i.clip.id, comment: i.comment })) : null
+    })
+    if (!saved) { toast(t('informes.coleccion_sin_clip'), { tone: 'warn', ms: 6000 }); return }
+    if (elsewhere) toast(t('informes.coleccion_cambiada'), { tone: 'info', ms: 6000 })
+    stored.current = sign(saved.items)
   }, {
     // El orden cambia al soltar, sin esperar al servidor; si falla, se recupera el que hay guardado. Varios cambios seguidos se guardan de uno en uno.
     mutationKey: saving, scope: { id: saving.join() },
     onMutate: async ({ edit }) => { await queryClient.cancelQueries({ queryKey: key }); queryClient.setQueryData<CollectionDetail>(key, (old) => old && { ...old, items: edit(old.items) }) },
     onSettled: () => { if (queryClient.isMutating({ mutationKey: saving }) === 1) refreshClips() },
   })
-  const save = useAction((b: { name?: string; description?: string }) => api.updateCollection(data.id, b), { onSuccess: refreshClips })
+  const save = useAction((b: { name?: string; description?: string }) => api.updateCollection(data.id, b), {
+    onSuccess: (now, b) => {
+      queryClient.setQueryData<CollectionDetail>(key, (old) => old && { ...old, name: now.name, description: now.description }); refreshClips()
+      if (b.name !== undefined) setName((x) => (x?.trim() === b.name ? null : x))
+      if (b.description !== undefined) setDescription((x) => (x === b.description ? null : x))
+    },
+  })
   const send = useAction(() => api.exportCollection(data.id, { render: same ?? {}, titles }), { onSuccess: () => { refreshClips(); toast(t('informes.exp_empezada')) } })
   const remove = useAction(() => api.deleteCollection(data.id), { onSuccess: () => { refreshClips(); void go('/clips') } })
   const set = (patch: ClipRender) => setSame((s) => ({ ...s, ...patch }))
@@ -72,9 +81,9 @@ function Collection({ data }: { data: CollectionDetail }) {
     <div className="page co">
       <header className="co-head">
         <Link className="small" to="/clips"><ArrowLeft size={14} aria-hidden /> {t('informes.colecciones')}</Link>
-        <div className="row"><Input className="co-name" aria-label={t('analisis.ev_coleccion_nombre')} value={name} maxLength={200} onChange={(e) => setName(e.target.value)} onBlur={() => { if (name.trim() && name !== data.name) save.mutate({ name: name.trim() }); else setName(data.name) }} />
+        <div className="row"><Input className="co-name" aria-label={t('analisis.ev_coleccion_nombre')} value={name ?? data.name} maxLength={200} onChange={(e) => setName(e.target.value)} onBlur={() => { if (name?.trim() && name.trim() !== data.name) save.mutate({ name: name.trim() }); else setName(null) }} />
           <Button variant="ghost" icon={<Trash2 size={16} />} aria-label={t('informes.borrar_coleccion')} title={t('informes.borrar_coleccion')} onClick={() => setConfirm(true)} /></div>
-        <Textarea rows={1} aria-label={t('informes.descripcion')} placeholder={t('informes.descripcion_ejemplo')} value={description} onChange={(e) => setDescription(e.target.value)} onBlur={() => { if (description !== data.description) save.mutate({ description }) }} />
+        <Textarea rows={1} aria-label={t('informes.descripcion')} placeholder={t('informes.descripcion_ejemplo')} value={description ?? data.description} onChange={(e) => setDescription(e.target.value)} onBlur={() => { if (description !== null && description !== data.description) save.mutate({ description }); else setDescription(null) }} />
       </header>
       {!items.length || !current ? <Empty title={t('informes.coleccion_vacia')}>{t('informes.coleccion_vacia_texto')}</Empty> : (
         <div className="co-body">

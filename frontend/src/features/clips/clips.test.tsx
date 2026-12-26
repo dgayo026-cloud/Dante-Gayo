@@ -1,14 +1,18 @@
+import { QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import type { MatchEvent } from '@/api/types'
+import { api } from '@/api/client'
+import { queryClient } from '@/api/queries'
+import type { ExportItem, Job, MatchEvent } from '@/api/types'
 import { TimeSource } from '@/features/player/timeSource'
 import { countMerged } from './CreateFromEvents'
 import { clampCenter, cropAt, cropWidth, followPath, removeKey, setKey, type CropKey } from './crop'
 import { CropOverlay } from './CropOverlay'
 import { trim } from './Margins'
 import { RenderSettings } from './RenderSettings'
+import { ExportList } from './ExportList'
 import { follow, move, placeAfter } from './reorder'
 import { SortableList } from './SortableList'
 
@@ -140,5 +144,27 @@ describe('clips de jugadas', () => {
     expect(trim(clip, 'start', -3, 60)).toEqual({ t_start: 0, t_end: 20 })
     expect(trim(clip, 'end', 90, 60)).toEqual({ t_start: 10, t_end: 60 })
     expect(trim(clip, 'end', 2, null)).toEqual({ t_start: 10, t_end: 10.5 })
+  })
+})
+
+describe('una exportación en marcha', () => {
+  const pending = { id: 'x', title: 'Mi clip', kind: 'clip', status: 'pending', job_id: 'j', params: {}, result: {}, size_bytes: null, stale: false, url: null, error: null } as unknown as ExportItem
+  const show = async (job: Partial<Job>) => {
+    vi.spyOn(api, 'job').mockResolvedValue({ id: 'j', match_id: null, kind: 'export_clip', progress: 0, message: 'En cola', cancel_requested: false, ...job } as Job)
+    const cancel = vi.spyOn(api, 'cancelJob').mockResolvedValue({} as never)
+    queryClient.clear()
+    render(<QueryClientProvider client={queryClient}><ExportList items={[pending]} /></QueryClientProvider>)
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar: Mi clip' }))
+    expect(cancel).toHaveBeenCalledWith('j')
+  }
+  it('si espera turno lo dice, sin una barra que no avanza, y se puede cancelar', async () => {
+    await show({ status: 'queued' })
+    expect(screen.getByText('Esperando a que acabe lo anterior')).toBeTruthy()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+  it('mientras se hace enseña el avance', async () => {
+    await show({ status: 'running', progress: 0.4, message: 'Montando' })
+    expect(screen.getByText('Montando')).toBeTruthy()
+    expect(screen.getByRole('progressbar')).toBeTruthy()
   })
 })

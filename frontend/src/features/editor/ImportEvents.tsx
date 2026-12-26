@@ -41,7 +41,7 @@ export function ImportEvents({ matchId, assetId, onClose }: { matchId: Id; asset
 }
 
 function Summary({ r }: { r: ImportResult }) {
-  const facts = [r.created && tn('editor.importar_nuevas', r.created), r.updated && tn('editor.importar_cambian', r.updated), r.skipped && tn('editor.importar_fuera', r.skipped)].filter(Boolean).join(' · ')
+  const facts = [r.created && tn('editor.importar_nuevas', r.created), r.updated && tn('editor.importar_cambian', r.updated), r.skipped && tn('editor.importar_iguales', r.skipped)].filter(Boolean).join(' · ')
   return (
     <div className="col" style={{ gap: 8 }} role="status">
       <p className="small"><strong>{facts || t('editor.importar_nada')}</strong></p>

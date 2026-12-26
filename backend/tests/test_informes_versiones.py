@@ -106,7 +106,7 @@ def test_un_dibujo_o_una_nota_no_dejan_el_informe_anticuado(client, conn, s, rep
     stale = lambda: client.get(f"/api/reports/{report['id']}").json()["stale"]  # noqa: E731
     with journal.change(conn, s.match["id"], "Dibujar") as ch:
         ch.insert("annotations", {"asset_id": s.asset["id"], "t_start": 600.0, "t_end": 603.0, "kind": "arrow", "geometry": {"points": [[0.1, 0.1], [0.2, 0.2]]}})
-    events.update(conn, s.e["r2"]["id"], {"notes": "Me perfilé bien."})
+    events.update(conn, s.e["r2"]["id"], {"notes": "Me perfilé bien."}, author="otra persona")      # queda apuntado quién la escribió
     assert db.get(conn, "matches", s.match["id"])["revision"] > report["source_revisions"][s.match["id"]] and stale() is False
     events.update(conn, s.e["r2"]["id"], {"outcome": "fail"})
     assert stale() is True

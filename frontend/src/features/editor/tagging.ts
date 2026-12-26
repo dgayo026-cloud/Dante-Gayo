@@ -1,7 +1,7 @@
 /**
  * Etiquetado rápido, sin interfaz: qué se crea al pulsar una tecla y qué se pregunta después.
  */
-import type { EventInput, EventTypeDef, Id, PresetDef, TaxonomyDef } from '@/api/types'
+import type { AttrDef, EventInput, EventTypeDef, Id, PresetDef, TaxonomyDef } from '@/api/types'
 import { t } from '@/i18n'
 
 export interface TimeRange { start: number; end: number }
@@ -18,6 +18,12 @@ export function eventDraft(type: EventTypeDef, ctx: DraftContext, preset?: Prese
   }
 }
 
+/** Lo que se mira y el vídeo no enseña. No es lo mismo que dejarlo sin contestar. */
+export const UNSEEN = 'unknown'
+/** Respuestas de una pregunta de sí o no. «No se ve» solo si el servidor la admite en ese dato. */
+export const yesNo = (def: Pick<AttrDef, 'unknown'>): { value: string | boolean; label: string }[] =>
+  [{ value: true, label: t('comun.si') }, { value: false, label: t('comun.no') }, ...(def.unknown ? [{ value: UNSEEN, label: t('comun.no_se_ve') }] : [])]
+
 export interface RefineStep { id: string; label: string; options: { value: string | boolean; label: string }[] }
 
 /** Preguntas que se contestan con una tecla: resultado y atributos cerrados. Texto y listas van en la ficha. */
@@ -28,7 +34,7 @@ export function refineSteps(tax: TaxonomyDef, type: EventTypeDef): RefineStep[] 
     const a = tax.attributes[id]
     if (!a || a.derivable) continue
     if (a.type === 'enum' && a.options?.length) steps.push({ id, label: a.label, options: a.options.map((o) => ({ value: o.id, label: o.label })) })
-    else if (a.type === 'bool') steps.push({ id, label: a.label, options: [{ value: true, label: t('comun.si') }, { value: false, label: t('comun.no') }] })
+    else if (a.type === 'bool') steps.push({ id, label: a.label, options: yesNo(a) })
   }
   return steps
 }

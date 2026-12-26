@@ -234,6 +234,13 @@ def test_comparar_partes_avisa_si_no_estan_igual_de_revisadas(ask, s):
     assert a["missing"] == [] and "Muestra pequeña en pérdidas" in text(a)
 
 
+def test_comparar_no_vuelve_a_leer_el_partido_por_cada_metrica(ask, monkeypatch, s):
+    real, whole = events.load, []
+    monkeypatch.setattr(events, "load", lambda conn, **kw: (whole.append(kw) if not kw.get("filters") else None, real(conn, **kw))[1])
+    a = ask("Compara la primera y la segunda parte")
+    assert len([x for x in a["statements"] if x["id"].startswith("compare:")]) >= 5 and len(whole) <= 2, "una vez para la pregunta y otra para las métricas"
+
+
 def test_cero_observado_no_es_lo_mismo_que_pendiente(ask, s):
     a = ask("regates en la primera parte")
     assert a["statements"] == [] and "No hay regates en la 1ª parte entre lo etiquetado" in text(a, "missing")
@@ -259,6 +266,72 @@ def test_nombres_dorsales_equipo_y_rival(ask, s):
     assert shown(ask("recuperaciones de mi equipo")) == ids(s, "rec1", "rec2")
     assert shown(ask("recuperaciones", player_id=s.mate["id"])) == ids(s, "rec1")         # sin nombrar a nadie, el elegido en pantalla
     assert shown(ask("las recuperaciones de Soler", player_id=s.mate["id"])) == ids(s, "rec2")
+
+
+def test_con_un_equipo_elegido_responde_ese_equipo(ask, conn, client, s):
+    """En Estadísticas se mira al rival: «nosotros» son ellos, y nada de la respuesta es del otro equipo."""
+    home, away = s.home["id"], s.away["id"]
+    events.create(conn, s.match["id"], {"type": "loss", "t": 2000.0, "team_id": away})
+    events.create(conn, s.match["id"], {"type": "pressing", "t": 2100.0, "team_id": away, "tags": ["presión alta"]})
+    assert {e["team_id"] for e in ask("Enséñame las pérdidas")["events"]} == {home, away}
+    for question, n in (("Enséñame las pérdidas", 1), ("¿Cuántas veces perdemos el balón?", 1), ("¿Cuántos tiros hicimos?", 1), ("¿Dónde se repite la presión?", 1)):
+        a = ask(question, team_id=away)
+        assert label(a, "Equipo") == s.away["name"] and label(a, "Jugador") is None, question
+        assert (len(a["events"]), {e["team_id"] for e in a["events"]}) == (n, {away}), question
+        assert [e["id"] for e in client.get("/api/events", params=a["filters"]).json()["events"]] == shown(a), question
+    assert {e["team_id"] for e in ask("¿Cuántas pérdidas tuvo el rival?", team_id=away)["events"]} == {home}, "el rival es el otro"
+    assert label(ask("¿Qué posesión tuvimos?", team_id=away), "Equipo") == s.away["name"]
+    assert "Rival Diez" in text(ask("Enséñame las acciones del 9", team_id=away)), "los dorsales son los de ese equipo"
+
+    # «Mis» es la persona si juega en el equipo elegido; si no, el equipo: la respuesta no puede salir del otro.
+    assert label(ask("Enséñame mis pérdidas", team_id=home), "Jugador") == "Pablo Soler"
+    assert shown(ask("Enséñame mis pérdidas", team_id=away)) == shown(ask("Enséñame las pérdidas", team_id=away))
+    # Con jugador manda el jugador, y un nombre dicho en la pregunta, también.
+    assert label(ask("Enséñame las pérdidas", team_id=away, player_id=s.me["id"]), "Jugador") == "Pablo Soler"
+    assert label(ask("Enséñame las recuperaciones de Nico", team_id=away), "Jugador") == "Nico Vega"
+
+    a = ask("¿Cuántos minutos son realmente visibles?", team_id=away)
+    assert "Pablo" not in text(a) + text(a, "missing") and "Elige uno" in text(a, "missing")
+    for question in assistant.SUGGESTIONS:
+        assert {e["team_id"] for e in ask(question, team_id=away)["events"]} <= {away}, question
+
+
+def test_los_equipos_se_pueden_llamar_por_su_nombre(ask, conn, make, s):
+    """Con un equipo elegido en pantalla, nombrar al otro es preguntar por el otro."""
+    home, away = s.home["id"], s.away["id"]
+    db.update(conn, "teams", home, {"name": "Rojos (sintético)"})
+    db.update(conn, "teams", away, {"name": "Blancos (sintético)"})
+    events.create(conn, s.match["id"], {"type": "shot", "t": 2000.0, "team_id": home, "outcome": "goal"})
+    for question in ("Tiros de Blancos (sintético)", "¿Cuántos tiros hicieron los blancos?", "Enséñame los tiros de los Blancos en la primera parte", "tiros que nos hizo Blancos", "tiros contra Rojos", "tiros en contra de los Rojos"):
+        for team in (None, home, away):
+            a = ask(question, team_id=team)
+            assert (shown(a), label(a, "Equipo")) == (ids(s, "shot"), "Blancos (sintético)"), (question, team)
+            assert "No sé filtrar" not in text(a), question
+    assert {e["team_id"] for e in ask("tiros de Rojos contra Blancos", team_id=away)["events"]} == {home}
+    assert {e["team_id"] for e in ask("tiros de Rojos y de Blancos", team_id=away)["events"]} == {home, away}
+    assert label(ask("mis pérdidas contra Blancos"), "Jugador") == "Pablo Soler"
+    assert "«contra Blancos (sintético)»" in text(ask("mis pérdidas contra Blancos", [s.match["id"], make.match(s.project_id).match["id"]]))
+    # Un nombre que ya significa algo no se toma por un equipo, y el de un jugador gana a la palabra suelta.
+    db.update(conn, "teams", away, {"name": "Rival"})
+    assert {e["team_id"] for e in ask("pérdidas del rival", team_id=away)["events"]} == {home}
+    db.update(conn, "teams", away, {"name": "CD Vega"})
+    assert shown(ask("tiros del CD Vega")) == ids(s, "shot") and shown(ask("recuperaciones de Vega")) == ids(s, "rec1")
+
+
+def test_reciben_a_nuestra_espalda(ask, conn, s):
+    received = events.create(conn, s.match["id"], {"type": "reception", "t": 2000.0, "player_id": s.rival["id"], "outcome": "success", "attrs": {"behind_defence": True}})
+    events.update(conn, s.e["r1"]["id"], {"attrs": {"behind_defence": True}})
+    for question in ("¿Cuántas veces reciben a nuestra espalda?", "Enséñame cuando el rival recibe a nuestras espaldas", "recepciones a la espalda de nuestra defensa"):
+        a = ask(question)
+        assert shown(a) == [received["id"]] and label(a, "A espaldas de la defensa") == "Sí" and label(a, "Equipo") == s.away["name"], question
+    assert shown(ask("¿Cuántas veces recibí a su espalda?")) == ids(s, "r1")
+
+
+def test_equipo_que_no_juega_los_partidos_elegidos(client, make, s):
+    other = make.team(s.project_id, "Otro")
+    for team, want in ((other["id"], (422, "equipo_no_valido")), ("tea_nada", (404, "no_encontrado"))):
+        r = client.post("/api/assistant/ask", json={"question": "Enséñame las pérdidas", "match_ids": [s.match["id"]], "team_id": team})
+        assert (r.status_code, r.json()["error"]["code"]) == want
 
 
 def test_cantidad_orden_y_minutos(ask, s):
@@ -379,6 +452,20 @@ def test_porcentajes_sin_metrica_propia(ask, variado):
     assert "0 %: 0 de 3 pases de Pablo Soler tienen dirección «Atrás»" in text(ask("qué porcentaje de mis pases van hacia atrás"))
     a = ask("porcentaje de acierto en mis pases hacia delante")                           # acierto en los que van adelante, no cuántos van
     assert "50 %: 1 de 2 pases de Pablo Soler con dirección «Adelante»" in text(a)
+
+
+def test_a_espaldas_de_la_defensa_no_es_de_espaldas(ask, conn, s):
+    for name, attrs in (("r1", {"behind_defence": True}), ("r2", {"behind_defence": True, "between_lines": True}), ("r3", {"behind_defence": False}), ("r4", {"behind_defence": "unknown"})):
+        events.update(conn, s.e[name]["id"], {"attrs": attrs})
+    metric = in_stats(conn, s, "receptions_behind_defence", "")
+    for question in ("¿Cuántas veces recibí a espaldas de la defensa?", "Enséñame mis recepciones a la espalda de los centrales", "¿Cuántas recepciones tuve por detrás de la defensa rival?"):
+        a = ask(question)
+        assert shown(a) == ids(s, "r1", "r2") == metric["event_ids"], question
+        assert (label(a, "A espaldas de la defensa"), label(a, "Orientación corporal"), label(a, "Jugador")) == ("Sí", None, "Pablo Soler"), question
+    gaps = next(x for x in a["missing"] if x["id"] == "missing:attr:behind_defence")
+    assert [r["id"] for r in gaps["refs"]] == ids(s, "r4", "r5"), "lo que no se ve se dice aparte: no es un no"
+    assert shown(ask("Enséñame mis recepciones de espaldas")) == ids(s, "r1", "r3", "r5")
+    assert shown(ask("¿Cuántas recepciones entre líneas tuve?")) == ids(s, "r2")
 
 
 def test_dice_que_jugadas_no_cuenta_datos(ask, variado):
@@ -523,6 +610,8 @@ def test_sin_partidos_ni_partes(client, conn, make):
     ("¿Cuántas veces me dieron el balón?", {"types": ["reception"], "subject": "me", "unused": []}),
     ("cuántas veces me robaron el balón", {"types": ["loss"], "subject": "me", "unused": []}),
     ("cuantos tiros hicimos", {"types": ["shot"], "subject": "own_team"}),
+    ("¿Cuántos pases he dado?", {"intent": "count", "types": ["pass"], "subject": "me", "unused": []}),
+    ("¿Cuántas faltas hemos hecho?", {"types": ["foul"], "subject": "own_team", "unused": []}),
     ("cuantas faltas hice", {"types": ["foul"], "subject": "me"}),
     ("¿Quién recuperó más balones?", {"types": ["recovery"], "subject": None}),
 ])

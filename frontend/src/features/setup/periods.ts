@@ -55,6 +55,13 @@ export function isProvisional(seg: Segment, nominal: number | null, asset: Video
   return asset && Math.abs(seg.t_end - usableEnd(asset)) < 0.05 ? 'video' : null
 }
 
+/** Fijar un borde. Si se corrige el inicio y el final lo puso la aplicación por la duración de la parte, el final va detrás: no se había marcado. */
+export function setEdge(seg: Segment, edge: 'start' | 'end', time: number, nominal: number | null, asset: VideoAsset | undefined, segments: Segment[]): { t_start: number; t_end: number } | null {
+  const limit = asset ? usableEnd(asset) : Infinity
+  if (edge === 'end' || !asset || time >= limit || isProvisional(seg, nominal, asset) !== 'nominal') return moveEdge(seg, edge, time, limit)
+  return { t_start: time, t_end: provisionalEnd(time, nominal, seg.period_start_s ?? 0, asset, segments.filter((s) => s.id !== seg.id)) }
+}
+
 /** Al añadir otro tramo de una parte, el reloj sigue donde iba si no se perdió juego entre medias. */
 export function continuedClock(previous: Segment | undefined, assetId: Id, start: number): number {
   if (!previous) return 0
@@ -62,15 +69,15 @@ export function continuedClock(previous: Segment | undefined, assetId: Id, start
   return previous.asset_id === assetId && start > previous.t_start ? from + start - previous.t_start : from + previous.t_end - previous.t_start
 }
 
-export type ClockEdit = { id: Id; patch: Pick<Segment, 't_start' | 't_end' | 'period_start_s'> }
+export type ClockEdit = Pick<Segment, 'id' | 't_start' | 't_end' | 'period_start_s'>
 /**
- * Ediciones para guardar un tramo cambiado y los que seguían su reloj, en el orden en que hay que mandarlas. Un tramo sigue
- * a otro si su reloj es justo el que le tocaría detrás de él: el que lleva un minuto escrito a mano no coincide y no se toca.
+ * Ediciones para guardar un tramo cambiado y los que seguían su reloj. Van juntas: a medias, el reloj iría hacia atrás.
+ * Un tramo sigue a otro si su reloj es justo el que le tocaría detrás de él: el que lleva un minuto escrito a mano no coincide y no se toca.
  */
-export function withFollowers(own: Segment[], id: Id, patch: Partial<ClockEdit['patch']>, nominal: number | null, assets: VideoAsset[]): ClockEdit[] {
+export function withFollowers(own: Segment[], id: Id, patch: Partial<Omit<ClockEdit, 'id'>>, nominal: number | null, assets: VideoAsset[]): ClockEdit[] {
   const seen = new Set([id]), out: ClockEdit[] = []
   const move = (before: Segment, after: Segment) => {
-    out.push({ id: before.id, patch: { t_start: after.t_start, t_end: after.t_end, period_start_s: after.period_start_s } })
+    out.push({ id: before.id, t_start: after.t_start, t_end: after.t_end, period_start_s: after.period_start_s })
     for (const next of own) {
       if (seen.has(next.id) || Math.abs(clockStart(next) - continuedClock(before, next.asset_id, next.t_start)) > 0.1) continue
       seen.add(next.id)
@@ -83,10 +90,8 @@ export function withFollowers(own: Segment[], id: Id, patch: Partial<ClockEdit['
   }
   const first = own.find((s) => s.id === id)
   if (!first) return []
-  const changed = { ...first, ...patch }
-  move(first, changed)
-  // Dentro de un vídeo el reloj no puede ir hacia atrás ni un momento: si crece, primero se apartan los de detrás.
-  return clockEnd(changed) > clockEnd(first) || clockStart(changed) > clockStart(first) ? out.reverse() : out
+  move(first, { ...first, ...patch })
+  return out
 }
 
 /** Dos archivos sin sincronizar que dicen contener el mismo minuto de la parte. Con dos cámaras sincronizadas es lo normal. */

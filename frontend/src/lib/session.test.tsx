@@ -8,7 +8,7 @@ beforeEach(() => sessionStorage.clear())
 const open = (url: string) => {
   const place: { now: ReturnType<typeof usePlace<'asunto'>> | null } = { now: null }
   const Page = () => { place.now = usePlace('revision.m', ['asunto']); return null }
-  const router = createMemoryRouter([{ path: '/r', element: <Page /> }], { initialEntries: [url] })
+  const router = createMemoryRouter([{ path: '/r', element: <Page /> }, { path: '/otra', element: null }], { initialEntries: [url] })
   const view = renderHook(() => null, { wrapper: () => <RouterProvider router={router} /> })
   return { place, router, close: view.unmount }
 }
@@ -32,4 +32,13 @@ it('quitarlo limpia los dos sitios', () => {
   expect(a.router.state.location.search).toBe('')
   a.close()
   expect(open('/r').place.now![0].asunto).toBeNull()
+})
+it('lo que acaba cuando ya se está en otra pantalla se recuerda sin traer de vuelta', async () => {
+  const a = open('/r')
+  const late = a.place.now![1]
+  await act(() => a.router.navigate('/otra'))
+  act(() => late({ asunto: 'x' }))
+  expect(a.router.state.location.pathname + a.router.state.location.search).toBe('/otra')
+  a.close()
+  expect(open('/r').place.now![0].asunto).toBe('x')
 })

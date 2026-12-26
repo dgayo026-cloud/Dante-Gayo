@@ -11,6 +11,7 @@ import { CreateFromEvents } from '@/features/clips/CreateFromEvents'
 import { ExportList } from '@/features/clips/ExportList'
 import { isVideo, refreshClips, useClipList, useExports } from '@/features/clips/useClips'
 import { EvidenceDrawer, type EvidenceRequest } from '@/features/evidence/EvidenceDrawer'
+import { byMatchOrder } from '@/features/player/matchClock'
 import { fmtNumber, t, tn } from '@/i18n'
 import { Button, cx, Empty, ErrorBox, Loading, Modal, Segmented } from '@/ui'
 import { useMatchContext } from './AppShell'
@@ -27,7 +28,7 @@ export function Component() {
   const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [evidence, setEvidence] = useState<EvidenceRequest | null>(null)
-  const list = useMemo(() => (clips.data ?? []).filter((c) => only === 'all' || c.favorite).toSorted((a, b) => a.asset_id.localeCompare(b.asset_id) || a.t_start - b.t_start), [clips.data, only])
+  const list = useMemo(() => (clips.data ?? []).filter((c) => only === 'all' || c.favorite).toSorted(byMatchOrder(match, (c) => c.t_start)), [clips.data, match, only])
   const open = list.find((c) => c.id === params.get('clip')) ?? null
   const show = (id: Id | null) => setParams((old) => { const p = new URLSearchParams(old); if (id) p.set('clip', id); else p.delete('clip'); return p }, { replace: true })
   const chosen = list.filter((c) => picked.has(c.id))

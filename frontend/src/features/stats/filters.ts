@@ -39,14 +39,15 @@ export function readFilters(p: URLSearchParams, match: SubjectMatch & Pick<Match
   }
 }
 
-export function toQuery(matchId: Id, f: Filters): MetricQuery {
+/** Lo elegido en pantalla, para la consulta y para el archivo que se descarga: las cifras tienen que ser las mismas. */
+export function scopeOf(f: Filters) {
   return {
-    match_ids: [matchId],
     ...(f.subject.kind === 'player' ? { player_id: f.subject.id } : f.subject.kind === 'team' ? { team_id: f.subject.id } : {}),
     ...(f.period && { period_ids: [f.period] }), ...(f.zone && { zone: f.zone }), ...(f.pressure && { pressure: f.pressure }),
     ...(f.phase && { phase: f.phase }), ...(f.score && { score_state: f.score }),
   }
 }
+export const toQuery = (matchId: Id, f: Filters): MetricQuery => ({ match_ids: [matchId], ...scopeOf(f) })
 
 export function useFilters(match: MatchDetail) {
   const [params, setParams] = useSearchParams()

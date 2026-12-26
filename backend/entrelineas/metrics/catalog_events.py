@@ -85,8 +85,8 @@ def count(id: str, area: str, name: str, definition: str, select: Test, families
           split: Callable[[Row], str | None] | None = None, labels: dict[str, str] | None = None, maybe: Test | None = None, asks: Asks | None = None, **card: Any) -> None:
     """Recuento de eventos, con desglose opcional. `maybe`: acciones que contarían si se supiera su resultado.
 
-    `asks`: la pregunta que hay que haber contestado en cada acción. Una sin contestar no es un «no»: rebaja el dato a parcial y, si son
-    todas, no hay dato, y las acciones que devuelve son las que faltan por contestar."""
+    `asks`: la pregunta que hay que haber contestado en cada acción. Una sin contestar no es un «no», y una en que «No se ve», tampoco:
+    rebajan el dato a parcial y, si son todas, no hay dato, y las acciones que devuelve son las que faltan por contestar."""
     def compute(s: Scope) -> Result:
         found = [e for e in s.mine if select(e, s.criteria)]
         rows = group(found, split, labels) if split and labels else []
@@ -94,11 +94,15 @@ def count(id: str, area: str, name: str, definition: str, select: Test, families
         out = Result(len(found), found, numerator=len(found), breakdown=rows, unknown=unknown)
         if asks:
             pool = [e for e in s.mine if asks.base(e, s.criteria)]
-            blank = [e for e in pool if e["attrs"].get(asks.key) in (None, "unknown")]
-            reach = gaps(asks.without, len(pool) - len(blank), len(pool), "Contéstalo en cada jugada.")
-            out.missing, out.doubt, out.unknown = reach["missing"], reach["doubt"], reach["unknown"] + (unknown or 0)
-            if out.missing:
-                out.events, out.n = blank, 0
+            blank, unseen = ([e for e in pool if e["attrs"].get(asks.key) == answer] for answer in (None, "unknown"))
+            lost = len(blank) + len(unseen)
+            text = " ".join(f"{what}: {len(x)} de {len(pool)}." for what, x in ((asks.without, blank), ("No se ve", unseen)) if x)
+            out.unknown = lost + (unknown or 0)
+            if lost and lost == len(pool):
+                out.missing = f"{text} Contéstalo en cada jugada." if blank else text
+                out.events, out.n = blank or unseen, 0
+            else:
+                out.doubt = text or None
         return out
 
     add(Metric(id, area, name, unit, definition, compute, needs=reviewed_self(*families), rate=True, select=select, pool=maybe or (asks.base if asks else select),
@@ -210,16 +214,16 @@ share("scan_pct", "participation", "Mira antes de recibir", "Recepciones en que 
       of_type("reception"), lambda e: e["attrs"]["scan"] == "yes", ("participation",), is_known=lambda e: e["attrs"].get("scan") in ("yes", "no"),
       split=lambda e: e["attrs"].get("scan"), labels={"yes": "Miró", "no": "No miró"}, numerator="Recepciones con mirada previa", denominator="Recepciones en que se ve",
       inputs=("«Miró por encima del hombro» marcado",), higher_is_better=True)
-share("turn_pct", "participation", "Gira al recibir", "Recepciones en que giró, entre las que tienen el giro marcado.",
-      of_type("reception"), lambda e: e["attrs"]["turned"] is True, ("participation",), is_known=lambda e: e["attrs"].get("turned") is not None,
-      split=lambda e: None if e["attrs"].get("turned") is None else str(e["attrs"]["turned"]), labels={"True": "Giró", "False": "No giró"},
-      numerator="Recepciones con giro", denominator="Recepciones con el giro marcado", inputs=("«Giró» marcado",))
+share("turn_pct", "participation", "Gira al recibir", "Recepciones en que giró, entre las que tienen contestado si giró. Las que marcaste «No se ve» van aparte.",
+      of_type("reception"), lambda e: e["attrs"]["turned"] is True, ("participation",), is_known=lambda e: isinstance(e["attrs"].get("turned"), bool),
+      split=lambda e: str(e["attrs"].get("turned")), labels={"True": "Giró", "False": "No giró"},
+      numerator="Recepciones con giro", denominator="Recepciones en que se sabe si giró", inputs=("«Giró» contestado",))
 count("carries", "participation", "Conducciones", "Conducciones etiquetadas.", of_type("carry"), ("participation",), unit="conducciones",
       split=lambda e: e["outcome"], labels={"success": "Logradas", "fail": "Falladas"})
 count("turns", "participation", "Giros", "Giros con balón etiquetados, con su resultado.", of_type("turn"), ("participation",), unit="giros",
       split=lambda e: e["outcome"], labels={"success": "Logrados", "fail": "Fallados"})
 count("supports", "participation", "Apoyos", "Apoyos sin balón etiquetados.", of_type("support"), ("participation",), unit="apoyos",
-      split=lambda e: "lines" if e["attrs"].get("between_lines") else "other", labels={"lines": "Entre líneas", "other": "Otros"})
+      split=lambda e: str(e["attrs"].get("between_lines")), labels={"True": "Entre líneas", "False": "Otros"})
 count("runs", "participation", "Desmarques", "Desmarques etiquetados.", of_type("run"), ("participation",), unit="desmarques",
       split=lambda e: e["attrs"].get("target"), labels={"feet": "Al pie", "space": "Al espacio"})
 count("losses", "participation", "Pérdidas", "Eventos Pérdida. Un pase fallado no suma aquí si no lo marcas también como pérdida.", of_type("loss"), ("participation",),
@@ -468,6 +472,9 @@ share("gk_distribution_pct", "goalkeeping", "Distribución completada %", "Distr
 count("receptions_between_lines", "advanced", "Recepciones entre líneas", "Recepciones que marcaste entre líneas. Solo a mano: hay que ver las dos líneas rivales.",
       lambda e, _: e["type"] == "reception" and e["attrs"].get("between_lines") is True, ("participation",), unit="recepciones", inputs=("«Entre líneas» marcado",), higher_is_better=True,
       asks=Asks(of_type("reception"), "between_lines", "Recepciones sin contestar «Entre líneas»"))
+count("receptions_behind_defence", "advanced", "Recepciones a espaldas de la defensa", "Recepciones que marcaste a espaldas de la defensa. Solo a mano: hay que ver la última línea rival.",
+      lambda e, _: e["type"] == "reception" and e["attrs"].get("behind_defence") is True, ("participation",), unit="recepciones", inputs=("«A espaldas de la defensa» marcado",), higher_is_better=True,
+      asks=Asks(of_type("reception"), "behind_defence", "Recepciones sin contestar «A espaldas de la defensa»"))
 flagged("carries_progressive", "advanced", "Conducciones progresivas", "Conducciones logradas que acercan el balón a la portería rival lo que fija el criterio de progresión.", of_type("carry"), "progressive", ("participation",),
         {"success": "Logradas", "fail": "Falladas"}, criteria=("progressive_own_third", "progressive_middle_third", "progressive_final_third", "progressive_min_fraction"))
 count("passes_target", "advanced", "Pases al pie y al espacio", "Pases según el destino marcado a mano.", lambda e, c: is_pass(e, c) and e["attrs"].get("target") in ("feet", "space"), ("pass",), unit="pases",

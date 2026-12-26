@@ -89,12 +89,13 @@ dialog.modal.wide { width: min(980px, calc(100vw - 24px)); } dialog.modal::backd
 .rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border-right: 1px solid var(--line); background: var(--panel); }
 .rail a { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 56px; padding: 8px 2px; border-radius: var(--r-md); text-decoration: none; color: var(--ink-2); font: 500 0.6875rem/1.1 var(--font-narrow); }
 .rail a:hover { background: var(--panel-2); color: var(--ink); } .rail a.active { color: var(--ink); background: var(--panel-3); } .rail a.active svg { color: var(--accent); } .rail .brand { margin-bottom: 8px; } .rail .end { margin-top: auto; }
-.main { overflow: auto; min-width: 0; } .page { max-width: 1280px; margin: 0 auto; padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-5); }
+/* Lo que se desplaza va con `position`: si no, los .sr-only de dentro estiran el documento y en el móvil se despega la barra de abajo. */
+.main { overflow: auto; min-width: 0; position: relative; } .page { max-width: 1280px; margin: 0 auto; padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-5); }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
 .match-bar { display: flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-4); min-height: 48px; border-bottom: 1px solid var(--line); background: var(--panel); overflow-x: auto; }
 .match-bar > strong { flex: 0 1 auto; max-width: 280px; } .match-bar nav { display: flex; gap: 2px; } .match-bar nav a { padding: 13px 10px 11px; font-size: var(--t-sm); font-weight: 500; text-decoration: none; color: var(--ink-2); border-bottom: 2px solid transparent; white-space: nowrap; }
 .match-bar nav a:hover { color: var(--ink); } .match-bar nav a.active { color: var(--ink); border-color: var(--accent); }
-.match-view { display: flex; flex-direction: column; height: 100%; min-height: 0; } .match-view > .content { flex: 1; min-height: 0; overflow: auto; }
+.match-view { display: flex; flex-direction: column; height: 100%; min-height: 0; } .match-view > .content { flex: 1; min-height: 0; overflow: auto; position: relative; }
 @media (max-width: 760px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; } .rail { flex-direction: row; order: 2; justify-content: space-around; padding: 4px; border-right: 0; border-top: 1px solid var(--line); overflow-x: auto; }
   .rail .brand, .rail .desktop-only { display: none; } .rail .end { margin-top: 0; } .page { padding: var(--sp-4); } .btn { min-height: 40px; } .btn.icon { width: 40px; }
@@ -105,4 +106,4 @@ dialog.modal.wide { width: min(980px, calc(100vw - 24px)); } dialog.modal::backd
 
 .spin { animation: spin 0.9s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
 .error-detail { display: block; margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.video-trouble { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); max-width: 520px; text-align: center; } .video-trouble .status { align-items: flex-start; text-align: left; }
+.video-trouble { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); max-width: 520px; text-align: center; } .video-trouble :is(.status, .job-row, dialog) { text-align: left; } .video-trouble .status { align-items: flex-start; }

@@ -19,7 +19,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .. import db
+from .. import db, journal
 from .detect import Grass
 
 # La claridad pesa menos que el tono: medio campo al sol y medio a la sombra no hacen dos equipos.
@@ -249,8 +249,9 @@ def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
         mapping |= _decide(_votes(said, teams, sides), declared, [g["cluster"] for g in teams], [t for t in sides.values() if t])
 
     with db.tx(conn):
-        for r in db.rows(conn, "SELECT id, color, team_id FROM tracks WHERE run_id=? AND cls='player' AND team_conf<1.0", (run_id,)):
-            team = mapping.get(r["color"]["cluster"])
-            if team != r["team_id"]:
-                conn.execute("UPDATE tracks SET team_id=? WHERE id=?", (team, r["id"]))
+        moved = [(team, r["id"]) for r in db.rows(conn, "SELECT id, color, team_id FROM tracks WHERE run_id=? AND cls='player' AND team_conf<1.0", (run_id,))
+                 if (team := mapping.get(r["color"]["cluster"])) != r["team_id"]]
+        if moved:       # la estructura del equipo y el rival más cercano salen de aquí: lo ya calculado deja de valer
+            conn.executemany("UPDATE tracks SET team_id=? WHERE id=?", moved)
+            journal.bump(conn, match["id"])
     return mapping

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { api } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import { keys, refresh } from '@/api/queries'
-import type { Clip, ExportItem, Id } from '@/api/types'
+import type { Clip, CollectionDetail, ExportItem, Id } from '@/api/types'
 import { FOLLOW_MARGIN_S, type CropKey } from './crop'
 import type { Followable } from './RenderSettings'
 
@@ -13,6 +13,20 @@ export function useExports(filters: Parameters<typeof api.exports>[0], enabled =
 }
 /** Lo que cambia al tocar un clip: sus listas, las colecciones que lo usan, las exportaciones y los ejemplos de cada ficha. */
 export const refreshClips = () => refresh(['clips'], ['collections'], ['collection'], ['exports'], ['evidence'], ['objectives'], ['match'])
+
+/**
+ * Cambia los clips de una colección. La API guarda la lista entera: por eso `edit` parte de lo que haya guardado en ese momento, y
+ * si otra pestaña escribe entre la lectura y la escritura se aplica otra vez sobre lo suyo. Devuelve null si `edit` no cambia nada.
+ */
+export async function editCollection(id: Id, edit: (items: CollectionDetail['items']) => { clip_id: Id; comment?: string }[] | null): Promise<CollectionDetail | null> {
+  for (let left = 4; ; left--) {
+    const now = await api.collection(id), items = edit(now.items)
+    if (!items) return null
+    try { return await api.setCollectionItems(id, { items, expected_updated_at: now.updated_at }) } catch (e) {
+      if (!left || !(e instanceof ApiError && e.code === 'coleccion_cambiada')) throw e
+    }
+  }
+}
 
 /** A quién se puede seguir en un clip y durante qué parte se sabe dónde está. Cuenta lo visto de verdad, no lo interpolado. */
 export function useFollowable(clip: Pick<Clip, 'asset_id' | 't_start' | 't_end'> | null, known: { id: Id; name: string }[]): Followable[] {

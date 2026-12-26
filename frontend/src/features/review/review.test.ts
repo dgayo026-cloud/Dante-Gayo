@@ -15,6 +15,11 @@ it('primero lo que más pesa y más dudas tiene; a igualdad, por orden de partid
   expect(queueOf(m, [goal, pass, loss, twin], 'time', '').map((i) => i.id)).toEqual(['pase', 'repe', 'perdida', 'gol'])
   expect(queueOf(m, [goal, twin], 'priority', 'duplicate').map((i) => i.id)).toEqual(['repe'])
 })
+it('un peso alto nunca queda detrás de uno medio, por muchas dudas que tenga', () => {
+  const sure = item('alto', 0.7, 0, 900), unsure = item('medio', 0.6, 1, 100)
+  expect(priority(sure)).toBeLessThan(priority(unsure))
+  expect(queueOf(m, [unsure, sure], 'priority', '').map((i) => i.id)).toEqual(['alto', 'medio'])
+})
 it('al responder se pasa al siguiente, y desde el último al anterior', () => {
   const q = [goal, pass, loss]
   expect([nextAfter(q, 'gol'), nextAfter(q, 'perdida'), nextAfter([goal], 'gol')]).toEqual(['pase', 'pase', null])

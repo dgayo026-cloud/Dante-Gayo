@@ -61,7 +61,7 @@ class Lab:
                    for k in range(2 * clip.n)] if clip else []
         t0 = time.perf_counter()
         asset = register_asset(self.conn, self.settings, m["id"], path or clip.path, filename="caso.mp4", storage="linked", origin="synthetic")
-        self.run("media")
+        self.run()
         asset = db.get(self.conn, "video_assets", asset["id"])
         if clip:
             p = db.insert(self.conn, "periods", {"match_id": m["id"], "kind": "H1", "name": "1ª parte", "ord": 1, "nominal_s": clip.scenario.duration,
@@ -70,7 +70,7 @@ class Lab:
                                               "t_end": asset["duration_s"], "period_start_s": 0})
         return {"match": m, "asset": asset, "teams": teams, "players": players, "import_s": time.perf_counter() - t0}
 
-    def run(self, lane: str) -> list[dict]:
+    def run(self, lane: str | None = None) -> list[dict]:
         rows = core.run_pending(self.conn, self.settings, lane)
         for r in rows:
             if r["status"] != "done":

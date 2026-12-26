@@ -20,7 +20,7 @@ from ..config import Settings
 from ..domain.matches import job_view
 from ..errors import AppError, NotFound
 from ..jobs import core
-from ..media import service, stills
+from ..media import folders, service, stills
 from .deps import Cfg, Conn
 
 router = APIRouter()
@@ -98,24 +98,8 @@ class FromPath(BaseModel):
 
 @router.post("/matches/{match_id}/assets/from-path", status_code=201)
 def import_from_path(match_id: str, body: FromPath, conn: Conn, cfg: Cfg) -> dict:
-    path = _allowed(cfg, body.path)
+    path = folders.allowed(cfg, body.path)
     return service.asset_view(service.register_asset(conn, cfg, match_id, path, filename=path.name, storage=body.storage, label=body.label))
-
-
-def _allowed(cfg: Settings, text: str) -> Path:
-    """Ruta real, siguiendo enlaces simbólicos, y solo si acaba dentro de una carpeta de importación."""
-    roots = [d.resolve() for d in cfg.import_dirs]
-    missing = AppError("ruta_no_encontrada", "No hay ningún archivo de vídeo en esa ruta. Revisa el nombre y la extensión.", status=404)
-    try:
-        real = Path(text.strip().strip("\"'")).expanduser().resolve()
-    except (RuntimeError, ValueError, OSError) as exc:      # «~alguien» que no existe, un byte nulo, un nombre demasiado largo
-        raise missing from exc
-    if not any(real.is_relative_to(r) for r in roots):
-        raise AppError("ruta_no_permitida", "Solo se puede importar desde las carpetas permitidas: " + (", ".join(str(r) for r in roots) or "ninguna")
-                       + ". Mueve ahí el vídeo, súbelo, o añade tu carpeta en ENTRELINEAS_CARPETAS_IMPORTACION.", status=403)
-    if not real.is_file():
-        raise missing
-    return real
 
 
 # ── Datos y edición ──────────────────────────────────────────────────────────────────────────
@@ -211,6 +195,8 @@ def play(asset_id: str, conn: Conn, cfg: Cfg) -> FileResponse:
     source = service.asset_view(row)["play_source"]
     if source is None:
         raise AppError("sin_reproduccion", "Este vídeo todavía no se puede reproducir: su copia no está lista.", status=409)
+    if source == "proxy" and not cfg.resolve(row["proxy"]["path"]).is_file():
+        service.find_original(cfg, row)     # sin el original tampoco se puede rehacer la copia: que lo diga, en vez de mandar a prepararla
     path = _derived(cfg, row["proxy"]["path"]) if source == "proxy" else service.original_path(cfg, row)
     # Chrome no anuncia que entiende `video/quicktime`, pero un MOV con H.264 lo abre como MP4.
     return FileResponse(path, media_type="video/mp4", headers=CACHE)

@@ -13,7 +13,7 @@ from typing import Any
 from .. import db
 from ..clocks import Timeline
 from ..domain import events as event_store
-from ..errors import AppError, NotFound
+from ..errors import AppError, Conflict, NotFound
 from ..intervals import EPS
 from ..metrics import criteria
 from . import exports
@@ -209,15 +209,21 @@ def collection(conn: sqlite3.Connection, collection_id: str) -> dict[str, Any]:
             "items": [{"id": r["id"], "ord": r["ord"], "comment": r["comment"], "clip": clips[r["clip_id"]]} for r in rows]}
 
 
-def set_items(conn: sqlite3.Connection, collection_id: str, wanted: list[tuple[str, str | None]]) -> None:
-    """Deja la colección con esos clips y en ese orden. Sin comentario nuevo se conserva el que hubiera."""
-    row = db.get(conn, "collections", collection_id)
-    wanted = list(dict(wanted).items())
-    known = {r["id"] for r in db.rows(conn, "SELECT c.id FROM clips c JOIN matches m ON m.id=c.match_id WHERE m.project_id=? AND c.id IN (SELECT value FROM json_each(?))",
-                                      (row["project_id"], [c for c, _ in wanted]))}
-    if missing := [c for c, _ in wanted if c not in known]:
-        raise AppError("clip_desconocido", "Alguno de los clips elegidos ya no existe o es de otro proyecto.", missing)
+def set_items(conn: sqlite3.Connection, collection_id: str, wanted: list[tuple[str, str | None]], expected: str | None = None) -> None:
+    """Deja la colección con esos clips y en ese orden. Sin comentario nuevo se conserva el que hubiera.
+
+    La lista llega entera, así que guardarla borra lo que otra ventana haya añadido entre medias. Con `expected`, el
+    `updated_at` que tenía al leerla, solo se guarda si nadie la ha cambiado."""
     with db.tx(conn):
+        row = db.get(conn, "collections", collection_id)
+        if expected and row["updated_at"] != expected:
+            raise Conflict("coleccion_cambiada", "Esta colección se ha cambiado en otra ventana y no se ha guardado nada. Vuelve a abrirla y repite el cambio.",
+                           {"updated_at": row["updated_at"]})
+        wanted = list(dict(wanted).items())
+        known = {r["id"] for r in db.rows(conn, "SELECT c.id FROM clips c JOIN matches m ON m.id=c.match_id WHERE m.project_id=? AND c.id IN (SELECT value FROM json_each(?))",
+                                          (row["project_id"], [c for c, _ in wanted]))}
+        if missing := [c for c, _ in wanted if c not in known]:
+            raise AppError("clip_desconocido", "Alguno de los clips elegidos ya no existe o es de otro proyecto.", missing)
         before = {r["clip_id"]: r for r in items(conn, collection_id)}
         for clip_id, old in before.items():
             if clip_id not in known:

@@ -1,9 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/client'
 import { refresh, useAction } from '@/api/queries'
+import type { Id } from '@/api/types'
+import { JobRow } from '@/features/jobs/JobRow'
+import { isActive, relevantJobs, useJobs } from '@/features/jobs/useJobs'
 import { fmtBytes } from '@/features/library/format'
 import { fmtNumber, t } from '@/i18n'
 import { Button, Check, ErrorBox, Field, Loading, Notice, Select, Status, toast } from '@/ui'
@@ -79,14 +82,24 @@ export function BackupsSection() {
   const q = useQuery({ queryKey: ['backups'], queryFn: api.backups })
   const storage = useQuery({ queryKey: ['storage'], queryFn: api.storage })
   const [video, setVideo] = useState(false)
-  const create = useAction(() => api.createBackup(video), { onSuccess: () => { refresh(['backups']); toast(t('biblioteca.copia_hecha')) } })
+  // La copia se hace en segundo plano: se puede salir de aquí y, al volver, sigue contando por dónde va.
+  const jobs = useJobs().data?.filter((j) => j.kind === 'backup') ?? [], job = relevantJobs(jobs)[0], running = !!job && isActive(job)
+  const making = useRef<Id | null>(null)
+  const create = useAction(() => api.startBackup(video), { onSuccess: (j) => { making.current = j.id; refresh(['jobs']) } })
+  useEffect(() => {
+    if (running) making.current = job.id
+    else if (making.current && jobs.find((j) => j.id === making.current)?.status === 'done') { making.current = null; refresh(['backups'], ['storage']); toast(t('biblioteca.copia_hecha')) }
+  })
   const extra = storage.data ? storage.data.originals_bytes + storage.data.derived_bytes + storage.data.exports_bytes : null
   return (
     <div className="col">
       <p className="muted small">{t('biblioteca.copias_texto')}</p>
-      <Check label={extra === null ? t('biblioteca.copia_con_video') : t('biblioteca.copia_con_video_tamano', { tamano: fmtBytes(extra) })} checked={video} onChange={(e) => setVideo(e.target.checked)} />
-      <p className="xs muted">{t(video ? 'biblioteca.copia_video_si' : 'biblioteca.copia_video_no')}</p>
-      <div><Button variant="primary" busy={create.isPending} onClick={() => create.mutate()}>{t(create.isPending ? 'biblioteca.copia_haciendo' : 'biblioteca.copia_crear')}</Button></div>
+      {running ? <><JobRow job={job} /><p className="xs muted">{t('biblioteca.copia_mientras')}</p></> : <>
+        <Check label={extra === null ? t('biblioteca.copia_con_video') : t('biblioteca.copia_con_video_tamano', { tamano: fmtBytes(extra) })} checked={video} onChange={(e) => setVideo(e.target.checked)} />
+        <p className="xs muted">{t(video ? 'biblioteca.copia_video_si' : 'biblioteca.copia_video_no')}</p>
+        <div><Button variant="primary" busy={create.isPending} onClick={() => create.mutate()}>{t('biblioteca.copia_crear')}</Button></div>
+        {job && <JobRow job={job} />}
+      </>}
       {q.isPending ? <Loading height={80} /> : q.isError ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : q.data.length === 0 ? <p className="muted">{t('biblioteca.copias_vacio')}</p> : (
         <div className="lib-table"><table className="table">
           <thead><tr><th>{t('biblioteca.copia')}</th><th>{t('biblioteca.copia_contiene')}</th><th className="right">{t('biblioteca.modelo_tamano')}</th><th><span className="sr-only">{t('biblioteca.col_acciones')}</span></th></tr></thead>

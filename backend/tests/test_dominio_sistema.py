@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from entrelineas import db
+from entrelineas.jobs import core
 
 OLD = "2020-01-01T00:00:00.000Z"
 
@@ -16,14 +17,15 @@ def test_salud_de_los_procesos(client, conn, make):
         return {w["lane"]: (w["alive"], w["busy"]) for w in r["workers"]}
 
     mid = make.match().match["id"]
-    assert workers() == {"media": (True, False), "analysis": (True, False)}
+    idle = dict.fromkeys(core.LANES, (True, False))
+    assert workers() == idle
     job = db.insert(conn, "jobs", {"kind": "tracking", "match_id": mid, "status": "queued"})["id"]
     assert workers()["analysis"] == (True, False), "recién encolado: aún no ha dado tiempo"
     conn.execute("UPDATE jobs SET updated_at=? WHERE id=?", (OLD, job))
-    assert workers() == {"media": (True, False), "analysis": (False, False)}, "nadie lo recoge: el proceso está parado"
+    assert workers() == idle | {"analysis": (False, False)}, "nadie lo recoge: el proceso está parado"
     first = db.insert(conn, "jobs", {"kind": "ingest", "match_id": mid, "status": "running", "heartbeat_at": time.time()})["id"]
     conn.execute("UPDATE jobs SET depends_on=? WHERE id=?", (first, job))
-    assert workers() == {"media": (True, True), "analysis": (True, False)}, "esperar a otro trabajo no es estar parado"
+    assert workers() == idle | {"media": (True, True)}, "esperar a otro trabajo no es estar parado"
     db.update(conn, "jobs", first, {"heartbeat_at": time.time() - 600})
     assert workers()["media"][1] is False
 

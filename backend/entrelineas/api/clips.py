@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from .. import db
 from ..errors import AppError
 from ..media import clip_store, exports
-from .deps import Cfg, Conn
+from .deps import Cfg, Conn, Read
 
 router = APIRouter()
 
@@ -66,7 +66,7 @@ class ClipPatch(ClipFields):
 
 
 @router.get("/clips")
-def list_clips(conn: Conn, match_id: str | None = None, project_id: str | None = None, favorite: bool | None = None, player_id: str | None = None,
+def list_clips(conn: Read, match_id: str | None = None, project_id: str | None = None, favorite: bool | None = None, player_id: str | None = None,
                event_id: str | None = None, ids: Annotated[list[str] | None, Query()] = None) -> list[dict]:
     return clip_store.views(conn, clip_store.find(conn, ids=ids, match_id=match_id, project_id=project_id, favorite=favorite, player_id=player_id, event_id=event_id))
 
@@ -143,6 +143,7 @@ class CollectionItem(BaseModel):
 
 class CollectionItems(BaseModel):
     items: list[CollectionItem] = Field(max_length=2000)
+    expected_updated_at: str | None = None
 
 
 def _named(body: CollectionPatch) -> dict:
@@ -153,13 +154,13 @@ def _named(body: CollectionPatch) -> dict:
 
 
 @router.get("/collections")
-def list_collections(project_id: str, conn: Conn) -> list[dict]:
+def list_collections(project_id: str, conn: Read) -> list[dict]:
     db.get(conn, "projects", project_id)
     return clip_store.collections(conn, project_id=project_id)
 
 
 @router.get("/collections/{collection_id}")
-def get_collection(collection_id: str, conn: Conn) -> dict:
+def get_collection(collection_id: str, conn: Read) -> dict:
     return clip_store.collection(conn, collection_id)
 
 
@@ -188,7 +189,7 @@ def delete_collection(collection_id: str, conn: Conn) -> None:
 
 @router.put("/collections/{collection_id}/items")
 def set_collection_items(collection_id: str, body: CollectionItems, conn: Conn) -> dict:
-    clip_store.set_items(conn, collection_id, [(i.clip_id, i.comment) for i in body.items])
+    clip_store.set_items(conn, collection_id, [(i.clip_id, i.comment) for i in body.items], body.expected_updated_at)
     return clip_store.collection(conn, collection_id)
 
 
@@ -208,7 +209,7 @@ def export_collection(collection_id: str, body: ExportCollection, conn: Conn, cf
 
 
 @router.get("/exports")
-def list_exports(conn: Conn, match_id: str | None = None, project_id: str | None = None) -> list[dict]:
+def list_exports(conn: Read, match_id: str | None = None, project_id: str | None = None) -> list[dict]:
     if not match_id and not project_id:
         raise AppError("falta_filtro", "Indica de qué partido o de qué proyecto quieres las exportaciones.")
     # Un montaje de varios partidos no tiene match_id, pero también es de cada uno de ellos.
@@ -218,7 +219,7 @@ def list_exports(conn: Conn, match_id: str | None = None, project_id: str | None
 
 
 @router.get("/exports/{export_id}")
-def get_export(export_id: str, conn: Conn) -> dict:
+def get_export(export_id: str, conn: Read) -> dict:
     return exports.views(conn, [db.get(conn, "exports", export_id)])[0]
 
 

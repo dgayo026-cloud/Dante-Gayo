@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { api } from '@/api/client'
 import { keys, refresh, useAction } from '@/api/queries'
 import type { Clip } from '@/api/types'
+import { byMatchOrder } from '@/features/player/matchClock'
 import { fmtNumber, t } from '@/i18n'
 import { Button, Empty, ErrorBox, Loading, Status, toast } from '@/ui'
 import { useEditor } from './context'
@@ -22,7 +23,7 @@ export function ClipsPanel({ onPlay, onCreate }: { onPlay: (c: Clip) => void; on
       {q.isPending && <Loading />}
       {q.isError && <ErrorBox error={q.error} onRetry={() => void q.refetch()} />}
       {q.data?.length === 0 && <Empty title={t('editor.clips_vacio')}>{t('editor.clips_vacio_ayuda')}</Empty>}
-      <ul className="ed-plain">{q.data?.toSorted((a, b) => a.asset_id.localeCompare(b.asset_id) || a.t_start - b.t_start).map((c) => {
+      <ul className="ed-plain">{q.data?.toSorted(byMatchOrder(match, (c) => c.t_start)).map((c) => {
         const file = c.exports.find((e) => e.status === 'done' && e.url), pending = c.exports.some((e) => e.status === 'pending')
         return (
           <li key={c.id} className="ed-clip">

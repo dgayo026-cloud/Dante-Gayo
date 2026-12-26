@@ -14,6 +14,8 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
+
 from . import db, intervals
 from .intervals import EPS, Interval
 
@@ -128,6 +130,19 @@ class Timeline:
         blocked = intervals.contains(self.blocked.get(asset_id, []), t)
         return Located(pid, self.period_by_id[pid]["name"], ps, self.match_seconds(pid, ps),
                        self.clock_label(pid, ps), seg["id"], in_replay, not blocked)
+
+    def period_clock(self, asset_id: str, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """`locate` para muchos instantes a la vez: parte y reloj de periodo. '' y NaN fuera de juego o donde no se observa."""
+        period, clock = np.full(len(t), "", dtype=object), np.full(len(t), np.nan)
+        ref_asset, ref_t = self.to_reference(asset_id, t)
+        for target, local in dict([(ref_asset, ref_t), (asset_id, t)]).items():     # lo marcado en su propio vídeo manda: va al final
+            for s in self.play:
+                if s["asset_id"] == target:
+                    here = (local >= s["t_start"] - EPS) & (local <= s["t_end"] + EPS)
+                    period[here], clock[here] = s["period_id"], (s["period_start_s"] or 0.0) + local[here] - s["t_start"]
+        hidden = intervals.mask(self.blocked.get(asset_id, []), t)
+        period[hidden], clock[hidden] = "", np.nan
+        return period, clock
 
     def to_video(self, period_id: str, period_s: float) -> tuple[str, float] | None:
         """Primer vídeo que contiene ese instante de periodo, o None si no se grabó."""

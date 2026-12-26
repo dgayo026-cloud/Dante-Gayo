@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ArrowRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '@/api/client'
 import { keys, refresh, useFormats } from '@/api/queries'
@@ -21,6 +21,8 @@ export function TeamsStep() {
     const id = side === 'home' ? match.home_team_id : side === 'away' ? match.away_team_id : null
     if (id) await api.updateTeam(id, { is_own: true })
   }, refreshTeams)
+  // Los dos a la vez: de uno en uno, el servidor vería un equipo jugando contra sí mismo. Cada uno conserva sus jugadas y sus jugadores.
+  const swap = useMatchAction(() => api.updateMatch(match.id, { home_team_id: match.away_team_id, away_team_id: match.home_team_id }))
   const names = { home: match.home_team_name || t('biblioteca.campo_home'), away: match.away_team_name || t('biblioteca.campo_away') }
 
   return (
@@ -28,6 +30,9 @@ export function TeamsStep() {
       <p className="muted small">{t(match.kind === 'match' ? 'biblioteca.equipos_intro' : 'biblioteca.equipos_intro_libre')}</p>
       <TeamSide side="home" teams={teams.data ?? []} onSaved={refreshTeams} />
       <TeamSide side="away" teams={teams.data ?? []} onSaved={refreshTeams} />
+      {match.home_team_id && match.away_team_id && (
+        <div className="row"><Button size="sm" icon={<ArrowLeftRight size={14} />} busy={swap.isPending} onClick={() => swap.mutate()}>{t('biblioteca.equipos_intercambiar')}</Button><span className="small muted">{t('biblioteca.equipos_intercambiar_texto')}</span></div>
+      )}
       <div className="field">
         <span className="label">{t('biblioteca.equipos_cual')}</span>
         <Segmented label={t('biblioteca.equipos_cual')} value={match.own_side ?? 'none'} onChange={(v) => setOwn.mutate(v)}

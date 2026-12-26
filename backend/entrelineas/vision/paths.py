@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterable
-from typing import Any
+from functools import cached_property
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -23,11 +24,45 @@ from ..intervals import EPS, Interval
 from ..metrics.criteria import for_project
 from . import samples as smp
 
+if TYPE_CHECKING:
+    from .calibration import FieldMap
+
 PEOPLE = ("person", "player", "goalkeeper")
 MIN_GAP_S = 0.2                 # por debajo es la junta entre dos tramos, no una pérdida
 FEET_LIMIT = 0.995              # una caja que toca el borde inferior tiene los pies fuera de cuadro
 FIELD_MARGIN_M = 5.0            # más lejos de la línea que esto es un error de proyección, no un jugador
 SAME_BOX_IOU = 0.5
+
+
+class Ground:
+    """Calibraciones, reloj y equipos de un partido, leídos una sola vez. Cada calibración trae el movimiento de la cámara de una parte
+    entera: quien pide muchas ventanas seguidas (cada recepción, cada minuto) crea uno y lo pasa, en vez de descomprimirlo cada vez."""
+
+    def __init__(self, conn: sqlite3.Connection, match_id: str):
+        self.conn, self.match_id = conn, match_id
+        self._fields: dict[str, FieldMap] = {}
+        self._spans: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
+    def field(self, asset_id: str) -> FieldMap:
+        from .calibration import FieldMap
+        if asset_id not in self._fields:
+            self._fields[asset_id] = FieldMap.load(self.conn, asset_id)
+        return self._fields[asset_id]
+
+    def spans(self, asset_id: str, player_id: str) -> list[dict[str, Any]]:
+        """Asociaciones confirmadas del jugador en ese vídeo, repartidas sin solapes. No se modifican."""
+        if (asset_id, player_id) not in self._spans:
+            self._spans[asset_id, player_id] = spans_of(links_of(self.conn, asset_id, player_id))
+        return self._spans[asset_id, player_id]
+
+    @cached_property
+    def timeline(self) -> Timeline:
+        return Timeline.load(self.conn, self.match_id)
+
+    @cached_property
+    def teams(self) -> dict[str, str]:
+        return player_teams(self.conn, self.match_id)
+
 
 def limits(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
     """Umbrales vigentes en el proyecto del partido, los de visión entre ellos."""
@@ -94,14 +129,14 @@ def _runs(t: np.ndarray, link_ok: np.ndarray) -> list[Interval]:
 # ── Ruta en el vídeo ─────────────────────────────────────────────────────────────────────────
 
 
-def player_paths(conn: sqlite3.Connection, match_id: str, player_id: str, asset_id: str | None = None) -> list[dict[str, Any]]:
+def player_paths(conn: sqlite3.Connection, match_id: str, player_id: str, asset_id: str | None = None, ground: Ground | None = None) -> list[dict[str, Any]]:
     """PlayerPath por vídeo en el que hay asociaciones. Añade `samples` y los intervalos `visible`, `reliable` y `calibrated`."""
-    from .calibration import FieldMap
-    timeline = Timeline.load(conn, match_id)
+    ground = ground or Ground(conn, match_id)
+    timeline = ground.timeline
     gap = limits(conn, match_id)["track_max_gap_s"]
     out = []
     for aid in [asset_id] if asset_id else list(timeline.assets):
-        confirmed = spans_of(links_of(conn, aid, player_id))
+        confirmed = ground.spans(aid, player_id)
         proposed = spans_of(links_of(conn, aid, player_id, ("proposed",)))
         covered = [(s["t_start"], s["t_end"]) for s in confirmed]
         proposed = [{**p, "t_start": a, "t_end": b} for p in proposed for a, b in intervals.subtract([(p["t_start"], p["t_end"])], covered) if b - a > MIN_GAP_S]
@@ -118,7 +153,7 @@ def player_paths(conn: sqlite3.Connection, match_id: str, player_id: str, asset_
             reliable += _runs(part["t"], near & good[:-1] & good[1:])
         blocked = timeline.blocked.get(aid, [])
         visible, reliable = intervals.subtract(visible, blocked), intervals.subtract(reliable, blocked)
-        calibrated = intervals.intersect(reliable, FieldMap.load(conn, aid).intervals())
+        calibrated = intervals.intersect(reliable, ground.field(aid).intervals())
         keys = ("track_id", "t_start", "t_end", "status")
         out.append({
             "player_id": player_id, "asset_id": aid,
@@ -353,18 +388,16 @@ def inside(xy: np.ndarray, length: float, width: float) -> np.ndarray:
 
 
 def positions(conn: sqlite3.Connection, match_id: str, asset_id: str, t_from: float, t_to: float,
-              player_id: str | None = None, hz: float | None = None) -> list[dict[str, Any]]:
+              player_id: str | None = None, hz: float | None = None, ground: Ground | None = None) -> list[dict[str, Any]]:
     """FieldPosition de los jugadores en [t_from, t_to), solo donde hay calibración válida y se ven los pies."""
-    from .calibration import FieldMap
-    field = FieldMap.load(conn, asset_id)
+    ground = ground or Ground(conn, match_id)
+    field = ground.field(asset_id)
     if not field:
         return []
-    timeline = Timeline.load(conn, match_id)
-    blocked = timeline.blocked.get(asset_id, [])
-    teams = player_teams(conn, match_id)
+    blocked, teams = ground.timeline.blocked.get(asset_id, []), ground.teams
     items: list[tuple[dict[str, Any], np.ndarray, list[dict]]] = []
     if player_id:
-        spans = [s for s in spans_of(links_of(conn, asset_id, player_id)) if s["t_start"] < t_to and s["t_end"] >= t_from]
+        spans = [s for s in ground.spans(asset_id, player_id) if s["t_start"] < t_to and s["t_end"] >= t_from]
         data = smp.read_tracks(conn, sorted({s["track_id"] for s in spans}), t_from, t_to)
         for s in spans:
             part = cut(data.get(s["track_id"], smp.empty()), s["t_start"], s["t_end"], s["whole_end"])
@@ -373,36 +406,38 @@ def positions(conn: sqlite3.Connection, match_id: str, asset_id: str, t_from: fl
         tracks = window_tracks(conn, asset_id, t_from, t_to, classes=PEOPLE)
         named = links_by_track(conn, [t["id"] for t in tracks])
         items = [(t, t["samples"], [ln for ln in named.get(t["id"], []) if ln["status"] == "confirmed"]) for t in tracks]
-    out = []
-    for track, samples, links in items:
+    parts = []
+    for _, samples, _ in items:
         samples = samples[(samples["t"] < t_to - EPS) & usable_feet(samples)]
-        samples = samples[_thin(samples["t"], hz)]
-        if not len(samples):
-            continue
-        xy, _ = field.project(samples["t"], feet(samples))
-        ok = inside(xy, field.length, field.width)
-        for s, (x, y) in zip(samples[ok], xy[ok], strict=True):
-            t = float(s["t"])
-            if intervals.contains(blocked, t):
-                continue
+        parts.append(samples[_thin(samples["t"], hz)])
+    every = np.concatenate(parts) if parts else smp.empty()
+    if not len(every):
+        return []
+    xy, _ = field.project(every["t"], feet(every))      # todas las pistas de una vez: proyectar cuesta por llamada, no por punto
+    good = inside(xy, field.length, field.width) & ~intervals.mask(blocked, every["t"])
+    out, start = [], 0
+    for (track, _, links), samples in zip(items, parts, strict=True):
+        ok = slice(start, start := start + len(samples))
+        samples, spot = samples[good[ok]], xy[ok][good[ok]]
+        for t, flags, (x, y) in zip(samples["t"].tolist(), samples["flags"].tolist(), spot.tolist(), strict=True):
             who = next((ln["player_id"] for ln in links if ln["t_start"] - EPS <= t <= ln["t_end"] + EPS), None)
-            out.append({"t": round(t, 4), "x": round(float(x), 2), "y": round(float(y), 2), "player_id": who,
-                        "team_id": teams.get(who) or track["team_id"], "track_id": track["id"], "interpolated": bool(s["flags"] & smp.INTERPOLATED)})
+            out.append({"t": round(t, 4), "x": round(x, 2), "y": round(y, 2), "player_id": who,
+                        "team_id": teams.get(who) or track["team_id"], "track_id": track["id"], "interpolated": bool(flags & smp.INTERPOLATED)})
     return sorted(out, key=lambda p: p["t"])
 
 
-def player_track_metric(conn: sqlite3.Connection, match_id: str, player_id: str) -> list[dict[str, Any]]:
+def player_track_metric(conn: sqlite3.Connection, match_id: str, player_id: str, ground: Ground | None = None) -> list[dict[str, Any]]:
     """Tramos continuos en metros, aptos para distancia y velocidad.
 
     Un tramo se corta en huecos, cambios de pista o de calibración, tramos excluidos y saltos que exigirían ir más rápido que
     `max_speed_ms` (con `jump_tolerance_m` de margen). Las posiciones van sin suavizar: el filtro es de quien calcula.
     """
-    from .calibration import FieldMap
-    timeline, lim = Timeline.load(conn, match_id), limits(conn, match_id)
+    ground = ground or Ground(conn, match_id)
+    timeline, lim = ground.timeline, limits(conn, match_id)
     out = []
     for aid in timeline.assets:
-        field = FieldMap.load(conn, aid)
-        spans = spans_of(links_of(conn, aid, player_id)) if field else []
+        field = ground.field(aid)
+        spans = ground.spans(aid, player_id) if field else []
         data = smp.read_tracks(conn, sorted({s["track_id"] for s in spans}))
         blocked = intervals.union(timeline.blocked.get(aid, []))
         for s in spans:
@@ -412,7 +447,7 @@ def player_track_metric(conn: sqlite3.Connection, match_id: str, player_id: str)
                 continue
             t = part["t"]
             xy, key = field.project(t, feet(part))
-            ok = inside(xy, field.length, field.width) & ~np.array([intervals.contains(blocked, x) for x in t])
+            ok = inside(xy, field.length, field.width) & ~intervals.mask(blocked, t)
             t, xy, key, part = t[ok], xy[ok], key[ok], part[ok]
             for a, b in _continuous(t, xy, key, lim["track_max_gap_s"], lim["max_speed_ms"], lim["jump_tolerance_m"]):
                 out.append({"asset_id": aid, "t": t[a:b].copy(), "x": xy[a:b, 0].copy(), "y": xy[a:b, 1].copy(),

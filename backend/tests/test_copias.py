@@ -9,14 +9,17 @@ import sqlite3
 import time
 import zipfile
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
 from entrelineas import backup, db
-from entrelineas.config import Settings
+from entrelineas.cli import main
+from entrelineas.config import Settings, get_settings
 from entrelineas.domain import events
 from entrelineas.errors import AppError
 from entrelineas.jobs import core
+from entrelineas.media import folders
 
 # Una migración de las que recrean la tabla, que es la forma de cambiar una columna en SQLite.
 NEXT = """
@@ -151,6 +154,22 @@ def test_cancelar_una_copia_no_deja_nada(client, conn, settings, work, monkeypat
     assert list(settings.backups_dir.iterdir()) == [] and client.get("/api/backups").json() == []
 
 
+def test_cancelar_en_el_ultimo_momento_tampoco_deja_la_copia(client, conn, settings, work, monkeypatch):
+    """Cuando ya se ha comprobado y tiene su nombre, pero la pantalla aún enseña «Cancelar»."""
+    job, describe = client.post("/api/backups", json={"background": True}).json(), backup.describe
+
+    def cancel_first(path):
+        assert path.exists()
+        client.post(f"/api/jobs/{job['id']}/cancel")
+        return describe(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, "describe", cancel_first)
+        core.run_pending(conn, settings, "media")
+    assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "canceled"
+    assert list(settings.backups_dir.iterdir()) == [] and client.get("/api/backups").json() == []
+
+
 def test_lo_borrado_no_viaja_en_la_copia(client, conn, settings, work, tmp_path):
     secret = "Fulanito Borrado Pérez"
     ghost = client.post("/api/players", json={"project_id": work.project_id, "name": secret, "notes": f"{secret}. " * 400}).json()
@@ -179,6 +198,19 @@ def test_restaurar_no_borra_lo_que_hay(conn, settings, work, tmp_path):
     assert path.exists() and (settings.models_dir / "detector.onnx").exists(), "las copias y los modelos siguen a mano"
     assert (result.previous / "media" / work.id / "prueba.mp4").exists()
     assert [p for p in tmp_path.iterdir() if "restaurando" in p.name] == []
+
+
+def test_las_carpetas_de_videos_son_de_este_equipo(client, settings, work, tmp_path):
+    """Restaurar los datos en otro ordenador no le abre carpetas elegidas en este, y restaurarlos aquí no olvida las que hay."""
+    mine = tmp_path / "vídeos"
+    mine.mkdir()
+    client.put("/api/system/import-dirs", json={"paths": [str(mine)]})
+    path = backup.create(settings=settings)
+    target = elsewhere(tmp_path)
+    backup.restore(path, settings=target)
+    assert folders.added(target) == []
+    result = backup.restore(path, force=True, settings=settings)
+    assert folders.added(settings) == [mine] and not (result.previous / settings.folders_path.name).exists()
 
 
 def test_restaurar_con_un_trabajo_en_marcha(conn, settings, work):
@@ -282,9 +314,27 @@ def test_una_copia_ajena_no_rompe_la_lista(client, settings, work):
 
 def test_archivo_que_no_es_una_copia(settings, tmp_path):
     (tmp_path / "x.zip").write_bytes(b"nada")
-    for path in (tmp_path / "x.zip", tmp_path / "no-existe.zip"):
-        with pytest.raises(AppError, match="no existe o no es una copia"):
+    for path, code in ((tmp_path / "x.zip", "copia_no_valida"), (tmp_path / "no-existe.zip", "copia_no_encontrada"), (Path("no-existe.zip"), "copia_no_encontrada")):
+        with pytest.raises(AppError) as exc:
             backup.restore(path, settings=elsewhere(tmp_path))
+        assert exc.value.code == code and path.name in exc.value.message
+
+
+def test_restaurar_por_el_nombre_que_ensena_la_pantalla(client, settings, work, tmp_path, monkeypatch, capsys):
+    """El comando se escribe desde `backend`, no desde la carpeta de copias."""
+    made = client.post("/api/backups", json={"include_video": False}).json()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ENTRELINEAS_DATOS", str(settings.data_dir))
+    get_settings.cache_clear()
+    try:
+        assert main(["restaurar", made["name"], "--forzar"]) == 0
+        assert main(["restaurar", "otra.zip", "--forzar"]) == 1
+    finally:
+        get_settings.cache_clear()
+    err = capsys.readouterr().err
+    assert "«otra.zip»" in err and str(settings.backups_dir) in err
+    with closing(db.connect(settings.db_path)) as c:
+        assert db.get(c, "events", work.event)
 
 
 def test_sin_espacio_no_se_escribe_nada(settings, work, tmp_path, monkeypatch):

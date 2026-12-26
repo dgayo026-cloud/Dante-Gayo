@@ -5,7 +5,7 @@ export const editor = {
   sin_video: 'Este partido todavía no tiene vídeo', sin_video_ayuda: 'Añade el archivo que grabaste y vuelve aquí para etiquetar.', sin_video_accion: 'Añadir vídeo', sin_video_ver: 'Ver cómo va',
   video_preparando: 'El vídeo se está preparando', video_preparando_ayuda: 'En cuanto esté lista la copia para el navegador podrás empezar. No hace falta esperar al análisis.',
   video_no_carga: 'El navegador no puede abrir este vídeo.', video_sin_copia: 'Este vídeo aún no tiene una copia que se pueda ver aquí.',
-  video_rehacer: 'Volver a preparar el vídeo', video_rehaciendo: 'Preparando el vídeo otra vez. Tus etiquetas no se tocan.', video_original_ayuda: 'Si recuperaste una copia de seguridad sin vídeos, trae también la carpeta «media» del equipo anterior.',
+  video_rehacer: 'Volver a preparar el vídeo', video_rehaciendo: 'Preparando el vídeo otra vez. Tus etiquetas no se tocan.', video_original_ayuda: 'También pasa al recuperar una copia de seguridad sin vídeos. Trae el mismo archivo: se reconoce y vuelve con sus etiquetas.', video_traer: 'Traer el vídeo',
   panel: 'Panel del editor', pestana_eventos: 'Eventos', pestana_pistas: 'Seguimiento', pestana_notas: 'Notas', pestana_clips: 'Clips', mostrar_panel: 'Mostrar el panel', ocultar_panel: 'Ocultar el panel',
   que_video: 'Vídeo que se ve', video_n: 'Vídeo {n}', misma_jugada: 'mismo instante',
 
@@ -36,7 +36,8 @@ export const editor = {
   refinar_vacio_tactil: 'Toca una acción cuando ocurra; el vídeo no se para. Aquí saldrán las preguntas para completarla.',
   refinar_vacio: 'Pulsa la tecla de una acción cuando ocurra; el vídeo no se para. Aquí saldrán las preguntas para completarla. Todos los atajos:',
   episodio_abierto: 'En marcha. Para cerrarlo, otra vez', saltar: 'Saltar', cambiar_respuesta: 'Cambiar esta respuesta', sin_mas_preguntas: 'Guardado. No hay más preguntas.',
-  borrado: '{x} borrado', deshecho: 'Deshecho: {que}', rehecho: 'Rehecho: {que}', nada_que_deshacer: 'No hay nada que deshacer', nada_que_rehacer: 'No hay nada que rehacer', deshacer_tarde: 'Después has hecho otros cambios. Con Ctrl + Z los deshaces de uno en uno, del último al primero.',
+  borrado: 'Borrado: {x}', deshecho: 'Deshecho: {que}', rehecho: 'Rehecho: {que}', nada_que_deshacer: 'No hay nada que deshacer', nada_que_rehacer: 'No hay nada que rehacer', deshacer_tarde: 'No se ha deshecho nada: este partido ha cambiado mientras tanto.', deshacer_ahora: 'Lo último ahora es «{que}».', deshacer_eso: 'Deshacer eso',
+  rehacer_tarde: 'No se ha rehecho nada: este partido ha cambiado mientras tanto.', rehacer_ahora: 'Lo que se puede rehacer ahora es «{que}».', rehacer_eso: 'Rehacer eso',
   paleta_escribe: 'Escribe para buscar', paleta_nada: 'Nada coincide con lo que has escrito.',
   medidor_ayuda: 'Tiempo etiquetando en este navegador, sin contar pausas de más de un minuto. Sirve para saber cuánto cuesta el trabajo a mano.', medidor_tiempo: 'Trabajo {t}', medidor_ritmo: '{n} por minuto', medidor_pronto: 'Midiendo el ritmo…', medidor_reiniciar: 'Poner el medidor a cero',
 
@@ -48,6 +49,7 @@ export const editor = {
 
   // Cronología
   cronologia: 'Cronología', cronologia_ayuda: 'Arrastra para moverte, rueda para acercar, Mayús + arrastrar para marcar un rango',
+  cronologia_ayuda_dedo: 'Para marcar un rango, pasa el dedo por los minutos de arriba.', cronologia_ayuda_borde: 'Arrastra un borde del rango, en los minutos, para ajustarlo.',
   fila_partes: 'Partes', fila_revisado: 'Revisado', fila_balon: 'Balón', fila_seguimiento: 'Jugador', fila_eventos: 'Eventos',
   balon_propio: 'tu equipo', balon_rival: 'rival', control_own: 'Balón de tu equipo', control_rival: 'Balón del rival', control_contested: 'Balón dividido', control_out: 'Balón fuera', control_unknown: 'No se sabe quién tiene el balón',
   jugador_visible: 'Se le ve', sin_seguimiento: 'Sin seguimiento', sin_revisar: 'Sin revisar',
@@ -55,7 +57,7 @@ export const editor = {
 
   // Balón y secuencias
   fila_secuencias: 'Secuencias',
-  balon_marcar: 'Quién tiene el balón', balon_titulo: 'Quién tiene el balón', balon_quien: 'En este tramo lo tiene', quien_contested: 'Nadie: balón dividido', quien_out: 'Nadie: balón fuera o juego parado', quien_unknown: 'No se sabe', balon_sin_equipos: 'Para elegir un equipo, di antes quién juega en Configurar.', balon_pisa: 'Lo que guardes sustituye a lo que ya había marcado en este tramo.',
+  balon_marcar: 'Quién tiene el balón', balon_titulo: 'Quién tiene el balón', balon_quien: 'En este tramo lo tiene', quien_contested: 'Nadie: balón dividido', quien_out: 'Nadie: balón fuera o juego parado', quien_unknown: 'No se sabe', balon_sin_equipos: 'Para elegir un equipo, di antes quién juega en Configurar.', balon_pisa: 'Lo que guardes sustituye a lo que ya había marcado en este tramo.', balon_otra_camara: 'Parte de este tramo ya está marcado en otra cámara y ahí no se cambia. Para cambiarlo, tócalo en la cronología.',
   balon_guardado: 'Balón: {x}', balon_borrado: 'Tramo de balón borrado', balon_propuestos_uno: 'El análisis propone {n} tramo aquí dentro.', balon_propuestos_otros: 'El análisis propone {n} tramos aquí dentro.', balon_aceptar_uno: 'Confirmarlo', balon_aceptar_otros: 'Confirmar los {n}', balon_confirmados_uno: '{n} tramo de balón confirmado', balon_confirmados_otros: '{n} tramos de balón confirmados',
   sec_unir: 'Unir como secuencia', sec_crear: 'Crear secuencia', sec_nueva: 'Nueva secuencia', sec_editar: 'Secuencia', sec_fase: 'Qué es', sec_elige_fase: 'Elige una', sec_final: 'Cómo acaba', sec_nombre: 'Nombre', sec_usar_rango: 'Usar el rango marcado', sec_jugadas_uno: '{n} jugada dentro', sec_jugadas_otros: '{n} jugadas dentro',
   sec_creada: 'Secuencia creada', sec_guardada: 'Secuencia guardada', sec_borrada: 'Secuencia borrada', sec_pertenece: 'Secuencia', sec_ninguna: 'No es de ninguna secuencia',
@@ -65,7 +67,7 @@ export const editor = {
   ver_vigentes: 'Vigentes', ver_propuestos: 'Por revisar', ver_rechazados: 'Rechazados', ver_todos: 'Todos los estados', filtro_vacio: 'Ningún evento cumple estos filtros', quitar_filtros: 'Quitar filtros',
   mas_acciones: 'Traer o llevar eventos', exportar_csv: 'Descargar eventos (CSV)', exportar_json: 'Descargar eventos (JSON)', importar_eventos: 'Importar eventos…',
   importar_titulo: 'Importar eventos', importar_ayuda: 'Un archivo CSV o JSON, como el que descargas de aquí. Primero lo compruebo; no se guarda nada hasta que lo confirmes.', importar_elegir: 'Elegir archivo', importar_boton: 'Importar', importar_n_uno: 'Importar {n} evento', importar_n_otros: 'Importar {n} eventos', importar_crear_jugadores: 'Crear los jugadores que falten',
-  importar_nuevas_uno: '{n} evento nuevo', importar_nuevas_otros: '{n} eventos nuevos', importar_cambian_uno: '{n} cambia', importar_cambian_otros: '{n} cambian', importar_fuera_uno: '{n} se queda fuera', importar_fuera_otros: '{n} se quedan fuera', importar_nada: 'No hay nada que importar en este archivo.',
+  importar_nuevas_uno: '{n} evento nuevo', importar_nuevas_otros: '{n} eventos nuevos', importar_cambian_uno: '{n} cambia', importar_cambian_otros: '{n} cambian', importar_iguales_uno: '{n} ya está y no cambia', importar_iguales_otros: '{n} ya están y no cambian', importar_nada: 'No hay nada que importar en este archivo.',
   importar_errores_uno: '{n} fila no se puede importar', importar_errores_otros: '{n} filas no se pueden importar', importar_avisos_uno: '{n} aviso', importar_avisos_otros: '{n} avisos', importar_fila: 'Fila {n}:', importados_uno: '{n} evento importado', importados_otros: '{n} eventos importados',
   sueltas_pregunta_uno: '¿La jugada ya marcada es de {x}?', sueltas_pregunta_otros: '¿Las {n} jugadas ya marcadas son de {x}?', sueltas_ayuda: 'Se marcaron sin decir de quién eran y así no cuentan en los datos de nadie. Si solo son suyas algunas, déjalas y elígelas en la lista de eventos.', sueltas_si: 'Son de {x}', sueltas_no: 'Dejarlas sin jugador',
   sueltas_aviso_uno: 'Hay {n} jugada sin jugador, y así no cuenta.', sueltas_aviso_otros: 'Hay {n} jugadas sin jugador, y así no cuentan.', sueltas_sin_jugador_uno: 'Hay {n} jugada marcada sin jugador. Elige a quién sigues para que cuente.', sueltas_sin_jugador_otros: 'Hay {n} jugadas marcadas sin jugador. Elige a quién sigues para que cuenten.', sueltas_asignadas_uno: '{n} jugada es ahora de {x}', sueltas_asignadas_otros: '{n} jugadas son ahora de {x}',
@@ -109,7 +111,7 @@ export const editor = {
   pistas_tramos_uno: 'Se le ve en {n} tramo', pistas_tramos_otros: 'Se le ve en {n} tramos', pistas_huecos_uno: 'No se le ve en {n} tramo', pistas_huecos_otros: 'No se le ve en {n} tramos',
 
   // Notas y dibujos
-  nota_nueva: 'Nota nueva', nota_escribe: 'Escribe una nota sobre este instante', nota_donde: 'Se guarda en el instante que ves', nota_en: 'En {t}', nota_guardar: 'Guardar nota', notas_vacio: 'Ninguna nota todavía. También salen aquí las de los eventos.',
+  nota_nueva: 'Nota nueva', nota_escribe: 'Escribe una nota sobre este instante', nota_donde: 'Se guarda en el instante que ves', nota_en: 'En {t}', nota_en_video: 'En {t}, en «{x}»', nota_guardar: 'Guardar nota', notas_vacio: 'Ninguna nota todavía. También salen aquí las de los eventos.',
   dibujar: 'Dibujar', dibujos: 'Dibujos', dibujos_vacio: 'Sin dibujos en este vídeo', dibujos_vacio_ayuda: 'Párate en una jugada y marca flechas, espacios o lo que veía el jugador.',
   an_capa: 'Dibujos sobre el vídeo', an_herramientas: 'Herramientas de dibujo', an_mover: 'Elegir y mover', an_flecha: 'Flecha', an_linea: 'Línea', an_circulo: 'Círculo', an_foco: 'Foco', an_cono: 'Cono de visión', an_texto: 'Texto', an_pausa: 'Pausa', an_color: 'Color', an_cerrar: 'Dejar de dibujar', an_borrar: 'Borrar el dibujo', an_dura: 'Dura', an_hasta_aqui: 'Hasta aquí', an_poner_texto: 'Poner texto', an_texto_vacio: 'Texto',
   an_ayuda_dibujar: 'Arrastra sobre el vídeo', an_ayuda_elegir: 'Elige una herramienta o pulsa un dibujo', color_lima: 'Lima', color_blanco: 'Blanco', color_azul: 'Azul', color_naranja: 'Naranja', color_rosa: 'Rosa', pausa_dibujada: 'Pausa de {n} s',

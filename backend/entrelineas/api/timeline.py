@@ -8,12 +8,13 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel
 
 from .. import db, journal
 from ..clocks import Timeline
 from ..domain import events, segments
 from ..errors import AppError
-from .deps import Conn
+from .deps import Conn, Read
 from .library import Patch
 
 router = APIRouter(tags=["relojes y tramos"])
@@ -97,6 +98,17 @@ class NewSegment(SegmentPatch):
     t_end: float
 
 
+class SegmentEdit(SegmentPatch):
+    id: str
+
+
+class SegmentEdits(BaseModel):
+    items: list[SegmentEdit]
+
+
+SEGMENT_NULLABLE = ("period_id", "period_start_s")
+
+
 @router.post("/matches/{match_id}/segments", status_code=201)
 def create_segment(conn: Conn, match_id: str, body: NewSegment) -> dict:
     with journal.change(conn, match_id, "Marcar tramo") as ch:
@@ -106,14 +118,14 @@ def create_segment(conn: Conn, match_id: str, body: NewSegment) -> dict:
 
 @router.patch("/segments/{segment_id}")
 def update_segment(conn: Conn, segment_id: str, body: SegmentPatch) -> dict:
-    old = _current(conn, "segments", segment_id)
-    patch = body.given("period_id", "period_start_s")
-    moved = any(patch.get(k, old[k]) != old[k] for k in ("t_start", "t_end", "kind", "period_id"))
-    if old["source"] == "auto" and moved and patch.get("review_status", "confirmed") == "confirmed":
-        patch["review_status"] = "corrected"  # cambiar un tramo propuesto es corregirlo; confirmarlo tal cual, no
-    with journal.change(conn, old["match_id"], "Editar tramo") as ch:
-        row = segments.check_segment(conn, old["match_id"], {**old, **patch})
-        return ch.update("segments", segment_id, row)
+    match_id = db.get(conn, "segments", segment_id)["match_id"]
+    return segments.edit_segments(conn, match_id, [{"id": segment_id, **body.given(*SEGMENT_NULLABLE)}])[0]
+
+
+@router.patch("/matches/{match_id}/segments")
+def update_segments(conn: Conn, match_id: str, body: SegmentEdits) -> list[dict]:
+    db.get(conn, "matches", match_id)
+    return segments.edit_segments(conn, match_id, [i.given(*SEGMENT_NULLABLE) for i in body.items])
 
 
 @router.delete("/segments/{segment_id}", status_code=204)
@@ -156,7 +168,7 @@ def delete_coverage(conn: Conn, coverage_id: str) -> None:
 
 
 @router.get("/matches/{match_id}/locate")
-def locate(conn: Conn, match_id: str, asset_id: str, t: float) -> dict:
+def locate(conn: Read, match_id: str, asset_id: str, t: float) -> dict:
     timeline = Timeline.load(conn, match_id)
     if asset_id not in timeline.assets:
         raise AppError("video_no_valido", "Ese vídeo no es de este partido.", status=422)
@@ -173,13 +185,13 @@ def _group(conn: sqlite3.Connection, group: db.Row | None) -> dict[str, Any]:
     return {"group": {**db.get(conn, "change_groups", group["id"]), "changes": changes}}
 
 
-def _step(conn: sqlite3.Connection, match_id: str, move: Callable[[sqlite3.Connection, str], db.Row | None]) -> dict[str, Any]:
+def _step(conn: sqlite3.Connection, match_id: str, expected: str | None, move: Callable[..., db.Row | None]) -> dict[str, Any]:
     """Un paso del diario y lo que se deduce de él: posiciones calculadas y asuntos que vuelven a la bandeja."""
     from ..domain import locations
     from ..vision import review
 
     db.get(conn, "matches", match_id)
-    group = move(conn, match_id)
+    group = move(conn, match_id, expected)
     if group:
         locations.refresh(conn, match_id)
         review.sync(conn, match_id)
@@ -187,17 +199,17 @@ def _step(conn: sqlite3.Connection, match_id: str, move: Callable[[sqlite3.Conne
 
 
 @router.post("/matches/{match_id}/undo")
-def undo(conn: Conn, match_id: str) -> dict:
-    return _step(conn, match_id, journal.undo)
+def undo(conn: Conn, match_id: str, expected_group_id: str | None = None) -> dict:
+    return _step(conn, match_id, expected_group_id, journal.undo)
 
 
 @router.post("/matches/{match_id}/redo")
-def redo(conn: Conn, match_id: str) -> dict:
-    return _step(conn, match_id, journal.redo)
+def redo(conn: Conn, match_id: str, expected_group_id: str | None = None) -> dict:
+    return _step(conn, match_id, expected_group_id, journal.redo)
 
 
 @router.get("/matches/{match_id}/history")
-def history(conn: Conn, match_id: str, limit: Annotated[int, Query(ge=1, le=1000)] = 100) -> list[dict]:
+def history(conn: Read, match_id: str, limit: Annotated[int, Query(ge=1, le=1000)] = 100) -> list[dict]:
     db.get(conn, "matches", match_id)
     return journal.history(conn, match_id, limit)
 
@@ -222,8 +234,13 @@ class NewControl(ControlPatch):
     state: str
 
 
+class ControlReview(BaseModel):
+    ids: list[str]
+    review_status: Literal["confirmed", "rejected"]
+
+
 @router.get("/matches/{match_id}/control")
-def list_control(conn: Conn, match_id: str) -> list[dict]:
+def list_control(conn: Read, match_id: str) -> list[dict]:
     db.get(conn, "matches", match_id)
     return db.rows(conn, "SELECT * FROM control_intervals WHERE match_id=? AND review_status<>'rejected' ORDER BY asset_id, t_start", (match_id,))
 
@@ -231,6 +248,12 @@ def list_control(conn: Conn, match_id: str) -> list[dict]:
 @router.post("/matches/{match_id}/control", status_code=201)
 def add_control(conn: Conn, match_id: str, body: NewControl) -> dict:
     return segments.set_control(conn, match_id, {"review_status": "confirmed", **body.given()})
+
+
+@router.patch("/matches/{match_id}/control")
+def review_control(conn: Conn, match_id: str, body: ControlReview) -> list[dict]:
+    db.get(conn, "matches", match_id)
+    return segments.review_control(conn, match_id, body.ids, body.review_status)
 
 
 @router.patch("/control/{control_id}")
@@ -284,7 +307,7 @@ def _with_clock(timeline: Timeline, row: dict) -> dict:
 
 
 @router.get("/matches/{match_id}/sequences")
-def list_sequences(conn: Conn, match_id: str) -> list[dict]:
+def list_sequences(conn: Read, match_id: str) -> list[dict]:
     timeline = Timeline.load(conn, match_id)
     return [_with_clock(timeline, s) for s in db.rows(conn, "SELECT * FROM sequences WHERE match_id=? ORDER BY asset_id, t_start", (match_id,))]
 
@@ -350,7 +373,7 @@ def _check_annotation(conn: sqlite3.Connection, match_id: str, row: dict) -> dic
 
 
 @router.get("/matches/{match_id}/annotations")
-def list_annotations(conn: Conn, match_id: str, asset_id: str | None = None) -> list[dict]:
+def list_annotations(conn: Read, match_id: str, asset_id: str | None = None) -> list[dict]:
     db.get(conn, "matches", match_id)
     return db.rows(conn, "SELECT * FROM annotations WHERE match_id=:m AND (:a IS NULL OR asset_id=:a) ORDER BY asset_id, t_start", {"m": match_id, "a": asset_id})
 

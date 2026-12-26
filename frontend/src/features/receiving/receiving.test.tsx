@@ -1,9 +1,13 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
-import { event, tax } from '@/features/editor/pruebas'
+import { api } from '@/api/client'
+import { queryClient } from '@/api/queries'
+import { event, match, tax } from '@/features/editor/pruebas'
 import { refineSteps } from '@/features/editor/tagging'
 import { crosses, matches, receptionWindow, tally, toggleFilter } from './receiving'
-import { Summary } from './Receiving'
+import { Receiving, Summary } from './Receiving'
 
 const steps = refineSteps(tax, tax.types[0]), scan = steps.find((s) => s.id === 'scan')!, turned = steps.find((s) => s.id === 'turned')!
 
@@ -53,6 +57,23 @@ describe('resumen', () => {
     const section = screen.getByText('Miró por encima del hombro').closest('section')!
     fireEvent.click(within(section).getByText('No se ve'))
     expect(onFilter).toHaveBeenCalledExactlyOnceWith({ scan: ['unknown'] })
+  })
+})
+
+describe('contestar con el ratón', () => {
+  it('pulsar en otra pregunta no mueve sus botones antes de soltar, y la respuesta se guarda', async () => {
+    const e = event('r1', 10, { type: 'reception', player_id: 'j1', attrs: {} })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200 })))
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(); vi.spyOn(HTMLMediaElement.prototype, 'pause').mockReturnValue()
+    const save = vi.spyOn(api, 'updateEvent').mockResolvedValue({ ...e, attrs: { turned: 'unknown' } })
+    render(<MemoryRouter><QueryClientProvider client={queryClient}><Receiving match={match({ main_player_id: 'j1' })} tax={tax} events={[e]} /></QueryClientProvider></MemoryRouter>)
+    const unseen = within(screen.getByLabelText('Giró')).getByText('No se ve')
+    fireEvent.pointerDown(unseen)
+    expect(unseen.textContent).toBe('No se ve')
+    fireEvent.click(unseen)
+    await waitFor(() => expect(save).toHaveBeenCalledWith('r1', { attrs: { turned: 'unknown' } }))
+    vi.unstubAllGlobals()
   })
 })
 
