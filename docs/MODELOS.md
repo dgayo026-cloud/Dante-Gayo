@@ -3,21 +3,20 @@
 Qué usa Entre Líneas para encontrar jugadores y balón, de dónde sale, qué se ha medido y qué no. El código está en
 `backend/entrelineas/vision/`.
 
-> **Todo lo medido aquí es sobre vídeo sintético**: figuras dibujadas sobre un campo, con verdad conocida. Sirve para comprobar
-> fórmulas y flujo y para comparar configuraciones entre sí. **No dice qué tal irá con tu vídeo de grada**: eso está sin medir.
-> Por eso todo lo automático entra como propuesta y pasa por la bandeja de revisión.
+> **Hay dos clases de medidas.** Las de vídeo sintético, figuras dibujadas con verdad conocida, sirven para comprobar fórmulas y comparar
+> configuraciones. Las de [vídeo real de grada](#vídeo-real-de-grada) son las que dicen qué esperar, y son pocas: cuatro partidos del mismo club,
+> grabados con mejor cámara que un móvil. **Con tu vídeo no se ha medido.** Por eso todo lo automático entra como propuesta y pasa por la bandeja de revisión.
 
 ## Perfiles
 
 | Perfil | Detector | Fotogramas/s | Ancho máximo | Descarga | Cálculo por minuto de vídeo |
 |---|---|---|---|---|---|
-| Básico (sin modelo) | Color sobre el césped | 10 | 1280 | nada | 0,6 min |
-| Rápido | YOLOX-tiny por mosaicos | 8 | 1280 | 20 MB | 2,0 min |
-| Detallado | YOLOX-s por mosaicos | 10 | 1920 | 36 MB | 6,0 min |
+| Básico (sin modelo) | Color sobre el césped | 10 | 1280 | nada | 0,4 min |
+| **Rápido** (recomendado) | YOLOX-tiny por mosaicos | 8 | 1920 | 20 MB | 1,8 min |
+| Detallado | YOLOX-s por mosaicos | 10 | 1920 | 36 MB | 4,5 min |
 
-El coste es la media medida en una CPU de 4 núcleos con vídeo de 1280 × 720. El Detallado trabaja hasta 1920 de ancho: con un
-original más grande hace más mosaicos y tarda más. En cuanto analices algo, la aplicación enseña el coste medido en tu equipo.
-Pico de memoria del benchmark: 419 MB.
+El coste se midió en una CPU de 4 núcleos con un partido real a 1920 × 1080. Un partido entero de 90 minutos con el Rápido son unas dos horas y
+tres cuartos. En cuanto analices algo, la aplicación enseña el coste medido en tu equipo.
 
 Se puede analizar solo un rato, cancelar y seguir después: cada trozo de unos 20 s queda guardado.
 
@@ -220,7 +219,7 @@ cae, se corta: no se arrastra una calibración a través de un barrido borroso.
 
 ## Resultados por escenario
 
-Están en [`BENCHMARK.md`](BENCHMARK.md), que se genera solo. Cuenta como encontrada una persona con IoU ≥ 0,5 y al menos un 40 % del cuerpo a la
+Lo que sigue hasta «Propuestas de jugadas» es vídeo sintético. Están en [`BENCHMARK.md`](BENCHMARK.md), que se genera solo. Cuenta como encontrada una persona con IoU ≥ 0,5 y al menos un 40 % del cuerpo a la
 vista. Para leerlos:
 
 - En `cortes` el IDF1 es bajo por fuerza: cada corte cierra todas las pistas.

@@ -12,8 +12,8 @@ from ..errors import AppError
 from . import models
 from .detect import BasicConfig, BasicDetector, Detector, TileConfig, YoloxConfig, YoloxDetector
 
-# Medido con `entrelineas bench --caso seguimiento` (ver docs/MODELOS.md). Se sustituye por lo medido en cada equipo.
-REFERENCE = "referencia: CPU de 4 núcleos, vídeo sintético de 1280 × 720"
+# Medido con `entrelineas bench --caso real_jugadas` (ver docs/MODELOS.md). Se sustituye por lo medido en cada equipo.
+REFERENCE = "referencia: CPU de 4 núcleos, partido real a 1920 × 1080"
 
 
 @dataclass(frozen=True)
@@ -28,14 +28,14 @@ class Profile:
 
 PROFILES: dict[str, Profile] = {p.id: p for p in (
     Profile("basico", "Básico (sin modelo)",
-            "Busca figuras que destacan sobre el césped. No descarga nada, pero en vídeo real se deja a la mitad de los jugadores o más. Úsalo solo si no puedes instalar los modelos.",
-            {"detector": "basico", "hz": 10.0, "max_width": 1280, "tracker": "dos_etapas", "ball": True}, 0.6),
+            "Busca figuras que destacan sobre el césped. No descarga nada, pero en vídeo real se deja a la mitad de los jugadores o a casi todos. Úsalo solo si no puedes instalar los modelos.",
+            {"detector": "basico", "hz": 10.0, "max_width": 1280, "tracker": "dos_etapas", "ball": True}, 0.4),
     Profile("rapido", "Rápido",
-            "YOLOX-tiny por mosaicos. Para una primera pasada. Le cuestan los jugadores muy lejanos y el balón pequeño.",
-            {"detector": "yolox_tiny", "hz": 8.0, "max_width": 1920, "tracker": "dos_etapas", "ball": True, "view_px": 416, "min_conf": .15}, 2.0, "yolox_tiny"),
+            "YOLOX-tiny por mosaicos. Ve a casi todos los jugadores en un vídeo de grada. El balón, solo a ratos.",
+            {"detector": "yolox_tiny", "hz": 8.0, "max_width": 1920, "tracker": "dos_etapas", "ball": True, "view_px": 416, "min_conf": .15}, 1.8, "yolox_tiny"),
     Profile("detallado", "Detallado",
-            "YOLOX-s por mosaicos, con más resolución. Tarda bastante más: úsalo en los minutos que te interesen.",
-            {"detector": "yolox_s", "hz": 10.0, "max_width": 1920, "tracker": "dos_etapas", "ball": True, "view_px": 640, "min_conf": .15}, 6.0, "yolox_s"),
+            "YOLOX-s por mosaicos, con más resolución. Ve poco más que el Rápido y tarda más del doble: úsalo en los minutos que te interesen.",
+            {"detector": "yolox_s", "hz": 10.0, "max_width": 1920, "tracker": "dos_etapas", "ball": True, "view_px": 640, "min_conf": .15}, 4.5, "yolox_s"),
 )}
 # El que se propone si está instalado. En vídeo real de grada el básico ve a la mitad de los jugadores o menos (docs/MODELOS.md).
 RECOMMENDED = "rapido"

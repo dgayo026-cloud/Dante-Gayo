@@ -2,7 +2,7 @@
 
 Generado con `make bench`. No lo edites a mano: se reescribe entero.
 
-**Todo el material es sintético**, dibujado por la propia aplicación y con verdad conocida. Acredita sincronía, fórmulas, flujo y comparaciones entre configuraciones. **No dice nada de la calidad en un vídeo real de grada**: eso solo lo acredita un vídeo de grada.
+**Salvo los dos apartados «Vídeo real de grada», el material es sintético**, dibujado por la propia aplicación y con verdad conocida. Acredita sincronía, fórmulas, flujo y comparaciones entre configuraciones, no la calidad en un vídeo de grada.
 
 `reparto` separa los escenarios con los que se ajustaron los umbrales de los reservados para evaluar.
 
@@ -12,18 +12,18 @@ Equipo: Linux x86_64, 4 núcleos, Python 3.13.18, cálculo en CPUExecutionProvid
 
 Cada vídeo lleva el número de fotograma dibujado; se lee en la copia de reproducción y en cada clip exportado. Debe haber cero fotogramas cambiados.
 
-Medido el 2026-12-26, modo completo, 135,1 s.
+Medido el 2026-12-26, modo completo, 99,3 s.
 
 | variante | fotogramas | fotogramas mal en copia | clips | clips mal | deriva max ms | s por clip |
 |---|---|---|---|---|---|---|
-| 25 fps | 500 | 0 | 10 | 0 | 0,0 | 0,37 |
-| 50 fps | 1000 | 0 | 10 | 0 | 0,0 | 0,42 |
-| 29,97 fps | 599 | 0 | 10 | 0 | 0,0 | 0,36 |
-| frecuencia variable | 483 | 0 | 10 | 0 | 0,0 | 0,36 |
-| vertical con rotación 90° | 600 | 0 | 10 | 0 | 0,0 | 0,4 |
-| rotación 180° | 600 | 0 | 10 | 0 | 0,0 | 0,35 |
-| empieza en 1,48 s | 488 | 0 | 10 | 0 | 0,0 | 0,37 |
-| sin audio | 500 | 0 | 10 | 0 | 0,0 | 0,27 |
+| 25 fps | 500 | 0 | 10 | 0 | 0,0 | 0,26 |
+| 50 fps | 1000 | 0 | 10 | 0 | 0,0 | 0,31 |
+| 29,97 fps | 599 | 0 | 10 | 0 | 0,0 | 0,26 |
+| frecuencia variable | 483 | 0 | 10 | 0 | 0,0 | 0,27 |
+| vertical con rotación 90° | 600 | 0 | 10 | 0 | 0,0 | 0,31 |
+| rotación 180° | 600 | 0 | 10 | 0 | 0,0 | 0,26 |
+| empieza en 1,48 s | 488 | 0 | 10 | 0 | 0,0 | 0,24 |
+| sin audio | 500 | 0 | 10 | 0 | 0,0 | 0,22 |
 
 
 ## Posición en el campo

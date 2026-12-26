@@ -4,7 +4,7 @@
    "titulo": "Sincronía y cortes",
    "modo": "completo",
    "fecha": "2026-12-26",
-   "segundos": 135.1,
+   "segundos": 99.3,
    "filas": [
     {
      "variante": "25 fps",
@@ -13,7 +13,7 @@
      "clips": 10,
      "clips_mal": 0,
      "deriva_max_ms": 0.0,
-     "s_por_clip": 0.37
+     "s_por_clip": 0.26
     },
     {
      "variante": "50 fps",
@@ -22,7 +22,7 @@
      "clips": 10,
      "clips_mal": 0,
      "deriva_max_ms": 0.0,
-     "s_por_clip": 0.42
+     "s_por_clip": 0.31
     },
     {
      "variante": "29,97 fps",
@@ -31,7 +31,7 @@
      "clips": 10,
      "clips_mal": 0,
      "deriva_max_ms": 0.0,
-     "s_por_clip": 0.36
+     "s_por_clip": 0.26
     },
     {
      "variante": "frecuencia variable",
@@ -40,7 +40,7 @@
      "clips": 10,
      "clips_mal": 0,
      "deriva_max_ms": 0.0,
-     "s_por_clip": 0.36
+     "s_por_clip": 0.27
     },
     {
      "variante": "vertical con rotación 90°",
@@ -49,7 +49,7 @@
      "clips": 10,
      "clips_mal": 0,
      "deriva_max_ms": 0.0,
-     "s_por_clip": 0.4
+     "s_por_clip": 0.31
     },
     {
      "variante": "rotación 180°",
@@ -58,7 +58,7 @@
      "clips": 10,
      "clips_mal": 0,
      "deriva_max_ms": 0.0,
-     "s_por_clip": 0.35
+     "s_por_clip": 0.26
     },
     {
      "variante": "empieza en 1,48 s",
@@ -67,7 +67,7 @@
      "clips": 10,
      "clips_mal": 0,
      "deriva_max_ms": 0.0,
-     "s_por_clip": 0.37
+     "s_por_clip": 0.24
     },
     {
      "variante": "sin audio",
@@ -76,7 +76,7 @@
      "clips": 10,
      "clips_mal": 0,
      "deriva_max_ms": 0.0,
-     "s_por_clip": 0.27
+     "s_por_clip": 0.22
     }
    ],
    "ok": true
@@ -2995,7 +2995,7 @@
     "source": "Megvii-BaseDetection/YOLOX",
     "installed": true,
     "size_mb": 20.2,
-    "note": "Entrenado con COCO (fotos generales): reconoce personas y balones, no equipos ni dorsales. Sin medir en vídeo real de grada."
+    "note": "Entrenado con COCO (fotos generales): reconoce personas y balones, no equipos ni dorsales. Medido en cuatro partidos reales de grada: docs/MODELOS.md."
    },
    {
     "id": "yolox_s",
@@ -3004,14 +3004,15 @@
     "source": "Megvii-BaseDetection/YOLOX",
     "installed": true,
     "size_mb": 35.9,
-    "note": "Entrenado con COCO (fotos generales): reconoce personas y balones, no equipos ni dorsales. Sin medir en vídeo real de grada."
+    "note": "Entrenado con COCO (fotos generales): reconoce personas y balones, no equipos ni dorsales. Medido en cuatro partidos reales de grada: docs/MODELOS.md."
    }
   ],
   "profiles": [
    {
     "id": "basico",
     "label": "Básico (sin modelo)",
-    "description": "Busca figuras que destacan sobre el césped. No descarga nada. Se pierde con equipaciones verdes, sombras duras y grupos de jugadores.",
+    "description": "Busca figuras que destacan sobre el césped. No descarga nada, pero en vídeo real se deja a la mitad de los jugadores o a casi todos. Úsalo solo si no puedes instalar los modelos.",
+    "recommended": false,
     "available": true,
     "unavailable_reason": null,
     "config": {
@@ -3022,34 +3023,36 @@
      "ball": true
     },
     "cost": {
-     "minutes_per_minute": 0.6,
-     "measured_on": "referencia: CPU de 4 núcleos, vídeo sintético de 1280 × 720"
+     "minutes_per_minute": 0.4,
+     "measured_on": "referencia: CPU de 4 núcleos, partido real a 1920 × 1080"
     }
    },
    {
     "id": "rapido",
     "label": "Rápido",
-    "description": "YOLOX-tiny por mosaicos. Para una primera pasada. Le cuestan los jugadores muy lejanos y el balón pequeño.",
+    "description": "YOLOX-tiny por mosaicos. Ve a casi todos los jugadores en un vídeo de grada. El balón, solo a ratos.",
+    "recommended": true,
     "available": true,
     "unavailable_reason": null,
     "config": {
      "detector": "yolox_tiny",
      "hz": 8.0,
-     "max_width": 1280,
+     "max_width": 1920,
      "tracker": "dos_etapas",
      "ball": true,
      "view_px": 416,
      "min_conf": 0.15
     },
     "cost": {
-     "minutes_per_minute": 2.0,
-     "measured_on": "referencia: CPU de 4 núcleos, vídeo sintético de 1280 × 720"
+     "minutes_per_minute": 1.8,
+     "measured_on": "referencia: CPU de 4 núcleos, partido real a 1920 × 1080"
     }
    },
    {
     "id": "detallado",
     "label": "Detallado",
-    "description": "YOLOX-s por mosaicos, con más resolución. Tarda bastante más: úsalo en los minutos que te interesen.",
+    "description": "YOLOX-s por mosaicos, con más resolución. Ve poco más que el Rápido y tarda más del doble: úsalo en los minutos que te interesen.",
+    "recommended": false,
     "available": true,
     "unavailable_reason": null,
     "config": {
@@ -3062,8 +3065,8 @@
      "min_conf": 0.15
     },
     "cost": {
-     "minutes_per_minute": 6.0,
-     "measured_on": "referencia: CPU de 4 núcleos, vídeo sintético de 1280 × 720"
+     "minutes_per_minute": 4.5,
+     "measured_on": "referencia: CPU de 4 núcleos, partido real a 1920 × 1080"
     }
    }
   ]

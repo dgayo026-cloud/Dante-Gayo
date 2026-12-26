@@ -2,6 +2,7 @@
 
 En `reales/` está la anotación de cada vídeo con su origen y licencia; el vídeo no va en el repositorio. Se busca con el nombre
 `<id>.webm` (o .mp4, .mkv, .mov) en la carpeta `ENTRELINEAS_VIDEOS_REALES` o en `videos-de-prueba`, dentro de tus datos.
+Dos anotaciones pueden compartir vídeo: la segunda dice cuál en `archivo` y desde dónde en `desde_s`.
 Para medir con un vídeo propio basta otra anotación con la misma forma, en la carpeta del vídeo: `<id>.json`.
 """
 
@@ -50,14 +51,23 @@ def folder() -> Path:
 def clips() -> tuple[list[RealClip], list[str]]:
     """Vídeos anotados que están en la carpeta y, aparte, lo que falta y de dónde se baja."""
     found, missing, where = [], [], folder()
-    for note in sorted([*HERE.glob("*.json"), *(where.glob("*.json") if where.is_dir() else [])]):
+    for note in sorted([*HERE.glob("*.json"), *(where.glob("*.json") if where.is_dir() else [])], key=lambda p: p.stem):
         data = json.loads(note.read_text())
-        path = next((where / f"{data['id']}{s}" for s in SUFFIXES if (where / f"{data['id']}{s}").is_file()), None)
+        file = data.get("archivo", data["id"])
+        path = next((where / f"{file}{s}" for s in SUFFIXES if (where / f"{file}{s}").is_file()), None)
         if path:
             found.append(RealClip(data, path))
         else:
-            missing.append(f"{data['id']}: guarda {data.get('video') or 'el vídeo'} como {where / data['id']}.webm")
-    return found, missing
+            missing.append(f"{file}: baja la versión de 1080p desde {data.get('pagina') or 'su página'} y guárdala como {where / file}.webm")
+    return found, list(dict.fromkeys(missing))
+
+
+def name(clip: RealClip) -> str:
+    return clip.data.get("archivo", clip.id)
+
+
+def _clock(t: float) -> str:
+    return f"{int(t) // 60}:{int(t) % 60:02d}"
 
 
 # ── Jugadas ──────────────────────────────────────────────────────────────────────────────────
@@ -96,8 +106,9 @@ def jugadas(quick: bool) -> dict[str, Any] | None:
     found, missing = clips()
     rows = []
     for clip in (c for c in found if c.data.get("contactos")):
-        end = min(clip.hasta_s, 30.0) if quick else clip.hasta_s
-        truth = [e for e in plays(clip.contactos, clip.pausas) if e["t"] <= end]
+        start = clip.data.get("desde_s", 0.0)
+        end = min(clip.hasta_s, start + 30.0) if quick else clip.hasta_s
+        truth = [e for e in plays(clip.contactos, clip.pausas) if start <= e["t"] <= end]
         with tempfile.TemporaryDirectory() as tmp:
             part = Path(tmp) / f"tramo{clip.path.suffix}"       # solo hace falta el principio; copiar conserva los tiempos
             subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip.path), "-t", str(end + 5), "-c", "copy", str(part)], check=True)
@@ -107,20 +118,20 @@ def jugadas(quick: bool) -> dict[str, Any] | None:
                     got = lab.match(path=part, title=clip.id, teams=[(clip.equipos[s]["nombre"], clip.equipos[s]["color"]) for s in ("local", "visitante")])
                     ids = {"asset_id": got["asset"]["id"]}
                     t0 = time.perf_counter()
-                    core.enqueue(lab.conn, "tracking", {**ids, "profile": profile, "t_start": 0.0, "t_end": end}, match_id=got["match"]["id"], asset_id=ids["asset_id"])
+                    core.enqueue(lab.conn, "tracking", {**ids, "profile": profile, "t_start": start, "t_end": end}, match_id=got["match"]["id"], asset_id=ids["asset_id"])
                     core.enqueue(lab.conn, "proposals", ids, match_id=got["match"]["id"], asset_id=ids["asset_id"])
                     lab.run("analysis")
                     spent = time.perf_counter() - t0
                     side = dict(zip(got["teams"], ("local", "visitante"), strict=True))
                     # El pase que corta un rival se compara como pérdida: en la anotación no consta qué quería hacer quien la perdió.
                     pred = [{"type": e["type"], "t": e["t"], "player_id": None, "team_id": side.get(e["team_id"])}
-                            for e in db.rows(lab.conn, "SELECT type, t, team_id, outcome FROM events WHERE source='auto' AND t<=?", (end,))
+                            for e in db.rows(lab.conn, "SELECT type, t, team_id, outcome FROM events WHERE source='auto' AND t BETWEEN ? AND ?", (start, end))
                             if e["type"] != "pass" or e["outcome"] == "success"]
                     res = proposals.evaluate(pred, truth, TOLERANCE_S)
                     hits = {k: v for k, v in res.items() if k.endswith(")")}
                     total = np.sum([[int(n) for n in v.split("/")] for v in hits.values()], 0)
-                    rows.append({"video": clip.id, "cámara": clip.camara, "reparto": clip.reparto, "perfil": profile, "todas (acierto/propuesto/real)": "/".join(map(str, total)),
-                                 "precision": res["precision"], "recall": res["recall"], "f1": res["f1"], **hits, "min de cálculo por minuto": round(spent / end, 1)})
+                    rows.append({"video": name(clip), "tramo": f"{_clock(start)}–{_clock(end)}", "cámara": clip.camara, "reparto": clip.reparto, "perfil": profile, "todas (acierto/propuesto/real)": "/".join(map(str, total)),
+                                 "precision": res["precision"], "recall": res["recall"], "f1": res["f1"], **hits, "min de cálculo por minuto": round(spent / (end - start), 1)})
                 finally:
                     lab.close()
     return _done(rows, missing)
@@ -140,7 +151,7 @@ def deteccion(quick: bool) -> dict[str, Any] | None:
             for note, dets in zip(frames, _detect(clip.path, [f["t"] for f in frames], profile), strict=True):
                 for k, v in score_frame(note, dets, *clip.tamano).items():
                     total[k] = total.get(k, 0) + v
-            rows.append({"video": clip.id, "cámara": clip.camara, "reparto": clip.reparto, "perfil": profile, "fotogramas": len(frames), "personas del partido": total["personas"],
+            rows.append({"video": name(clip), "cámara": clip.camara, "reparto": clip.reparto, "perfil": profile, "fotogramas": len(frames), "personas del partido": total["personas"],
                          "vistas": total["vistas"], "% vistas": round(100 * total["vistas"] / max(1, total["personas"]), 1), "otras cajas por fotograma": round(total["otras"] / len(frames), 1),
                          "balón visto": f"{total['balon_visto']}/{total['balon']}", "balones falsos por fotograma": round(total["balon_falso"] / max(1, total["balon_claro"]), 1)})
     return _done(rows, missing)

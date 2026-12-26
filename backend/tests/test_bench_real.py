@@ -40,12 +40,26 @@ def test_sin_los_videos_se_dice_que_falta_y_no_se_borra_lo_medido(tmp_path, monk
     (tmp_path / "benchmark.json").write_text(json.dumps({"casos": {"real_deteccion": before}}))
     assert run.main(["real_deteccion", "real_jugadas"], tmp_path) == 0
     assert json.loads((tmp_path / "benchmark.json").read_text())["casos"] == {"real_deteccion": before}
-    assert "upload.wikimedia.org" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "commons.wikimedia.org/wiki/File:" in said and "como " in said
+
+
+def test_dos_anotaciones_comparten_un_video(tmp_path, monkeypatch):
+    notes, videos = tmp_path / "notas", tmp_path / "videos"
+    notes.mkdir(), videos.mkdir()
+    monkeypatch.setenv("ENTRELINEAS_VIDEOS_REALES", str(videos))
+    monkeypatch.setattr(real, "HERE", notes)
+    for note in ({"id": "uno"}, {"id": "uno-2", "archivo": "uno", "desde_s": 120.0}):
+        (notes / f"{note['id']}.json").write_text(json.dumps(note))
+    assert real.clips()[0] == [] and len(real.clips()[1]) == 1                  # se pide una sola vez
+    (videos / "uno.mp4").touch()
+    found, missing = real.clips()
+    assert [(c.id, c.path.name, real.name(c)) for c in found] == [("uno", "uno.mp4", "uno"), ("uno-2", "uno.mp4", "uno")] and not missing
 
 
 @pytest.mark.parametrize("path", sorted(real.HERE.glob("*.json")), ids=lambda p: p.stem)
 def test_cada_anotacion_dice_de_donde_sale(path):
     d = json.loads(path.read_text())
-    assert d["id"] == path.stem and d["reparto"] in ("ajuste", "evaluacion")
+    assert d["id"] == path.stem and d["reparto"] in ("ajuste", "evaluacion", "otro tramo")
     assert all(d[k] for k in ("autor", "licencia", "licencia_url", "pagina", "video", "anotado_por", "camara"))
     assert [c["t0"] for c in d["contactos"]] == sorted(c["t0"] for c in d["contactos"]) and all(c["t0"] <= c["t1"] <= d["hasta_s"] + 1 for c in d["contactos"])
