@@ -18,6 +18,9 @@ def test_de_contactos_a_jugadas():
         ("pass", 1, "local"), ("reception", 2, "local"),
         ("pass", 3, "local"), ("reception", 5, "local"),        # el rival solo la desvía
         ("loss", 6, "local"), ("recovery", 7, "visitante")]     # y el saque de después de la pausa no es un pase del de antes
+    found = real.plays([touch(0, "local"), touch(3, "visitante", "toque"), touch(5, "visitante", "toque"), touch(6, "desconocido", "toque"), touch(8, "visitante")], [])
+    assert [(e["type"], e["t"], e["team_id"]) for e in found] == [
+        ("loss", 1, "local"), ("recovery", 3, "visitante"), ("pass", 3, "visitante"), ("reception", 5, "visitante")]     # dos rivales seguidos sí la tienen
 
 
 def test_cuenta_personas_y_balon_de_un_fotograma():

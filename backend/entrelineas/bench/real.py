@@ -64,20 +64,28 @@ def clips() -> tuple[list[RealClip], list[str]]:
 
 
 def plays(contacts: list[dict[str, Any]], pauses: list[list[float]]) -> list[dict[str, Any]]:
-    """De quién toca el balón y cuándo, a pases, recepciones, pérdidas y recuperaciones, con las reglas de la aplicación.
+    """De quién toca el balón y cuándo, a pases, recepciones, pérdidas y recuperaciones, con las definiciones de la aplicación.
 
-    Un solo toque de un rival no cambia la posesión, y con el juego parado entre medias no hay jugada."""
+    Un toque suelto de un rival entre dos del mismo equipo es un desvío: el pase sigue siendo pase. Si después lo juega otro
+    rival, la posesión cambió con aquel toque. Con el juego parado entre medias, o si no se sabe quién la tocó, no hay jugada."""
     out: list[dict[str, Any]] = []
+    order = sorted(contacts, key=lambda c: c["t0"])
+
+    def stopped(a: dict[str, Any], b: dict[str, Any]) -> bool:
+        return any(p < b["t0"] and q > a["t1"] for p, q in pauses)
+
     last = None
-    for c in sorted(contacts, key=lambda c: c["t0"]):
-        if last and any(a < c["t0"] and b > last["t1"] for a, b in pauses):
+    for c, after in zip(order, [*order[1:], None], strict=True):
+        if c["equipo"] == "desconocido" or (last and stopped(last, c)):
             last = None
-        if last and c["equipo"] != last["equipo"]:
-            if c["tipo"] == "toque":
+        if c["equipo"] == "desconocido":
+            continue
+        if last and c["equipo"] == last["equipo"]:
+            out += [{"type": "pass", "t": last["t1"], "team_id": last["equipo"]}, {"type": "reception", "t": c["t0"], "team_id": c["equipo"]}]
+        elif last:
+            if c["tipo"] == "toque" and (after is None or after["equipo"] != c["equipo"] or stopped(c, after)):
                 continue
             out += [{"type": "loss", "t": last["t1"], "team_id": last["equipo"]}, {"type": "recovery", "t": c["t0"], "team_id": c["equipo"]}]
-        elif last:
-            out += [{"type": "pass", "t": last["t1"], "team_id": last["equipo"]}, {"type": "reception", "t": c["t0"], "team_id": c["equipo"]}]
         last = c
     return out
 

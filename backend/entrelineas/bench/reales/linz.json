@@ -39,19 +39,12 @@
   {"t0": 51.85, "t1": 51.85, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 926, "y": 479},
   {"t0": 52.66, "t1": 52.66, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 890, "y": 529},
   {"t0": 57.33, "t1": 57.33, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 1380, "y": 474},
-  {"t0": 59.54, "t1": 59.54, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1444, "y": 454},
-  {"t0": 60.1, "t1": 60.1, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 1260, "y": 472},
-  {"t0": 62.11, "t1": 68.65, "equipo": "local", "tipo": "manos", "portero": true, "seguro": true, "x": 1204, "y": 502},
   {"t0": 80.29, "t1": 80.29, "equipo": "local", "tipo": "balon_parado", "portero": true, "seguro": true, "x": 1550, "y": 476},
   {"t0": 83.16, "t1": 83.16, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 968, "y": 508},
   {"t0": 85.31, "t1": 85.31, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 910, "y": 473},
-  {"t0": 85.32, "t1": 85.32, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 888, "y": 476},
-  {"t0": 87.35, "t1": 89.9, "equipo": "local", "tipo": "control", "portero": false, "seguro": false, "x": 968, "y": 441},
-  {"t0": 90.65, "t1": 91.67, "equipo": "visitante", "tipo": "balon_parado", "portero": false, "seguro": false, "x": 697, "y": 460},
   {"t0": 91.7, "t1": 91.7, "equipo": "visitante", "tipo": "balon_parado", "portero": false, "seguro": false, "x": 713, "y": 474},
   {"t0": 93.56, "t1": 94.64, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": true, "x": 816, "y": 414},
   {"t0": 96.23, "t1": 97.9, "equipo": "visitante", "tipo": "control", "portero": false, "seguro": false, "x": 900, "y": 518},
-  {"t0": 97.88, "t1": 97.88, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 995, "y": 409},
   {"t0": 100.48, "t1": 100.48, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 760, "y": 958},
   {"t0": 101.69, "t1": 101.69, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 608, "y": 644},
   {"t0": 103.16, "t1": 103.16, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 494, "y": 458},
@@ -60,21 +53,14 @@
   {"t0": 105.5, "t1": 105.5, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": true, "x": 639, "y": 456},
   {"t0": 107.35, "t1": 107.35, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 1183, "y": 610},
   {"t0": 107.77, "t1": 107.77, "equipo": "local", "tipo": "toque", "portero": false, "seguro": true, "x": 975, "y": 631},
-  {"t0": 109.13, "t1": 109.13, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 1085, "y": 684},
   {"t0": 109.16, "t1": 109.16, "equipo": "desconocido", "tipo": "toque", "portero": false, "seguro": false, "x": 1095, "y": 680},
-  {"t0": 112.72, "t1": 112.72, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 1384, "y": 608},
-  {"t0": 112.72, "t1": 112.74, "equipo": "local", "tipo": "toque", "portero": false, "seguro": false, "x": 1360, "y": 602}
+  {"t0": 112.72, "t1": 112.72, "equipo": "visitante", "tipo": "toque", "portero": false, "seguro": false, "x": 1384, "y": 608}
  ],
  "pausas": [
   [0, 34.9],
-  [0, 34.98],
-  [58.6, 60],
   [58.7, 60],
   [60, 80.28],
-  [60, 80.3],
   [85.5, 91.67],
-  [85.5, 91.7],
-  [113.7, 120],
   [113.8, 120]
  ]
 }
