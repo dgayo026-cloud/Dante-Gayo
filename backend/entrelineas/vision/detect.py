@@ -66,7 +66,10 @@ def find_grass(img: np.ndarray, min_ratio: float = .10) -> Grass:
     ratio = float((mask > 0).mean())
     # La zona del campo se busca a baja resolución: basta para decidir qué está dentro y qué es fondo.
     small = cv2.resize(mask, None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA)
-    small = cv2.morphologyEx((small > 100).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    # El campo es ancho y seguido. Árboles, setos y taludes también son verdes, pero los separa una pista, una valla o un muro:
+    # aquí no se cierran huecos, porque un cierre salta esa franja y mete el fondo entero en el campo. Los que dejan los jugadores
+    # los tapa la envolvente.
+    small = cv2.morphologyEx((small > 100).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, max(5, small.shape[1] // 16)), np.uint8))
     contours, _ = cv2.findContours(small, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if ratio < min_ratio or not contours:
         return Grass(mask, ratio, None)

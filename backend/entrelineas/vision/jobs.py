@@ -1,4 +1,4 @@
-"""Trabajos de visión: `cuts`, `tracking`, `proposals` y `calibration_motion`.
+"""Trabajos de visión: `cuts`, `tracking`, `proposals`, `calibration_motion` y `models` (descargar los detectores).
 
 El seguimiento va en dos pasos. `observe` recorre el vídeo por trozos de unos 20 s y guarda lo que ve (detecciones, color y
 movimiento de cámara): es casi todo el tiempo y es lo que se conserva si se cancela. `link` une después las detecciones de todo
@@ -36,7 +36,7 @@ from .frames import FrameReader, source_path
 from .motion import CameraMotion, Pair
 from .track import CONFIGS, Tracker, TrackResult, track_ball
 
-VERSION = 2              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
+VERSION = 3              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
 CHUNK_S = 20.0
 WARM_UP_S = 1.0          # al reanudar, el detector y la cámara vuelven a coger el hilo antes del trozo
 _MIN_PIECE_S = .5
@@ -152,7 +152,8 @@ def tracking(ctx: JobContext) -> dict[str, Any]:
     """payload: asset_id, profile, t_start?, t_end?, config?, replace_confirmed?"""
     conn, p = ctx.conn, ctx.payload
     asset = _ready_asset(conn, p["asset_id"])
-    config = profiles.resolve(p.get("profile") or "basico", p.get("config"))
+    profile = p.get("profile") or profiles.default(ctx.settings)
+    config = profiles.resolve(profile, p.get("config"))
     detector = profiles.build_detector(config, ctx.settings)     # antes que nada: si falta el modelo, no se deja nada a medias
     a, b = _range(asset, p.get("t_start"), p.get("t_end"))
     skipped = Timeline.load(conn, asset["match_id"]).blocked.get(asset["id"], [])
@@ -168,7 +169,7 @@ def tracking(ctx: JobContext) -> dict[str, Any]:
 
     fields = {"status": "running", "t_start": a, "t_end": b, "model": detector.model}
     run = db.update(conn, "analysis_runs", run["id"], fields) if run else db.insert(conn, "analysis_runs", {
-        **fields, "match_id": asset["match_id"], "asset_id": asset["id"], "kind": "tracking", "profile": p.get("profile") or "basico", "config": config, "config_hash": digest})
+        **fields, "match_id": asset["match_id"], "asset_id": asset["id"], "kind": "tracking", "profile": profile, "config": config, "config_hash": digest})
     folder = service.home(ctx.settings, asset) / "analisis" / run["id"]
     try:
         seen, facts = _observe_all(ctx, asset, run, detector, ranges, folder)
@@ -285,7 +286,7 @@ def _load_piece(conn: sqlite3.Connection, run_id: str, folder: Path, a: float) -
 
 def _known_cuts(ctx: JobContext, asset: db.Row, a: float, b: float, path: Path) -> list[float]:
     run = db.one(ctx.conn, """SELECT stats FROM analysis_runs WHERE asset_id=? AND kind='cuts' AND status='done' AND is_active=1 AND t_start<=? AND t_end>=?
-        ORDER BY created_at DESC LIMIT 1""", (asset["id"], a + 1e-3, b - 1e-3))
+        AND json_extract(model, '$.version')=? ORDER BY created_at DESC LIMIT 1""", (asset["id"], a + 1e-3, b - 1e-3, str(VERSION)))
     found = run["stats"]["cuts"] if run else shot_cuts.analyze(path, asset, a, b, check=ctx.check, on_progress=ctx.progress).cuts
     return [c for c in found if a <= c < b]
 
@@ -432,3 +433,16 @@ def calibration_motion(ctx: JobContext) -> dict[str, Any]:
     from . import calibration
     with ctx.stage("camara", 0, 1, "Siguiendo el movimiento de la cámara"):
         return calibration.run_motion(ctx.conn, ctx.settings, ctx.payload["calibration_id"], check=ctx.check, on_progress=ctx.progress)
+
+
+@job("models", lane="media")
+def download_models(ctx: JobContext) -> dict[str, Any]:
+    """Descarga y verifica los detectores que falten. Cancelar o fallar no deja archivos a medias."""
+    from . import models
+    missing = [m for m in models.MODELS.values() if not models.is_installed(m.id, ctx.settings)]
+    total, done = sum(m.size_bytes for m in missing) or 1, 0
+    for m in missing:
+        with ctx.stage(m.id, done / total, (done + m.size_bytes) / total, f"Descargando {m.name}"):
+            models.download(m.id, ctx.settings, on_progress=ctx.progress, check=ctx.check)
+        done += m.size_bytes
+    return {"installed": [m.id for m in missing]}

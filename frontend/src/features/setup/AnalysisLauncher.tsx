@@ -3,11 +3,12 @@ import { useState } from 'react'
 import { api } from '@/api/client'
 import type { AnalysisProfile, Segment } from '@/api/types'
 import { JobRow } from '@/features/jobs/JobRow'
+import { defaultProfile, ModelsDownload } from '@/features/jobs/ModelsDownload'
 import { ReplaceConfirmed } from '@/features/jobs/ReplaceConfirmed'
 import { relevantJobs } from '@/features/jobs/useJobs'
 import { fmtNumber, t } from '@/i18n'
 import { fmtTime } from '@/lib/time'
-import { Button, ErrorBox, Field, Loading, Select, toast } from '@/ui'
+import { Button, Chip, ErrorBox, Field, Loading, Select, toast } from '@/ui'
 import { isLive } from './clock'
 import { useFrame, useMatchAction, useSetup } from './context'
 
@@ -43,7 +44,7 @@ export function AnalysisLauncher({ tracked }: { tracked: boolean }) {
   if (job) return <JobRow job={job} />
 
   const profiles = hardware.data?.profiles ?? []
-  const profile = profiles.find((p) => p.id === chosen) ?? profiles.find((p) => p.available) ?? profiles[0]
+  const profile = profiles.find((p) => p.id === chosen) ?? defaultProfile(profiles)
   const range = analysisRange(scope, match.segments, asset.id, asset.duration_s ?? 0, now)
   const cost = profile && costLabel(profile, range.t_end - range.t_start)
   return (
@@ -57,10 +58,11 @@ export function AnalysisLauncher({ tracked }: { tracked: boolean }) {
             {profiles.map((p) => (
               <label key={p.id} className={p.available ? undefined : 'off'}>
                 <input type="radio" name="profile" disabled={!p.available} checked={p.id === profile.id} onChange={() => setChosen(p.id)} />
-                <span><strong>{p.label}</strong><span className="small muted">{p.available ? p.description : p.unavailable_reason ?? t('comun.no_disponible')}</span></span>
+                <span><strong>{p.label}{p.recommended && <> <Chip outline>{t('biblioteca.perfil_recomendado')}</Chip></>}</strong><span className="small muted">{p.available ? p.description : p.unavailable_reason ?? t('comun.no_disponible')}</span></span>
               </label>
             ))}
           </fieldset>
+          <ModelsDownload hardware={hardware.data} />
           <Field label={t('biblioteca.analisis_que')}>
             {(f) => (
               <Select {...f} value={scope} onChange={(e) => setScope(e.target.value as Scope)}>

@@ -28,15 +28,17 @@ class Profile:
 
 PROFILES: dict[str, Profile] = {p.id: p for p in (
     Profile("basico", "Básico (sin modelo)",
-            "Busca figuras que destacan sobre el césped. No descarga nada. Se pierde con equipaciones verdes, sombras duras y grupos de jugadores.",
+            "Busca figuras que destacan sobre el césped. No descarga nada, pero en vídeo real se deja a la mitad de los jugadores o más. Úsalo solo si no puedes instalar los modelos.",
             {"detector": "basico", "hz": 10.0, "max_width": 1280, "tracker": "dos_etapas", "ball": True}, 0.6),
     Profile("rapido", "Rápido",
             "YOLOX-tiny por mosaicos. Para una primera pasada. Le cuestan los jugadores muy lejanos y el balón pequeño.",
-            {"detector": "yolox_tiny", "hz": 8.0, "max_width": 1280, "tracker": "dos_etapas", "ball": True, "view_px": 416, "min_conf": .15}, 2.0, "yolox_tiny"),
+            {"detector": "yolox_tiny", "hz": 8.0, "max_width": 1920, "tracker": "dos_etapas", "ball": True, "view_px": 416, "min_conf": .15}, 2.0, "yolox_tiny"),
     Profile("detallado", "Detallado",
             "YOLOX-s por mosaicos, con más resolución. Tarda bastante más: úsalo en los minutos que te interesen.",
             {"detector": "yolox_s", "hz": 10.0, "max_width": 1920, "tracker": "dos_etapas", "ball": True, "view_px": 640, "min_conf": .15}, 6.0, "yolox_s"),
 )}
+# El que se propone si está instalado. En vídeo real de grada el básico ve a la mitad de los jugadores o menos (docs/MODELOS.md).
+RECOMMENDED = "rapido"
 # Por debajo de 5 Hz alguien que esprinta ya no se solapa consigo mismo entre dos fotogramas.
 _LIMITS = {"hz": (5.0, 30.0), "max_width": (320, 3840), "view_px": (208, 1280), "min_conf": (.05, .9)}
 
@@ -59,6 +61,11 @@ def resolve(profile_id: str, overrides: dict[str, Any] | None = None) -> dict[st
     return config
 
 
+def default(settings: Settings | None = None) -> str:
+    """Perfil cuando nadie elige: el recomendado si su modelo está instalado; si no, el que no necesita nada."""
+    return RECOMMENDED if models.is_installed(PROFILES[RECOMMENDED].model_id or "", settings) else "basico"
+
+
 def build_detector(config: dict[str, Any], settings: Settings | None = None) -> Detector:
     if config["detector"] == "basico":
         return BasicDetector(BasicConfig(ball=config["ball"]))
@@ -76,9 +83,8 @@ def available(settings: Settings | None = None, conn: sqlite3.Connection | None 
         reason = None
         if p.model_id and not models.is_installed(p.model_id, settings):
             spec = models.MODELS[p.model_id]
-            reason = (f"Falta descargar {spec.name} ({spec.size_bytes / 1e6:.0f} MB). En una terminal, dentro de la carpeta backend: "
-                      "uv run entrelineas modelos descargar")
-        out.append({"id": p.id, "label": p.label, "description": p.description, "available": reason is None, "unavailable_reason": reason,
+            reason = f"Falta descargar {spec.name} ({spec.size_bytes / 1e6:.0f} MB)."
+        out.append({"id": p.id, "label": p.label, "description": p.description, "recommended": p.id == RECOMMENDED, "available": reason is None, "unavailable_reason": reason,
                     "config": p.config, "cost": _cost(p, conn)})
     return out
 

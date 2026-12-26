@@ -80,6 +80,12 @@ def hardware(conn: Conn, cfg: Cfg) -> dict:
     return models.hardware_info(cfg, conn)
 
 
+@router.post("/system/models", status_code=202)
+def download_models(conn: Conn) -> dict:
+    """Baja los detectores que falten. Es la única petición a internet que hace la aplicación, y solo cuando se pide."""
+    return job_view(core.enqueue(conn, "models", dedupe_key="models"))
+
+
 # ── Trabajos ─────────────────────────────────────────────────────────────────────────────────
 
 

@@ -24,6 +24,7 @@ from .detect import Grass
 
 # La claridad pesa menos que el tono: medio campo al sol y medio a la sombra no hacen dos equipos.
 _WEIGHTS = np.array([.6, 1.0, 1.0])
+SAME_AS_GRASS = 20.0         # más cerca que esto del césped de al lado, el píxel es césped y no camiseta
 SAME_COLOR = 18.0            # por debajo, dos camisetas no se distinguen con fiabilidad en píxeles tan pequeños
 _REACH = 26.0                # radio de un grupo
 _MIN_MARGIN = .3             # ventaja mínima sobre el segundo grupo para asignar
@@ -43,12 +44,30 @@ def torso_colors(img: np.ndarray, detections: np.ndarray, grass: Grass | None) -
             continue
         lab = cv2.cvtColor(patch, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
         if grass is not None:
-            shirt = grass.mask[a:b, c:e].reshape(-1) == 0
-            if shirt.mean() < .3:
+            like = grass.mask[a:b, c:e].reshape(-1) > 0
+            if like.any() and (near := _grass_around(img, grass, d)) is not None:
+                # La máscara va por tono, y una camiseta amarilla o verde lima también cae ahí: además tiene que parecerse al césped de al lado.
+                like &= distance(lab, near) < SAME_AS_GRASS
+            if like.mean() > .7:
                 continue
-            lab = lab[shirt]
+            lab = lab[~like]
         out[i] = np.median(lab, axis=0)
     return out
+
+
+def _grass_around(img: np.ndarray, grass: Grass, d: np.ndarray) -> np.ndarray | None:
+    """Color Lab del césped a los lados de la caja, con la luz que hay ahí. None si no hay césped."""
+    h, w = img.shape[:2]
+    a, b = int(max(0, d["y"] * h)), int(min(h, (d["y"] + 1.1 * d["h"]) * h))
+    parts = []
+    for x0, x1 in ((d["x"] - .8 * d["w"], d["x"] - .1 * d["w"]), (d["x"] + 1.1 * d["w"], d["x"] + 1.8 * d["w"])):
+        c, e = int(max(0, x0 * w)), int(min(w, x1 * w))
+        if e > c:
+            parts.append(img[a:b, c:e][grass.mask[a:b, c:e] > 0])
+    px = np.concatenate(parts) if parts else np.zeros((0, 3), np.uint8)
+    if len(px) < 12:
+        return None
+    return np.median(cv2.cvtColor(px.reshape(1, -1, 3), cv2.COLOR_BGR2LAB)[0].astype(float), axis=0)
 
 
 def distance(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -116,6 +135,7 @@ def classify(tracks: list[TrackColor], analysed_s: float) -> tuple[list[Label], 
     d = np.stack([distance(colors, c) for c in centers], 1)
     own = d.argmin(1)
     presence = np.bincount(own, seconds, len(centers)) / analysed_s
+    centers, d, own, presence = _join_shades(centers, d, own, presence)
     order = np.argsort(-presence)
     teams = [int(k) for k in order[:2] if presence[k] >= _TEAM_PRESENCE]
     # Dos «equipos» casi del mismo color son uno mal partido, o dos que no sé separar: en ambos casos no se asigna equipo.
@@ -157,6 +177,31 @@ def classify(tracks: list[TrackColor], analysed_s: float) -> tuple[list[Label], 
         else:
             labels.append(Label("person", k, None, None))
     return labels, groups
+
+
+def _join_shades(centers: np.ndarray, d: np.ndarray, own: np.ndarray, presence: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Junta al equipo que sale corto los grupos de su mismo tono con otra luz: un peto a la sombra, o visto de lado con la manga.
+
+    Solo si sale claramente más corto que el otro: así un árbitro o un portero de tono parecido no se suman a un equipo completo."""
+    while len(centers) > 2:
+        big, small = np.argsort(-presence)[:2]
+        if presence[small] < _TEAM_PRESENCE or presence[small] >= .75 * presence[big]:
+            break
+        hue = np.array([np.arctan2(c[2] - 128, c[1] - 128) for c in centers])
+        chroma = np.hypot(centers[:, 1] - 128, centers[:, 2] - 128)
+        turn = np.abs((hue - hue[small] + np.pi) % (2 * np.pi) - np.pi)
+        near, far = distance(centers, centers[small]), distance(centers, centers[big])
+        ok = (chroma > 15) & (turn < np.radians(25)) & (near < 45) & (near < .6 * far) & (presence + presence[small] < 1.3 * presence[big])
+        ok[[big, small]] = False
+        if not ok.any():
+            break
+        k = int(np.where(ok, near, np.inf).argmin())
+        d[:, small] = np.minimum(d[:, small], d[:, k])
+        own = np.where(own == k, small, own)
+        presence[small] += presence[k]
+        own = own - (own > k)
+        centers, d, presence = np.delete(centers, k, 0), np.delete(d, k, 1), np.delete(presence, k)
+    return centers, d, own, presence
 
 
 def _hex_to_lab(value: str | None) -> np.ndarray | None:

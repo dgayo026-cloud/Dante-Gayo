@@ -110,3 +110,16 @@ def test_sobre_video_sintetico_con_insertos(synth_dir):
     shots = cuts.analyze(clip.path, {}, 0.0, 14.0)
     assert shots.cuts == pytest.approx(clip.cuts)
     assert [(s["kind"], round(s["t_start"], 3), round(s["t_end"], 3)) for s in shots.segments] == [("closeup", 4.0, 6.4), ("replay", 9.0, 12.0)]
+
+
+@pytest.mark.parametrize(("change", "direct", "at"), [
+    # Medidos en dos partidos reales grabados desde la grada (docs/MODELOS.md): (‰ de imagen que cambia, diferencia directa).
+    ([1, 1.5, 7.5, 6.7, 1.5, 1], [4.8, 5, 7.7, 8.9, 5, 4.8], None),                       # tirón del estabilizador
+    ([2.2, 2, 16, 10.8, 2.2, 2], [6.1, 6, 6.2, 8.2, 6, 6.1], None),                       # el tirón más fuerte
+    ([.1, .1, 7.2, 1, .1, .1], [2, 2, 5, 4.4, 2, 2], None),                               # aislado, pero la imagen es casi la misma
+    ([13, 13.5, 51.9, 14.9, 13, 14], [14, 14.3, 22.8, 17.7, 14, 14], 2),                  # corte en plena panorámica
+    ([.7, .8, 8.8, 1.2, .7, .8], [9.4, 9.4, 17, 9.8, 9.4, 9], 2),                         # corte que deja el mismo encuadre
+    ([7.5, 7.9, np.inf, 10.2, 7, 8], [12, 13, 45.8, 13.6, 12, 12], 2),                    # otro sitio del campo
+], ids=["tiron", "tiron_fuerte", "tiron_aislado", "en_panoramica", "mismo_encuadre", "otro_sitio"])
+def test_un_tiron_de_camara_no_es_un_corte(change, direct, at):
+    assert cuts._jump(np.array(change, float), np.array(direct, float), cuts.CutConfig()) == at

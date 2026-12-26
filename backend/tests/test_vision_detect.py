@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from entrelineas.errors import AppError
+from entrelineas.jobs import core
 from entrelineas.synth.coded import stamp
 from entrelineas.synth.scenarios import short
 from entrelineas.vision import detect, models, profiles
@@ -200,13 +201,53 @@ def test_una_descarga_mala_no_deja_nada(settings, server, monkeypatch, fault):
         assert "yolox_tiny.onnx" in err.value.message and "github.com" in err.value.message or server.url.split(":")[0] in err.value.message
 
 
+def test_los_modelos_se_descargan_desde_la_aplicacion(settings, conn, client, server, monkeypatch):
+    body = np.random.default_rng(1).bytes(120_000)
+    server.body = body
+    for mid in models.MODELS:
+        monkeypatch.setitem(models.MODELS, mid, replace(models.MODELS[mid], url=server.url, sha256=hashlib.sha256(body).hexdigest(), size_bytes=len(body)))
+    asked = client.post("/api/system/models")
+    assert asked.status_code == 202 and asked.json()["kind"] == "models"
+    assert client.post("/api/system/models").json()["id"] == asked.json()["id"], "pulsar dos veces no descarga dos veces"
+    done, = core.run_pending(conn, settings, "media")
+    assert done["status"] == "done" and done["result"] == {"installed": list(models.MODELS)}
+    assert all(p["available"] for p in client.get("/api/meta/hardware").json()["profiles"]) and profiles.default(settings) == "rapido"
+    client.post("/api/system/models")                                             # con todo instalado no hace nada
+    assert core.run_pending(conn, settings, "media")[0]["result"] == {"installed": []}
+
+
+def test_si_la_descarga_falla_el_trabajo_dice_por_que(settings, conn, client, monkeypatch):
+    fake_model(monkeypatch, "http://127.0.0.1:9/m.onnx", b"x" * 1000)
+    client.post("/api/system/models")
+    job, = core.run_pending(conn, settings, "media")
+    assert job["status"] == "error" and job["error"]["code"] == "sin_descarga" and not list(settings.models_dir.iterdir())
+
+
+def test_los_arboles_y_el_talud_de_detras_no_son_campo():
+    """Visto en vídeo real: el verde del fondo entraba en la zona del campo y el detector buscaba jugadores en los tejados."""
+    img = np.full((720, 1280, 3), (205, 200, 195), np.uint8)
+    green, rng = (45, 140, 80), np.random.default_rng(3)
+    cv2.rectangle(img, (0, 150), (1280, 235), (40, 120, 70), -1)                  # talud
+    for x in range(20, 1280, 60):
+        cv2.fillConvexPoly(img, np.array([[x, 40 + x % 7 * 6], [x - 26, 160], [x + 26, 160]]), (38, 95, 55))
+    cv2.rectangle(img, (0, 236), (1280, 258), (60, 60, 150), -1)                  # pista de atletismo
+    cv2.rectangle(img, (0, 259), (1280, 720), green, -1)
+    for x, y in rng.integers((40, 300), (1240, 700), (20, 2)):
+        cv2.rectangle(img, (int(x), int(y) - 40), (int(x) + 16, int(y)), (200, 60, 30), -1)
+    region = detect.find_grass(img).region
+    assert not region[:250].any(), "árboles, talud y pista quedan fuera"
+    assert (region[275:710, 10:1270] > 0).mean() > .99, "y el campo entero, dentro"
+
+
 def test_sin_modelo_se_explica_y_el_basico_sigue_disponible(settings):
     with pytest.raises(AppError) as err:
         models.load_session("yolox_s", settings)
     assert err.value.code == "falta_modelo" and "Básico" in err.value.message
+    assert profiles.default(settings) == "basico"
     by_id = {p["id"]: p for p in profiles.available(settings)}
     assert by_id["basico"]["available"] and by_id["basico"]["unavailable_reason"] is None
     assert not by_id["detallado"]["available"] and "36 MB" in by_id["detallado"]["unavailable_reason"]
+    assert [p["id"] for p in profiles.available(settings) if p["recommended"]] == ["rapido"]
     path = models.path_of("yolox_s", settings)
     path.write_bytes(b"otro archivo")
     with pytest.raises(AppError) as err:
@@ -219,7 +260,7 @@ def test_hardware_con_la_forma_del_contrato(settings, conn):
     assert set(info) == {"providers", "cpu_count", "memory_gb", "platform", "models", "profiles"}
     assert "CPUExecutionProvider" in info["providers"]
     assert {m["id"] for m in info["models"]} == {"yolox_tiny", "yolox_s"} and all(m["license"] == "Apache-2.0" and not m["installed"] for m in info["models"])
-    assert all(set(p) == {"id", "label", "description", "available", "unavailable_reason", "config", "cost"} for p in info["profiles"])
+    assert all(set(p) == {"id", "label", "description", "recommended", "available", "unavailable_reason", "config", "cost"} for p in info["profiles"])
 
 
 def test_ajustes_de_perfil_validados():

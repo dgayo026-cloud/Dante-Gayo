@@ -38,17 +38,19 @@ from ..intervals import EPS, Interval
 from . import identity, paths
 from . import samples as smp
 
-METHOD = "control-2"
+METHOD = "control-3"
 THRESHOLDS = ("control_distance", "control_speed", "control_min_s", "contested_margin", "ball_max_gap_s", "proposal_tolerance_s")
 PLAYER_M = 1.8              # altura media: la unidad «altura de jugador» son 1,8 m
 DEPTH = 2.0                 # en la imagen, el fondo del campo está comprimido: una distancia vertical vale al menos el doble
 SPEED_WINDOW_S = 0.2
 JOIN_S = 0.6                # un control que se suelta y se recupera antes de esto es el mismo (balón por delante al conducir)
 FLIGHT_H = 1.4              # menos recorrido que esto (unos 2,5 m) no se distingue de un balón dividido
-TOUCH_KICK = 3.0            # cambio de velocidad del balón, en alturas/s, que delata un toque (unos 5 m/s)
+APART_H = 1.0               # con los dos a la vista y más separados que esto, un pase corto sí es un pase
+TOUCH_KICK = 1.25           # cambio de velocidad del balón, en alturas/s, que delata un toque (unos 2 m/s)
+FLIGHT_S = 5.0              # ni un saque de portero está más tiempo en el aire: si tarda más, alguien la tuvo entre medias y no se vio
 OUT_M = 0.5
 BLIND_S = 0.5               # más tiempo sin ver el balón ya no es un parpadeo del detector
-MIN_TEAM_CONF = 0.6
+MIN_TEAM_CONF = 0.3
 CHUNK_S, MARGIN_S = 120.0, 15.0     # un rato largo se calcula por trozos con margen, para no cargar una parte entera de golpe
 
 
@@ -243,6 +245,12 @@ class _Teller:
         j = max(i, j - 1)
         return float(np.linalg.norm(self.s.step[j] - self.s.step[i])), float(self.s.seen[max(0, i - 3):j + 4].mean())
 
+    def apart(self, a: Touch, b: Touch) -> float:
+        """Alturas que separan a los dos cuando el balón cambia de uno a otro. Cero si no se ve a los dos a la vez: podrían ser el mismo."""
+        i, j = np.searchsorted(self.s.t, [a.t1 - EPS, b.t0 - EPS])
+        gap = min(self.s.dist[i, b.k], self.s.dist[j, a.k])
+        return float(gap) if np.isfinite(gap) else 0.0
+
     def blind(self, a: float, b: float) -> float:
         """Segundos seguidos sin ver el balón, como mucho, entre dos instantes."""
         i, j = np.searchsorted(self.s.t, [a - EPS, b + EPS])
@@ -324,6 +332,8 @@ class _Teller:
             return
         travel, seen = self.flight(a.t1, b.t0)
         dt = b.t0 - a.t1
+        if dt > FLIGHT_S:
+            return
         qa, qb = self.quality(a), self.quality(b)
         base = {"balon": seen, "equipos": min(ca, cb), **{f"{k}_origen": v for k, v in qa.items()}, **{f"{k}_destino": v for k, v in qb.items()}}
         metres = _num(travel * PLAYER_M)
@@ -333,7 +343,7 @@ class _Teller:
             way += f", {_num(lost)} s de ellos sin verse"
         got = f"Control de {_num(b.t1 - b.t0)} s a {_num(b.distance * PLAYER_M)} m" if b.kind == "control" else "Un solo toque, sin control"
         if ta == tb:
-            if travel < FLIGHT_H:
+            if travel < FLIGHT_H and self.apart(a, b) < APART_H:
                 return                      # demasiado cerca: puede ser el mismo jugador con otra pista, o un balón dividido
             p = self.add("pass", a, a.t1, base, [way, got], b, "receiver", b.t0, t_end=b.t0, outcome="success", attrs={"deflected": True} if deflected else None)
             r = self.add("reception", b, b.t0, base, [way, got], a, "", a.t1, outcome="success", attrs={"first_touch": "one_touch"} if b.kind == "touch" else None)

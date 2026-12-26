@@ -6,10 +6,11 @@ import { api } from '@/api/client'
 import { refresh, useAction } from '@/api/queries'
 import type { Id } from '@/api/types'
 import { JobRow } from '@/features/jobs/JobRow'
+import { ModelsDownload } from '@/features/jobs/ModelsDownload'
 import { isActive, relevantJobs, useJobs } from '@/features/jobs/useJobs'
 import { fmtBytes } from '@/features/library/format'
 import { fmtNumber, t } from '@/i18n'
-import { Button, Check, ErrorBox, Field, Loading, Notice, Select, Status, toast } from '@/ui'
+import { Button, Check, ErrorBox, Field, Loading, Select, Status, toast } from '@/ui'
 
 export function ModelsSection() {
   const q = useQuery({ queryKey: ['hardware'], queryFn: api.hardware, staleTime: 60_000 })
@@ -33,7 +34,7 @@ export function ModelsSection() {
             <td className="aj-short">{m.installed ? <Status tone="good">{t('biblioteca.modelo_instalado')}</Status> : <Status tone="idle">{t('biblioteca.modelo_sin_instalar')}</Status>}</td></tr>
         ))}</tbody>
       </table></div>
-      {h.models.some((m) => !m.installed) && <Notice><p>{t('biblioteca.modelos_descargar')}</p><Command>uv run entrelineas modelos descargar</Command></Notice>}
+      <ModelsDownload hardware={h} />
       <h3>{t('biblioteca.perfiles_titulo')}</h3>
       <div className="lib-table"><table className="table aj-stack">
         <thead><tr><th>{t('biblioteca.perfil')}</th><th>{t('biblioteca.perfil_coste')}</th><th>{t('biblioteca.filtro_estado')}</th></tr></thead>

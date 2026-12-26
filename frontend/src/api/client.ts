@@ -67,6 +67,8 @@ export const api = {
   storage: () => http<T.Storage>('GET', `/storage`),
   formats: () => http<T.FormatDef[]>('GET', `/meta/formats`),
   hardware: () => http<T.Hardware>('GET', `/meta/hardware`),
+  /** Baja los detectores que falten (`kind: 'models'`): se sigue y se cancela en /jobs. */
+  downloadModels: () => http<T.Job>('POST', `/system/models`),
   /** Carpetas de este equipo desde las que se puede enlazar un vídeo por su ruta. */
   importDirs: () => http<T.ImportDirs>('GET', `/system/import-dirs`),
   /** Lista completa de las añadidas desde Ajustes; las fijas (`fixed`) no se mandan ni se quitan. */

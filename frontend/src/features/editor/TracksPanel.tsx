@@ -7,6 +7,7 @@ import { api } from '@/api/client'
 import { keys, refreshMatch, useAction } from '@/api/queries'
 import type { AnalysisRun } from '@/api/types'
 import { JobRow } from '@/features/jobs/JobRow'
+import { defaultProfile, ModelsDownload } from '@/features/jobs/ModelsDownload'
 import { Proposals } from '@/features/jobs/Proposals'
 import { ReplaceConfirmed } from '@/features/jobs/ReplaceConfirmed'
 import { isActive, relevantJobs } from '@/features/jobs/useJobs'
@@ -67,7 +68,7 @@ function Analysis() {
   const [profile, setProfile] = useState('')
   const [what, setWhat] = useState<'all' | 'range'>('all')
   const profiles = hardware.data?.profiles.filter((p) => p.available) ?? []
-  const chosen = profiles.find((p) => p.id === profile) ?? profiles[0]
+  const chosen = profiles.find((p) => p.id === profile) ?? defaultProfile(profiles)
   const span = what === 'range' && range ? { t_start: range.start, t_end: range.end } : {}
   const [replace, setReplace] = useState(false)
   const start = useAction(() => api.startAnalysis(asset.id, { kind: 'tracking', profile: chosen?.id, ...span, ...(replace && { replace_confirmed: true }) }), { onSuccess: () => { refreshMatch(match.id); toast(t('editor.analisis_en_marcha')) } })
@@ -89,6 +90,7 @@ function Analysis() {
             {hardware.isError && <ErrorBox error={hardware.error} onRetry={() => void hardware.refetch()} />}
             {hardware.isSuccess && !profiles.length && <p className="small muted">{hardware.data.profiles[0]?.unavailable_reason ?? t('editor.analisis_sin_perfil')} <Link to="/ajustes">{t('comun.nav_ajustes')}</Link></p>}
             {profiles.length > 0 && <Field label={t('editor.analisis_perfil')} hint={chosen?.description}>{(p) => <Select {...p} value={chosen?.id} onChange={(e) => setProfile(e.target.value)}>{profiles.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</Select>}</Field>}
+            {hardware.data && <ModelsDownload hardware={hardware.data} />}
             {range && <Select aria-label={t('editor.analisis_que')} value={what} onChange={(e) => setWhat(e.target.value as 'all' | 'range')}><option value="all">{t('editor.todo_el_video')}</option><option value="range">{t('editor.analisis_solo_rango')}</option></Select>}
             {Number.isFinite(minutes) && <span className="xs muted">{t('editor.analisis_coste', { n: fmtNumber(minutes, 0) })}</span>}
             {mine.some((r) => r.kind === 'tracking' && r.profile !== 'manual') && <ReplaceConfirmed assetId={asset.id} checked={replace} onChange={setReplace} />}

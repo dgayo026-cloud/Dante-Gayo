@@ -59,7 +59,7 @@ def start_analysis(conn: Conn, cfg: Cfg, asset_id: str, body: Analysis) -> dict:
 def _profile(conn: Conn, cfg: Cfg, body: Analysis) -> str:
     """Comprueba el perfil al pedirlo, no a los diez minutos de cola."""
     from ..vision import profiles
-    name = body.profile or "basico"
+    name = body.profile or profiles.default(cfg)
     profiles.resolve(name, body.config)
     chosen = next(p for p in profiles.available(cfg, conn) if p["id"] == name)
     if not chosen["available"]:

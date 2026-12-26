@@ -51,14 +51,14 @@ _REGISTRY: dict[str, JobSpec] = {}
 JOB_MODULES = [
     "entrelineas.media.jobs",       # ingest
     "entrelineas.media.export_jobs",  # export_clip, export_montage
-    "entrelineas.vision.jobs",      # cuts, tracking, proposals, calibration_motion
+    "entrelineas.vision.jobs",      # cuts, tracking, proposals, calibration_motion, models
     "entrelineas.backup",           # backup
 ]
 # Un proceso por carril. Dentro de uno se espera turno, así que lo que se pide y se quiere ya (exportar) no va con lo que dura lo que
 # un partido, y buscar planos, que empieza solo al importar, tampoco retrasa el siguiente vídeo ni una calibración.
 LANES = {
     "export": ("export_clip", "export_montage"),
-    "media": ("ingest", "backup"),
+    "media": ("ingest", "backup", "models"),
     "cuts": ("cuts",),
     "analysis": ("tracking", "proposals", "calibration_motion"),
 }

@@ -166,7 +166,7 @@ describe('análisis', () => {
     expect(analysisRange('here', segs, 'v1', 6000, 5700)).toEqual({ t_start: 5700, t_end: 6000 })
   })
   it('sin medida no promete un tiempo', () => {
-    const p = (minutes_per_minute: number | null): AnalysisProfile => ({ id: 'x', label: '', description: '', available: true, unavailable_reason: null, config: {}, cost: { minutes_per_minute, measured_on: null } })
+    const p = (minutes_per_minute: number | null): AnalysisProfile => ({ id: 'x', label: '', description: '', available: true, recommended: false, unavailable_reason: null, config: {}, cost: { minutes_per_minute, measured_on: null } })
     expect(costLabel(p(null), 5400)).toBeNull()
     expect(costLabel(p(0.5), 5400)).toBe('unos 45 min')
     expect(costLabel(p(2), 5400)).toBe('unas 3 h')

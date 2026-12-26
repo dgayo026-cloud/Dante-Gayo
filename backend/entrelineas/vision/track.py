@@ -294,11 +294,17 @@ def _carry(a: np.void, b: np.void, steps: list[Pair | None]) -> tuple[np.ndarray
 class BallConfig:
     max_speed: float = 1.6            # tope en alturas de imagen por segundo, descontado el movimiento de cámara
     max_speed_diameters: float = 110  # y en diámetros del propio balón por segundo (unos 25 m/s): de lejos corre menos píxeles
-    max_gap_s: float = .4             # hueco máximo dentro de una misma cadena; se interpola y se marca
+    max_gap_s: float = .6             # hueco máximo que se rellena; lo interpolado va marcado
+    chain_gap_s: float = .6           # hueco máximo entre dos detecciones de la misma cadena
     min_hits: int = 4
-    static_s: float = 1.5             # quieto más que esto respecto al campo: punto de penalti, trozo de línea, botella
-    smooth: float = .25               # desvío admitido frente a la trayectoria prevista, como fracción de lo que podría correr
-    min_smooth: int = 3               # tramos seguidos sin sobresaltos: manchas sueltas al azar no los dan
+    static_s: float = 1.5             # quieto más que esto respecto al campo: punto de penalti, trozo de línea, hoja, balón de repuesto
+    smooth: float = .2               # desvío admitido frente a la trayectoria prevista, como fracción de lo que podría correr
+    piece_hits: int = 3               # detecciones mínimas de un trozo entre dos golpeos
+    doubt: float = .15                # seguridad que tiene que superar una detección para sumar
+    piece_cost: float = .5            # lo que cuesta dar por bueno un trozo
+    link_s: float = 2.0               # más allá de esto, dos trozos no se apoyan ni se estorban
+    link_bonus: float = .4            # el balón puede haber ido de uno a otro
+    jump_cost: float = 2.0            # no puede: uno de los dos no es el balón
 
 
 @dataclass
@@ -308,14 +314,29 @@ class _Chain:
     to_first: np.ndarray = field(default_factory=lambda: np.eye(3))
     velocity: np.ndarray = field(default_factory=lambda: np.zeros(2))
     misfit: list[float] = field(default_factory=list)      # desvío de cada paso desde el tercero, 0..1
+    frames: list[int] = field(default_factory=list)        # índice del fotograma de cada detección
+
+    @property
+    def size(self) -> float:
+        return float(np.median([r[4] for r in self.rows]))
+
+    @property
+    def travel(self) -> float:
+        """Recorrido respecto al campo, en diámetros del balón."""
+        return float(np.linalg.norm(np.ptp(np.stack(self.world), axis=0))) / self.size
 
 
 def track_ball(times: np.ndarray, candidates: list[np.ndarray], motions: list[Pair | None], cuts: set[int], aspect: float,
                config: BallConfig | None = None) -> list[TrackResult]:
-    """Une candidatos en cadenas y se queda, en cada momento, con la más creíble.
+    """El recorrido más creíble del único balón en juego.
 
     `candidates[i]`: DETECTION de balón del fotograma i. `motions[i]`: paso de i-1 a i. `cuts`: índices donde empieza otro plano.
-    Solo hay un balón, así que las cadenas elegidas nunca coinciden en el tiempo. Donde ninguna convence no hay pista."""
+
+    1. Los candidatos se unen en cadenas, y cada cadena se parte donde da un tirón: un golpeo, o un salto a otra mancha.
+    2. De todos los trozos se elige la sucesión sin solapes que más suma: detecciones seguras, que se mueven, y donde el balón pudo ir
+       de un trozo al siguiente. Un tirón a otra mancha deja un trozo suelto que no se sostiene.
+    3. Lo que nunca se mueve respecto al campo (una hoja, una marca, un balón de repuesto) no es el balón, por bien que se vea.
+    Donde ninguna sucesión convence no hay pista."""
     cfg = config or BallConfig()
     chains: list[_Chain] = []
     active: list[_Chain] = []
@@ -328,19 +349,26 @@ def track_ball(times: np.ndarray, candidates: list[np.ndarray], motions: list[Pa
             for ch in active:
                 ch.to_first = ch.to_first @ back
                 ch.to_first /= ch.to_first[2, 2]
-        active = [ch for ch in active if t - ch.rows[-1][0] <= cfg.max_gap_s + 1e-6]
+        active = [ch for ch in active if t - ch.rows[-1][0] <= cfg.chain_gap_s + 1e-6]
         centers = np.c_[c["x"] + c["w"] / 2, c["y"] + c["h"] / 2].astype(float)
-        taken = _extend(active, t, c, centers, aspect, cfg) if active and len(c) else set()
+        taken = _extend(active, i, t, c, centers, aspect, cfg) if active and len(c) else set()
         for k in range(len(c)):
             if k not in taken:
-                ch = _Chain([_row(t, c, k)], [centers[k] * (aspect, 1)])
+                ch = _Chain([_row(t, c, k)], [centers[k] * (aspect, 1)], frames=[i])
                 chains.append(ch)
                 active.append(ch)
-    kept = _best_disjoint([ch for ch in chains if _believable(ch, cfg)], cfg)
+    pieces = [p for ch in chains for p in _pieces(ch, cfg)]
+    link = _Links(motions, cuts, aspect, cfg)
+    while True:
+        groups = _groups(_best_path(pieces, link, cfg), link)
+        still = {id(p) for g in groups if _still(g, link, cfg) for p in g}
+        if not still:
+            break
+        pieces = [p for p in pieces if id(p) not in still]
     cut_times = [times[i] for i in sorted(cuts) if 0 < i < len(times)]
     out = []
-    for ch in kept:
-        s = fill_gaps(np.array(ch.rows, dtype=SAMPLE), times, cfg.max_gap_s, motions)
+    for rows in (r for g in groups for r in _runs(g, cfg)):
+        s = fill_gaps(np.array(rows, dtype=SAMPLE), times, cfg.max_gap_s, motions)
         a, b = s["t"][0], s["t"][-1]
         edge = [bool(q["x"] < .01 or q["x"] + q["w"] > .99 or q["y"] < .01 or q["y"] + q["h"] > .99) for q in (s[0], s[-1])]
         start = "start" if a == times[0] else "cut" if a in cut_times else "enter" if edge[0] else "reappear"
@@ -353,7 +381,7 @@ def _row(t: float, c: np.ndarray, k: int) -> tuple:
     return (t, *(c[f][k] for f in ("x", "y", "w", "h", "conf")), 0)
 
 
-def _extend(active: list[_Chain], t: float, c: np.ndarray, centers: np.ndarray, aspect: float, cfg: BallConfig) -> set[int]:
+def _extend(active: list[_Chain], i: int, t: float, c: np.ndarray, centers: np.ndarray, aspect: float, cfg: BallConfig) -> set[int]:
     """Alarga las cadenas activas con los candidatos de este fotograma. Devuelve los usados."""
     world = np.stack([geometry.apply_h(ch.to_first, centers) * (aspect, 1) for ch in active])          # (cadenas, candidatos, 2)
     last = np.stack([ch.world[-1] for ch in active])
@@ -374,47 +402,100 @@ def _extend(active: list[_Chain], t: float, c: np.ndarray, centers: np.ndarray, 
         ch.velocity = v if len(ch.rows) == 1 else .5 * (ch.velocity + v)
         ch.rows.append(_row(t, c, k))
         ch.world.append(world[r, k])
+        ch.frames.append(i)
         taken.add(int(k))
     return taken
 
 
-def _believable(ch: _Chain, cfg: BallConfig) -> bool:
-    """Un golpeo cambia la trayectoria de golpe, pero entre golpeos el balón va suave; unas manchas al azar, nunca."""
-    if len(ch.rows) < cfg.min_hits:
-        return False
-    best = run = 0
-    for m in ch.misfit:
-        run = run + 1 if m <= cfg.smooth else 0
-        best = max(best, run)
-    return best >= min(cfg.min_smooth, len(ch.misfit))
+def _pieces(ch: _Chain, cfg: BallConfig) -> list[_Chain]:
+    """Trozos sin tirones. `misfit[k]` es el desvío al llegar a la detección k + 2."""
+    edges = [0, *(k + 2 for k, m in enumerate(ch.misfit) if m > cfg.smooth), len(ch.rows)]
+    return [_Chain(ch.rows[a:b], ch.world[a:b], frames=ch.frames[a:b]) for a, b in zip(edges, edges[1:], strict=False) if b - a >= cfg.piece_hits]
 
 
-def _best_disjoint(chains: list[_Chain], cfg: BallConfig) -> list[_Chain]:
-    """Conjunto de cadenas sin solape temporal con la mayor puntuación total (programación dinámica sobre intervalos)."""
-    chains = sorted(chains, key=lambda c: c.rows[-1][0])
-    ends = np.array([c.rows[-1][0] for c in chains])
-    best, choice = [0.0], []
-    for i, ch in enumerate(chains):
-        before = int(np.searchsorted(ends[:i], ch.rows[0][0], side="left"))   # las que acaban antes de que empiece esta
-        score = best[before] + _score(ch, cfg)
-        take = score > best[-1]
-        best.append(score if take else best[-1])
-        choice.append(before if take else None)
-    out, i = [], len(chains)
-    while i > 0:
-        if choice[i - 1] is None:
-            i -= 1
-        else:
-            out.append(chains[i - 1])
-            i = choice[i - 1]
+@dataclass
+class _Links:
+    """Si el balón pudo ir del final de un trozo al principio de otro."""
+
+    motions: list[Pair | None]
+    cuts: set[int]
+    aspect: float
+    cfg: BallConfig
+    known: dict[tuple[int, int], tuple[bool, float]] = field(default_factory=dict)
+
+    def __call__(self, a: _Chain, b: _Chain) -> tuple[bool, float]:
+        """(es posible, distancia entre los dos en diámetros, descontada la cámara)."""
+        key = (id(a), id(b))
+        if key not in self.known:
+            self.known[key] = self._measure(a, b)
+        return self.known[key]
+
+    def _measure(self, a: _Chain, b: _Chain) -> tuple[bool, float]:
+        h = np.eye(3)
+        for i in range(a.frames[-1] + 1, b.frames[0] + 1):
+            m = self.motions[i]
+            if i in self.cuts or m is not None and not m.ok:
+                return False, np.inf
+            if m is not None:
+                h = m.h @ h
+        end, start = (np.array([[r[1] + r[3] / 2, r[2] + r[4] / 2]], float) for r in (a.rows[-1], b.rows[0]))
+        size = max(a.size, b.size)
+        far = float(np.linalg.norm((geometry.apply_h(h, end) - start) * (self.aspect, 1)))
+        return bool(far <= min(self.cfg.max_speed, self.cfg.max_speed_diameters * size) * _gap(a, b) + size), far / size
+
+
+def _gap(a: _Chain, b: _Chain) -> float:
+    return float(b.rows[0][0] - a.rows[-1][0])
+
+
+def _worth(p: _Chain, cfg: BallConfig) -> float:
+    seconds = p.rows[-1][0] - p.rows[0][0]
+    moves = .05 if seconds > cfg.static_s and p.travel < 2.5 else min(1.0, .3 + p.travel / 12)
+    return moves * sum(r[5] - cfg.doubt for r in p.rows) - cfg.piece_cost
+
+
+def _best_path(pieces: list[_Chain], link: _Links, cfg: BallConfig) -> list[_Chain]:
+    """Sucesión de trozos sin solape con la mayor suma (programación dinámica sobre intervalos)."""
+    pieces = sorted(pieces, key=lambda p: p.rows[-1][0])
+    ends = np.array([p.rows[-1][0] for p in pieces])
+    total, before = np.zeros(len(pieces)), np.full(len(pieces), -1)
+    top = np.full(len(pieces) + 1, -1)              # top[n]: el mejor final entre los n primeros
+    for i, p in enumerate(pieces):
+        far, near = (int(np.searchsorted(ends[:i], p.rows[0][0] - s, side="left")) for s in (cfg.link_s, 0.0))
+        best, who = (total[top[far]], top[far]) if top[far] >= 0 and total[top[far]] > 0 else (0.0, -1)
+        for j in range(far, near):
+            score = total[j] + (cfg.link_bonus if link(pieces[j], p)[0] else -cfg.jump_cost)
+            if score > best:
+                best, who = score, j
+        total[i], before[i] = best + _worth(p, cfg), who
+        top[i + 1] = i if top[i] < 0 or total[i] > total[top[i]] else top[i]
+    out, i = [], int(top[-1]) if len(pieces) and total[top[-1]] > 0 else -1
+    while i >= 0:
+        out.append(pieces[i])
+        i = int(before[i])
     return out[::-1]
 
 
-def _score(ch: _Chain, cfg: BallConfig) -> float:
-    world = np.stack(ch.world)
-    size = float(np.median([r[4] for r in ch.rows]))
-    seconds = ch.rows[-1][0] - ch.rows[0][0]
-    travel = float(np.linalg.norm(np.ptp(world, axis=0)))
-    # Una marca blanca del campo da cadenas larguísimas y clavadas; un balón en juego recorre muchos diámetros.
-    still = seconds > cfg.static_s and travel < 2.5 * size
-    return sum(r[5] for r in ch.rows) * (.05 if still else min(1.0, .3 + travel / (12 * size)))
+def _groups(path: list[_Chain], link: _Links) -> list[list[_Chain]]:
+    out: list[list[_Chain]] = []
+    for p in path:
+        if out and _gap(out[-1][-1], p) <= link.cfg.link_s and link(out[-1][-1], p)[0]:
+            out[-1].append(p)
+        else:
+            out.append([p])
+    return out
+
+
+def _still(group: list[_Chain], link: _Links, cfg: BallConfig) -> bool:
+    if group[-1].rows[-1][0] - group[0].rows[0][0] <= cfg.static_s:
+        return False
+    return all(p.travel < 2.5 for p in group) and all(link(a, b)[1] < 2.5 for a, b in zip(group, group[1:], strict=False))
+
+
+def _runs(group: list[_Chain], cfg: BallConfig) -> list[list[tuple]]:
+    """Detecciones seguidas de un grupo, partidas donde el hueco es demasiado largo para rellenarlo."""
+    rows = [r for p in group for r in p.rows]
+    if len(rows) < cfg.min_hits:
+        return []
+    edges = [0, *(k + 1 for k, (a, b) in enumerate(zip(rows, rows[1:], strict=False)) if b[0] - a[0] > cfg.max_gap_s + 1e-6), len(rows)]
+    return [rows[a:b] for a, b in zip(edges, edges[1:], strict=False) if b - a >= 2]

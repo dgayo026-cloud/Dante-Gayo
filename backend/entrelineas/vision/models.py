@@ -137,8 +137,8 @@ def load_session(model_id: str, settings: Settings | None = None) -> ort.Inferen
     settings = settings or get_settings()
     spec, path = MODELS[model_id], path_of(model_id, settings)
     if not path.is_file():
-        raise Unavailable("falta_modelo", f"Falta el modelo {spec.name}. Descárgalo con «uv run entrelineas modelos descargar» "
-                          "(en la carpeta backend) o usa el perfil Básico, que no lo necesita.", {"model": model_id})
+        raise Unavailable("falta_modelo", f"Falta el modelo {spec.name}. Descárgalo en Ajustes, en Modelos y equipo, "
+                          "o usa el perfil Básico, que no lo necesita.", {"model": model_id})
     if _sha256(path) != spec.sha256:
         raise AppError("modelo_alterado", f"El archivo de {spec.name} está dañado o no es el original. Bórralo y descárgalo otra vez.",
                        {"model": model_id})

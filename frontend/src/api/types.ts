@@ -215,6 +215,8 @@ export interface Hardware {
 }
 export interface AnalysisProfile {
   id: string; label: string; description: string; available: boolean; unavailable_reason: string | null
+  /** El que conviene usar en vídeo real si está instalado. */
+  recommended: boolean
   config: Record<string, unknown>
   /** Medido en este equipo (o en la referencia del benchmark): minutos de cálculo por minuto de vídeo. */
   cost: { minutes_per_minute: number | null; measured_on: string | null }

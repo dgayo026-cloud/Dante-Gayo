@@ -32,8 +32,11 @@ class CutConfig:
     hist_change: float = .28          # distancia entre histogramas (0..1) que obliga a mirar de cerca
     jump: float = .12                 # desplazamiento de la imagen entre muestras que obliga a mirar de cerca
     residual: float = 1.7             # veces el cambio habitual entre muestras que obliga a mirar de cerca
-    sharp: float = 4.0                # un corte destaca al menos tanto sobre los pares de fotogramas vecinos
-    min_change: float = 5.0           # y cambia al menos este tanto por mil de la imagen
+    sharp: float = 2.5                # un corte destaca al menos tanto sobre el par de fotogramas vecinos típico
+    # Cuánto cambia (tanto por mil de la imagen, sin contar el movimiento de cámara), cuántas veces más que el vecino que más cambia
+    # y cuántas veces más en diferencia directa. Los tirones del estabilizador se quedan en 5–16 ‰ y vienen de varios en varios.
+    clear: tuple[float, float, float] = (12.0, 1.6, 1.15)
+    faint: tuple[float, float, float] = (5.0, 4.0, 1.5)      # cambia poco (mismo encuadre), pero completamente aislado
     field_ratio: float = .15          # césped mínimo para decir que se ve el campo
     min_segment_s: float = 1.0
     closeup_max_s: float = 25.0
@@ -125,7 +128,7 @@ def _suspicious(a: _Look, b: _Look, usual: deque[float], cfg: CutConfig) -> bool
     if np.isfinite(residual):
         usual.append(residual)
     return (cv2.compareHist(a.hist, b.hist, cv2.HISTCMP_BHATTACHARYYA) > cfg.hist_change or shift > cfg.jump
-            or not np.isfinite(residual) or residual > max(cfg.min_change, cfg.residual * typical))
+            or not np.isfinite(residual) or residual > max(cfg.faint[0], cfg.residual * typical))
 
 
 def _confirm(reader: FrameReader, a: float, b: float, cfg: CutConfig) -> list[float]:
@@ -140,14 +143,25 @@ def _confirm(reader: FrameReader, a: float, b: float, cfg: CutConfig) -> list[fl
     pairs = list(zip(images, images[1:], strict=False))
     change = np.array([_change(p, q)[0] for p, q in pairs])
     direct = np.array([float(cv2.absdiff(p, q).mean()) for p, q in pairs])
+    k = _jump(change, direct, cfg)
+    return [times[k + 1]] if k is not None and a - 1e-6 < times[k + 1] <= b + 1e-6 else []
+
+
+def _jump(change: np.ndarray, direct: np.ndarray, cfg: CutConfig) -> int | None:
+    """Índice del par de fotogramas seguidos entre los que hay un corte, si lo hay."""
     k = int(np.lexsort((direct, change))[-1])
-    around = float(np.median(np.delete(change, k)))   # infinito si el barrido emborrona varios seguidos: no es un corte
-    inside = a - 1e-6 < times[k + 1] <= b + 1e-6
-    found = inside and change[k] > cfg.min_change and np.isfinite(around) and change[k] > cfg.sharp * max(around, .5)
+    others, near = np.delete(change, k), np.delete(direct, k)
+    around = float(np.median(others))   # infinito si el barrido emborrona varios seguidos: no es un corte
+    if not np.isfinite(around):
+        return None
     # Que dos fotogramas no casen puede ser una imagen lisa o movida: además tienen que parecerse mucho menos que los de al lado.
-    if found and not np.isfinite(change[k]):
-        found = direct[k] > 1.8 * float(np.median(np.delete(direct, k)))
-    return [times[k + 1]] if found else []
+    if not np.isfinite(change[k]):
+        return k if direct[k] > 1.8 * float(np.median(near)) else None
+    if change[k] <= cfg.sharp * max(around, .5):
+        return None
+    alone = change[k] / max(1.0, float(others[np.isfinite(others)].max()))
+    differs = direct[k] / max(1e-6, float(near.max()))
+    return k if any(change[k] > c and alone > n and differs > d for c, n, d in (cfg.clear, cfg.faint)) else None
 
 
 def _sees_field(q: _Look, cfg: CutConfig) -> bool:

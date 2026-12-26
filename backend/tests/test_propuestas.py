@@ -153,8 +153,9 @@ def test_una_repeticion_no_genera_propuestas(conn, make):
 # Imagen de 1280 × 720 y jugadores de 0,1 de alto (1,8 m): 0,1 en x son 1,78 alturas, unos 3,2 m.
 
 
-def _drawn(conn, make, people, ball, *, hz=25.0, team_conf=.95):
-    """people: {nombre: (equipo 0|1|None, [(t, x)])}; ball: [(t, x, y)], con y = altura de los pies salvo que se diga otra cosa."""
+def _drawn(conn, make, people, ball, *, hz=25.0, team_conf=.95, seen=None):
+    """people: {nombre: (equipo 0|1|None, [(t, x)])}; ball: [(t, x, y)], con y = altura de los pies salvo que se diga otra cosa.
+    seen: {nombre: (desde, hasta)} para quien no sale en todo el vídeo."""
     m = make.match(periods=False)
     aid = m.asset["id"]
     end = ball[-1][0]
@@ -163,9 +164,11 @@ def _drawn(conn, make, people, ball, *, hz=25.0, team_conf=.95):
     m.tracks = {}
 
     def add(name, cls, team, boxes):
-        row = db.insert(conn, "tracks", {"run_id": run["id"], "match_id": m.match["id"], "asset_id": aid, "cls": cls, "t_start": 0.0, "t_end": float(t[-1]), "n": len(t), "mean_conf": .9,
+        a, b = (seen or {}).get(name, (0.0, end))
+        on = (t >= a - 1e-6) & (t <= b + 1e-6)
+        row = db.insert(conn, "tracks", {"run_id": run["id"], "match_id": m.match["id"], "asset_id": aid, "cls": cls, "t_start": float(t[on][0]), "t_end": float(t[on][-1]), "n": int(on.sum()), "mean_conf": .9,
                                          "team_id": None if team is None else (m.home, m.away)[team]["id"], "team_conf": None if team is None else team_conf})
-        samples.write_track(conn, row["id"], samples.make_samples(t, boxes, .9))
+        samples.write_track(conn, row["id"], samples.make_samples(t[on], boxes[on], .9))
         m.tracks[name] = row["id"]
     for name, (team, way) in people.items():
         x = np.interp(t, *zip(*way, strict=True))
@@ -231,7 +234,7 @@ def test_robo_en_un_duelo_y_disputa_sin_robo(conn, make):
 def test_sin_equipo_o_sin_punto_de_partida_no_se_propone(conn, make):
     line = [(0, .2, .6), (2, .2, .6), (3, .6, .6), (5, .6, .6)]
     assert _drawn(conn, make, {"ana": (0, [(0, .2)]), "bea": (None, [(0, .6)])}, line).found == []
-    assert _drawn(conn, make, {"ana": (0, [(0, .2)]), "bea": (0, [(0, .6)])}, line, team_conf=.4).found == []
+    assert _drawn(conn, make, {"ana": (0, [(0, .2)]), "bea": (0, [(0, .6)])}, line, team_conf=.2).found == []
     # El vídeo empieza con el balón en el aire: no se sabe de quién venía.
     assert _drawn(conn, make, {"bea": (0, [(0, .6)]), "ana": (0, [(0, .05)])}, [(0, .3, .6), (.6, .6, .6), (4, .6, .6)]).found == []
 
@@ -284,3 +287,19 @@ def test_intervalos_no_pisan_lo_que_dijo_la_persona(conn, make):
     assert len([r for r in rows if r["source"] == "manual"]) == 1
     assert not intervals.intersect([(r["t_start"], r["t_end"]) for r in rows if r["source"] == "auto"], [(4.01, 8.99)])
     assert paths.active_run(conn, m.asset["id"])["kind"] == "tracking"
+
+
+def test_pase_corto_solo_si_se_ve_a_los_dos(conn, make):
+    """Dos metros y medio: con los dos a la vista es un pase. Si uno aparece al irse el otro, puede ser la misma persona."""
+    line = [(0, .2, .6), (2, .2, .6), (2.4, .27, .6), (5, .27, .6)]
+    both = _drawn(conn, make, {"ana": (0, [(0, .19)]), "bea": (0, [(0, .275)])}, line)
+    _is(both.found, ("pass", "success", "ana", 2.1), ("reception", "success", "bea", 2.3), tol=.2)
+    one = _drawn(conn, make, {"ana": (0, [(0, .19)]), "bea": (0, [(0, .275)])}, line, seen={"ana": (0, 2.2), "bea": (2.3, 5)})
+    assert one.found == []
+
+
+def test_un_viaje_imposible_de_largo_no_es_un_pase(conn, make):
+    """Siete segundos de un pie a otro sin que nadie la toque: hubo alguien que no se vio, o no era el balón."""
+    people = {"ana": (0, [(0, .1)]), "bea": (0, [(0, .9)])}
+    assert _drawn(conn, make, people, [(0, .1, .6), (2, .1, .6), (9, .9, .6), (11, .9, .6)]).found == []
+    _is(_drawn(conn, make, people, [(0, .1, .6), (2, .1, .6), (5, .9, .6), (7, .9, .6)]).found, ("pass", "success", "ana", 2.0), ("reception", "success", "bea", 5.0), tol=.3)

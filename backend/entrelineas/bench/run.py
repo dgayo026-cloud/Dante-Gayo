@@ -1,9 +1,9 @@
 """Benchmark reproducible: `make bench`, o `entrelineas bench --caso sincronia --rapido`.
 
 Cada caso devuelve filas con su configuración, así que un mal resultado en un escenario no se esconde en una media.
-Escribe docs/BENCHMARK.md (legible) y docs/benchmark.json (completo). Todo el material es sintético y con verdad conocida:
-acredita sincronía, fórmulas, flujo y comparación entre configuraciones. La calidad en un vídeo de grada solo la acredita
-un vídeo de grada: `entrelineas bench` no la afirma.
+Escribe docs/BENCHMARK.md (legible) y docs/benchmark.json (completo). El material es sintético y con verdad conocida: acredita
+sincronía, fórmulas, flujo y comparación entre configuraciones. La calidad en un vídeo de grada solo la acredita un vídeo de
+grada: de eso se ocupan los casos `real_*` (bench/real.py), que necesitan los vídeos bajados aparte.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import resource
 import shutil
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,7 @@ from ..config import Settings, get_settings
 from ..jobs import core
 from ..synth import coded
 from ..synth.scenarios import SCENARIOS, SynthClip, build, short
+from . import real
 
 ROOT = Path(__file__).resolve().parents[3]
 SYNTH = Path(os.environ.get("ENTRELINEAS_SINTETICO", Path(tempfile.gettempdir()) / "entrelineas-sintetico"))
@@ -47,12 +48,12 @@ class Lab:
         db.migrate(self.conn)
         self.project = db.insert(self.conn, "projects", {"name": "Benchmark"})["id"]
 
-    def match(self, clip: SynthClip | None = None, path: Path | None = None, title: str = "caso") -> dict[str, Any]:
+    def match(self, clip: SynthClip | None = None, path: Path | None = None, title: str = "caso",
+              teams: Iterable[tuple[str, str]] = (("Rojos", "#cd3c28"), ("Blancos", "#e1e1e1"))) -> dict[str, Any]:
         """Importa el vídeo por el mismo servicio que la aplicación y espera a que termine la ingesta."""
         from ..media.service import register_asset
         w = clip.world if clip else None
-        teams = [db.insert(self.conn, "teams", {"project_id": self.project, "name": n, "color_primary": c, "is_own": n == "Rojos"})["id"]
-                 for n, c in (("Rojos", "#cd3c28"), ("Blancos", "#e1e1e1"))]
+        teams = [db.insert(self.conn, "teams", {"project_id": self.project, "name": n, "color_primary": c, "is_own": i == 0})["id"] for i, (n, c) in enumerate(teams)]
         m = db.insert(self.conn, "matches", {
             "project_id": self.project, "title": title, "format": "F11" if not clip or clip.n == 11 else "F7",
             "field_length_m": w.length if w else None, "field_width_m": w.width if w else None, "field_source": "declared" if w else "unknown",
@@ -283,12 +284,15 @@ def recursos(quick: bool) -> dict[str, Any]:
     return {"filas": rows, "memoria_max_mb": round(peak)}
 
 
-CASES: dict[str, tuple[str, Callable[[bool], dict]]] = {
+# Un caso que devuelve None no se ha podido medir aquí: se conserva lo último que se midió.
+CASES: dict[str, tuple[str, Callable[[bool], dict | None]]] = {
     "sincronia": ("Sincronía y cortes", sincronia),
     "calibracion": ("Posición en el campo", calibracion),
     "seguimiento": ("Detección y seguimiento", seguimiento),
     "eventos": ("Propuestas de eventos", eventos),
     "recursos": ("Tiempo y recursos", recursos),
+    "real_deteccion": ("Vídeo real de grada: detección", real.deteccion),
+    "real_jugadas": ("Vídeo real de grada: jugadas propuestas", real.jugadas),
 }
 
 
@@ -310,6 +314,10 @@ NOTES = {
     "seguimiento": "Detección y seguimiento frente a la verdad de la simulación. IDF1 mide si cada persona conserva su identidad.",
     "eventos": "Propuestas automáticas frente a los eventos verdaderos. «Pistas perfectas» aísla el razonamiento; los detectores, lo que saldría sin corregir nada. El Rápido solo se mide con sus pesos descargados.",
     "recursos": "Segundos de cálculo por minuto de vídeo de 1280×720 en este equipo, sin otra carga a propósito.",
+    "real_deteccion": "Fotogramas de partidos reales grabados desde la grada. Origen, licencia y quién los anotó: `docs/MODELOS.md`. «Otras cajas» son sobre todo banquillo y público junto al campo, "
+                      "que no llegan a los datos porque nadie los asigna.",
+    "real_jugadas": "Los dos primeros minutos de juego de cada vídeo real, analizados por la misma vía que en la aplicación y sin corregir nada. Tolerancia de 1 s y mismo equipo. Son pocas jugadas: "
+                    "sirven para comparar y para saber qué esperar, no como porcentaje exacto.",
 }
 
 
@@ -322,8 +330,8 @@ def report(data: dict[str, Any]) -> str:
     hw = data["equipo"]
     providers = ", ".join(p["label"] if isinstance(p, dict) else str(p) for p in hw.get("providers", []))
     out = ["# Benchmark", "", "Generado con `make bench`. No lo edites a mano: se reescribe entero.", "",
-           "**Todo el material es sintético**, dibujado por la propia aplicación y con verdad conocida. Acredita sincronía, fórmulas, flujo y comparaciones entre "
-           "configuraciones. **No dice nada de la calidad en un vídeo real de grada**: eso solo lo acredita un vídeo de grada.", "",
+           "**Salvo los dos apartados «Vídeo real de grada», el material es sintético**, dibujado por la propia aplicación y con verdad conocida. Acredita sincronía, "
+           "fórmulas, flujo y comparaciones entre configuraciones, no la calidad en un vídeo de grada.", "",
            "`reparto` separa los escenarios con los que se ajustaron los umbrales de los reservados para evaluar.", "",
            f"Equipo: {hw['sistema']}, {hw['nucleos']} núcleos, Python {hw['python']}" + (f", cálculo en {providers}" if providers else "") + ".", ""]
     for name in CASES:
@@ -357,6 +365,9 @@ def main(cases: list[str] | None = None, output: Path | None = None, quick: bool
         print(f"· {label}…", flush=True)
         t0 = time.perf_counter()
         res = func(quick)
+        if res is None:
+            print("  sin medir: se deja el resultado anterior")
+            continue
         failed |= res.get("ok") is False
         data["casos"][name] = {"titulo": label, "modo": "rápido" if quick else "completo", "fecha": time.strftime("%Y-%m-%d"),
                                "segundos": round(time.perf_counter() - t0, 1), **res}

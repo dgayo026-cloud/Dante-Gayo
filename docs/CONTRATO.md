@@ -93,13 +93,17 @@ to_html(conn, report) -> str                  # imprimible y autocontenido
 
 ## Trabajos
 
-`jobs/core.py`. Un proceso por carril y, dentro de cada uno, por orden: `export` (clips y montajes), `media` (importar y copias de
-seguridad), `cuts` (buscar planos, que empieza solo al importar) y `analysis` (seguimiento, propuestas, movimiento de la calibración). Así
+`jobs/core.py`. Un proceso por carril y, dentro de cada uno, por orden: `export` (clips y montajes), `media` (importar, copias de
+seguridad y `models`, que baja los modelos de detección), `cuts` (buscar planos, que empieza solo al importar) y `analysis` (seguimiento, propuestas, movimiento de la calibración). Así
 exportar un clip no espera a nada que dure lo que un partido. `Health.workers` trae uno por carril. Etapas persistidas, latido, recuperación y cancelación. Al arrancar se quitan
 los restos de procesos que murieron a medias (`core.sweep`).
 
 La copia de seguridad también es un trabajo: `POST /backups` con `background: true` responde 202 con el `Job` (`kind: "backup"`,
 `result` con la forma de `Backup`). Sin `background` espera a que termine y devuelve la copia.
+
+`POST /system/models` responde 202 con el `Job` que baja los modelos que falten y comprueba su sha256; si ya hay uno en marcha, devuelve ese. Es
+la única descarga que hace la aplicación, y solo cuando la persona la pide. `AnalysisProfile.recommended` marca el perfil que se
+propone por defecto en cuanto su modelo está instalado; `POST /assets/{id}/analysis` sin `profile` usa ese, o el Básico si falta.
 
 ## Lo que no se ve en las firmas
 

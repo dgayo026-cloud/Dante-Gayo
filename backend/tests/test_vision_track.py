@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pytest
 
@@ -175,6 +176,30 @@ def test_nunca_hay_dos_balones_a_la_vez_y_un_corte_los_separa():
     assert [(r.start_reason, r.end_reason) for r in cut] == [("start", "cut"), ("cut", "end")]
 
 
+def test_un_balon_de_repuesto_quieto_no_es_el_del_partido():
+    """Muy bien visto y sin moverse respecto al campo, aunque la cámara gire: ni él ni una hoja son el balón en juego."""
+    t = np.arange(60) / 10
+    pan = [None] + [Pair(np.array([[1, 0, -.004], [0, 1, 0], [0, 0, 1.0]]), 1.0)] * 59
+    spare = [ball(.6 - .004 * i, .3) for i in range(60)]
+    assert track_ball(t, candidates([[b] for b in spare]), pan, set(), ASPECT) == []
+    # El del partido se ve menos y a ratos, pero se mueve: donde está, gana él.
+    real = [ball(.2 + .008 * i, .7) for i in range(60)]
+    seen = candidates([[a, b] if i % 3 else [a] for i, (a, b) in enumerate(zip(spare, real, strict=True))])
+    for c in seen:
+        c["conf"][1:] = .4
+    out = track_ball(t, seen, pan, set(), ASPECT)
+    assert sum(len(r.samples) for r in out) >= 55 and all(np.allclose(r.samples["y"], .7) for r in out)
+
+
+def test_el_balon_no_salta_a_una_mancha_cercana_cuando_se_tapa():
+    """El balón se tapa medio segundo y al lado aparece otra mancha: el tirón parte la cadena y la mancha se queda fuera."""
+    t = np.arange(50) / 10
+    rows = [[] if 20 <= i < 25 else [ball(.2 + .01 * i)] for i in range(50)]
+    rows[21], rows[23] = [ball(.47, .43)], [ball(.36, .35)]
+    out = track_ball(t, candidates(rows), [None] * 50, set(), ASPECT)
+    assert np.concatenate([r.samples["y"] for r in out]) == pytest.approx(.4) and sum(r.n_observed for r in out) == 45
+
+
 # ── Equipos ──────────────────────────────────────────────────────────────────────────────────
 
 
@@ -200,6 +225,19 @@ def test_solo_un_grupo_puede_ser_el_arbitro():
     labels, groups = teams.classify([*crowd, person(purple, seconds=4.0, extreme=.1), person(black, extreme=.05)], 10.0)
     assert [lab.cls for lab in labels[16:]] == ["person", "referee"]    # un portero que sale poco no pasa por árbitro
     assert sorted(g["kind"] for g in groups) == ["other", "referee", "team", "team"]
+
+
+def test_la_misma_camiseta_al_sol_y_a_la_sombra_es_un_equipo():
+    blue, lime, dark_lime = (teams.rgb_to_lab(c) for c in ((45, 90, 170), (120, 205, 80), (80, 140, 55)))
+    people = [person(blue, 10, noise=4, seed=i) for i in range(9)]
+    people += [person(lime, 10, noise=4, seed=20 + i) for i in range(5)] + [person(dark_lime, 10, noise=4, seed=40 + i) for i in range(4)]
+    labels, groups = teams.classify(people, 10)
+    assert {x.cluster for x in labels[9:]} == {labels[9].cluster} != {labels[0].cluster}
+    assert [round(g["presence"]) for g in groups if g["kind"] == "team"] == [9, 9]
+    # Con los dos equipos completos no hay nada que juntar: quien viste parecido es otro (un portero, un árbitro).
+    full = [*people[:9], *(person(lime, 10, noise=4, seed=20 + i) for i in range(9)), person(dark_lime, 10)]
+    labels, _ = teams.classify(full, 10)
+    assert labels[-1].cls != "player"
 
 
 def test_camisetas_parecidas_no_se_fuerzan():
@@ -259,3 +297,15 @@ def test_sin_color_fiable_la_posicion_sigue_mandando():
     nan = (np.nan,) * 3
     frames = [(i / 10, [at(.3 + .005 * i)], .9, [nan if 8 <= i < 14 else RED]) for i in range(25)]
     assert len(follow(frames)) == 1
+
+
+@pytest.mark.parametrize("shirt", [(40, 215, 235), (60, 235, 170)], ids=["amarilla", "verde_lima"])
+def test_una_camiseta_amarilla_o_lima_no_es_cesped(shirt):
+    """Visto en vídeo real: por tono caen dentro del verde del campo, y 129 de 153 jugadores de amarillo se quedaban sin color."""
+    from entrelineas.vision.detect import find_grass
+    img = np.full((360, 640, 3), (45, 130, 85), np.uint8)
+    img[100:125, 300:320], img[125:160, 300:320] = shirt, (235, 235, 235)
+    d = dets([[300 / 640, 92 / 360, 20 / 640, 70 / 360], [500 / 640, 92 / 360, 20 / 640, 70 / 360]])
+    lab = teams.torso_colors(img, d, find_grass(img))
+    assert np.abs(lab[0] - cv2.cvtColor(np.uint8([[shirt]]), cv2.COLOR_BGR2LAB)[0, 0]).max() < 4
+    assert np.isnan(lab[1]).all(), "donde solo hay césped sigue sin haber camiseta"
