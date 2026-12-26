@@ -61,7 +61,8 @@ class Lab:
         players = [db.insert(self.conn, "players", {"project_id": self.project, "team_id": teams[k // clip.n], "name": f"J{k}"})["id"]
                    for k in range(2 * clip.n)] if clip else []
         t0 = time.perf_counter()
-        asset = register_asset(self.conn, self.settings, m["id"], path or clip.path, filename="caso.mp4", storage="linked", origin="synthetic")
+        source = path or clip.path
+        asset = register_asset(self.conn, self.settings, m["id"], source, filename=f"caso{source.suffix}", storage="linked", origin="synthetic")
         self.run()
         asset = db.get(self.conn, "video_assets", asset["id"])
         if clip:

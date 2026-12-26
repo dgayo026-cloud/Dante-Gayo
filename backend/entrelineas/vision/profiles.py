@@ -63,7 +63,7 @@ def resolve(profile_id: str, overrides: dict[str, Any] | None = None) -> dict[st
 
 def default(settings: Settings | None = None) -> str:
     """Perfil cuando nadie elige: el recomendado si su modelo está instalado; si no, el que no necesita nada."""
-    return RECOMMENDED if models.is_installed(PROFILES[RECOMMENDED].model_id or "", settings) else "basico"
+    return RECOMMENDED if models.is_installed(PROFILES[RECOMMENDED].model_id or "", settings or get_settings()) else "basico"
 
 
 def build_detector(config: dict[str, Any], settings: Settings | None = None) -> Detector:
