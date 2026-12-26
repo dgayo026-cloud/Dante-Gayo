@@ -12,7 +12,7 @@ from ..errors import AppError
 from . import models
 from .detect import BasicConfig, BasicDetector, Detector, TileConfig, YoloxConfig, YoloxDetector
 
-# Medido con `entrelineas bench --caso real_jugadas` (ver docs/MODELOS.md). Se sustituye por lo medido en cada equipo.
+# La más lenta de las dos tandas medidas con `entrelineas bench --caso real_jugadas` (ver docs/MODELOS.md). Se sustituye por lo medido en cada equipo.
 REFERENCE = "referencia: CPU de 4 núcleos, partido real a 1920 × 1080"
 
 
@@ -28,16 +28,16 @@ class Profile:
 
 PROFILES: dict[str, Profile] = {p.id: p for p in (
     Profile("basico", "Básico (sin modelo)",
-            "Busca figuras que destacan sobre el césped. No descarga nada, pero en vídeo real se deja a la mitad de los jugadores o a casi todos. Úsalo solo si no puedes instalar los modelos.",
-            {"detector": "basico", "hz": 10.0, "max_width": 1280, "tracker": "dos_etapas", "ball": True}, 0.4),
+            "Busca figuras que destacan sobre el césped. No descarga nada, pero en vídeo real se deja desde un tercio de los jugadores hasta casi todos. Úsalo solo si no puedes instalar los modelos.",
+            {"detector": "basico", "hz": 10.0, "max_width": 1280, "tracker": "dos_etapas", "ball": True}, 0.7),
     Profile("rapido", "Rápido",
             "YOLOX-tiny por mosaicos. Ve a casi todos los jugadores en un vídeo de grada. El balón, solo a ratos.",
-            {"detector": "yolox_tiny", "hz": 8.0, "max_width": 1920, "tracker": "dos_etapas", "ball": True, "view_px": 416, "min_conf": .15}, 1.8, "yolox_tiny"),
+            {"detector": "yolox_tiny", "hz": 8.0, "max_width": 1920, "tracker": "dos_etapas", "ball": True, "view_px": 416, "min_conf": .15}, 3.3, "yolox_tiny"),
     Profile("detallado", "Detallado",
             "YOLOX-s por mosaicos, con más resolución. Ve poco más que el Rápido y tarda más del doble: úsalo en los minutos que te interesen.",
-            {"detector": "yolox_s", "hz": 10.0, "max_width": 1920, "tracker": "dos_etapas", "ball": True, "view_px": 640, "min_conf": .15}, 4.5, "yolox_s"),
+            {"detector": "yolox_s", "hz": 10.0, "max_width": 1920, "tracker": "dos_etapas", "ball": True, "view_px": 640, "min_conf": .15}, 8.3, "yolox_s"),
 )}
-# El que se propone si está instalado. En vídeo real de grada el básico ve a la mitad de los jugadores o menos (docs/MODELOS.md).
+# El que se propone si está instalado. En vídeo real de grada el básico ve entre el 2 y el 70 % de los jugadores (docs/MODELOS.md).
 RECOMMENDED = "rapido"
 # Por debajo de 5 Hz alguien que esprinta ya no se solapa consigo mismo entre dos fotogramas.
 _LIMITS = {"hz": (5.0, 30.0), "max_width": (320, 3840), "view_px": (208, 1280), "min_conf": (.05, .9)}

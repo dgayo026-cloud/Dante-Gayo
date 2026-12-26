@@ -4,19 +4,19 @@ Qué usa Entre Líneas para encontrar jugadores y balón, de dónde sale, qué s
 `backend/entrelineas/vision/`.
 
 > **Hay dos clases de medidas.** Las de vídeo sintético, figuras dibujadas con verdad conocida, sirven para comprobar fórmulas y comparar
-> configuraciones. Las de [vídeo real de grada](#vídeo-real-de-grada) son las que dicen qué esperar, y son pocas: cuatro partidos del mismo club,
-> grabados con mejor cámara que un móvil. **Con tu vídeo no se ha medido.** Por eso todo lo automático entra como propuesta y pasa por la bandeja de revisión.
+> configuraciones. Las de [vídeo real de grada](#vídeo-real-de-grada) son las que dicen qué esperar, y son pocas: cuatro partidos del mismo
+> club. **Con tu vídeo no se ha medido.** Por eso todo lo automático entra como propuesta y pasa por la bandeja de revisión.
 
 ## Perfiles
 
 | Perfil | Detector | Fotogramas/s | Ancho máximo | Descarga | Cálculo por minuto de vídeo |
 |---|---|---|---|---|---|
-| Básico (sin modelo) | Color sobre el césped | 10 | 1280 | nada | 0,4 min |
-| **Rápido** (recomendado) | YOLOX-tiny por mosaicos | 8 | 1920 | 20 MB | 1,8 min |
-| Detallado | YOLOX-s por mosaicos | 10 | 1920 | 36 MB | 4,5 min |
+| Básico (sin modelo) | Color sobre el césped | 10 | 1280 | nada | 0,4–0,8 min |
+| **Rápido** (recomendado) | YOLOX-tiny por mosaicos | 8 | 1920 | 20 MB | 1,8–4,2 min |
+| Detallado | YOLOX-s por mosaicos | 10 | 1920 | 36 MB | 4,5–8,6 min |
 
-El coste se midió en una CPU de 4 núcleos con un partido real a 1920 × 1080. Un partido entero de 90 minutos con el Rápido son unas dos horas y
-tres cuartos. En cuanto analices algo, la aplicación enseña el coste medido en tu equipo.
+El coste se midió en dos tandas con partidos reales a 1920 × 1080, en CPU de 4 núcleos: en la segunda, tras reiniciarse la máquina, tardó casi el doble sin que se sepa
+por qué. Un partido entero de 90 minutos con el Rápido son **entre tres y seis horas**: empieza por los minutos que te interesen. En cuanto analices algo, la aplicación enseña el coste medido en tu equipo.
 
 Se puede analizar solo un rato, cancelar y seguir después: cada trozo de unos 20 s queda guardado.
 
@@ -139,16 +139,16 @@ cada pasada, pero no se ha cambiado nada por ellos:
 
 | Detector | Reparto | Escenarios | Seguimiento | IDF1 | Tiempo bien seguido | Saltos a otro/min | Cortes de pista/min |
 |---|---|---|---|---|---|---|---|
-| basico | ajuste | 9 | sort | 0,50 | 0,84 | 40 | 170 |
-| basico | ajuste | 9 | dos_etapas | 0,70 | 0,93 | 18 | 71 |
-| basico | evaluacion | 2 | sort | 0,59 | 0,88 | 47 | 179 |
-| basico | evaluacion | 2 | dos_etapas | 0,80 | 0,95 | 12 | 72 |
+| basico | ajuste | 9 | sort | 0,49 | 0,84 | 40 | 173 |
+| basico | ajuste | 9 | dos_etapas | 0,70 | 0,93 | 18 | 70 |
+| basico | evaluacion | 2 | sort | 0,57 | 0,88 | 47 | 187 |
+| basico | evaluacion | 2 | dos_etapas | 0,79 | 0,95 | 11 | 71 |
 | rapido | ajuste | 2 | sort | 0,73 | 0,85 | 42 | 145 |
-| rapido | ajuste | 2 | dos_etapas | 0,90 | 0,95 | 15 | 42 |
+| rapido | ajuste | 2 | dos_etapas | 0,90 | 0,95 | 19 | 34 |
 | rapido | evaluacion | 1 | sort | 0,80 | 0,75 | 23 | 61 |
-| rapido | evaluacion | 1 | dos_etapas | 0,97 | 0,98 | 0 | 23 |
+| rapido | evaluacion | 1 | dos_etapas | 0,96 | 0,98 | 0 | 23 |
 | detallado | ajuste | 2 | sort | 0,72 | 0,90 | 30 | 144 |
-| detallado | ajuste | 2 | dos_etapas | 0,89 | 0,95 | 8 | 49 |
+| detallado | ajuste | 2 | dos_etapas | 0,90 | 0,95 | 4 | 42 |
 | detallado | evaluacion | 1 | sort | 0,80 | 0,92 | 53 | 91 |
 | detallado | evaluacion | 1 | dos_etapas | 0,98 | 0,99 | 0 | 15 |
 
@@ -161,10 +161,10 @@ de un rival. `sin_barrera` es lo mismo sin ese límite, para ver qué aporta. Co
 
 | | Ajuste, sin | Ajuste, con | Evaluación, sin | Evaluación, con |
 |---|---|---|---|---|
-| Saltos a un rival o al árbitro, por minuto | 16 | 10 | 18 | 8 |
-| Muestras de una pista sobre otra persona | 2,9 % | 1,5 % | 1,7 % | 0,4 % |
-| IDF1 | 0,70 | 0,70 | 0,81 | 0,80 |
-| Cortes de pista por minuto | 61 | 71 | 60 | 72 |
+| Saltos a un rival o al árbitro, por minuto | 16 | 11 | 17 | 4 |
+| Muestras de una pista sobre otra persona | 2,7 % | 1,1 % | 1,5 % | 0,5 % |
+| IDF1 | 0,71 | 0,70 | 0,81 | 0,79 |
+| Cortes de pista por minuto | 59 | 70 | 60 | 71 |
 
 El precio son más trozos que unir. Se prefiere porque unir dos trozos es un clic, y un dato que es de otro no se nota.
 
@@ -195,17 +195,16 @@ Sin descontar la cámara, a 0,6 s fallaba hasta un 12 %. Para el balón el lími
 
 ### Equipos
 
-Color de la camiseta, agrupado. Los dos grupos más presentes son los equipos; si se parecen demasiado no se asigna ninguno. Tres reglas
-salieron de mirar partidos reales:
+Color de la camiseta, agrupado. **Los colores que pones en el partido deciden**: los equipos son los dos grupos que encajan con ellos. Sin colores, o si
+no hay un grupo para cada uno, son los dos con más gente a la vez, y si se parecen demasiado no se asigna ninguno. Un color declarado encaja si
+conserva el tono, aunque se vea más apagado; un blanco, gris o negro, si la claridad se parece. Tres reglas más salieron de mirar partidos reales:
 
 - Una camiseta amarilla o verde lima tiene el tono del césped: solo se descarta como césped si además se parece al que hay justo al lado.
 - Quien no se mueve del sitio, descontada la cámara, casi no cuenta. Si no, un banquillo lleno abulta más que un equipo y le quita el sitio.
 - La misma camiseta al sol, a contraluz y lejos da varios grupos. Se juntan si son del mismo tono y hay más de una persona a la vez.
 
-Qué grupo
-es cada equipo sale del color declarado en el partido; si no hay, se queda pendiente hasta que lo digas en una pista. `team_conf`
-es 1 cuando lo ha dicho una persona. En sintético el equipo asignado acierta el 99,9 % del tiempo o más, porque las camisetas son colores lisos: en
-vídeo real es menos (ver [Vídeo real de grada](#vídeo-real-de-grada)). El árbitro es un solo grupo; los porteros que salen poco se quedan como «persona».
+Si no hay colores declarados, qué grupo es cada equipo se queda pendiente hasta que lo digas en una pista. `team_conf` es 1 cuando lo ha dicho
+una persona. En sintético el equipo asignado acierta el 99,9 % del tiempo o más, porque las camisetas son colores lisos: en vídeo real es menos (ver [Vídeo real de grada](#vídeo-real-de-grada)). El árbitro es un solo grupo; los porteros que salen poco se quedan como «persona».
 
 ## Planos y movimiento de cámara
 
@@ -228,28 +227,117 @@ vista. Para leerlos:
 
 ## Propuestas de jugadas
 
-Recepciones, pases, pérdidas y recuperaciones, comparadas con las verdaderas a menos de 1 s. Suma de los escenarios:
+Recepciones, pases, pérdidas y recuperaciones, comparadas con las verdaderas a menos de 1 s. Suma de los escenarios **sintéticos**:
 
 | Entrada | Reparto | Aciertos / propuestas / jugadas reales | Precisión | Encontradas | F1 |
 |---|---|---|---|---|---|
-| Pistas perfectas | ajuste | 123 / 137 / 129 | 0,90 | 0,95 | 0,92 |
+| Pistas perfectas | ajuste | 123 / 139 / 129 | 0,88 | 0,95 | 0,92 |
 | Pistas perfectas | evaluación | 59 / 59 / 60 | 1,00 | 0,98 | 0,99 |
-| Detector Básico | ajuste | 42 / 44 / 129 | 0,95 | 0,33 | 0,49 |
-| Detector Básico | evaluación | 26 / 39 / 60 | 0,67 | 0,43 | 0,53 |
-| Detector Rápido | ajuste | 31 / 39 / 129 | 0,79 | 0,24 | 0,37 |
-| Detector Rápido | evaluación | 20 / 24 / 60 | 0,83 | 0,33 | 0,48 |
+| Detector Básico | ajuste | 56 / 64 / 129 | 0,88 | 0,43 | 0,58 |
+| Detector Básico | evaluación | 23 / 33 / 60 | 0,70 | 0,38 | 0,49 |
+| Detector Rápido | ajuste | 41 / 45 / 129 | 0,91 | 0,32 | 0,47 |
+| Detector Rápido | evaluación | 21 / 24 / 60 | 0,88 | 0,35 | 0,50 |
 
-Se lee así: el razonamiento acierta si ve el balón, y **lo que limita es verlo**. Con un detector real se propone entre una cuarta parte y algo
-menos de la mitad de las jugadas. Es una ayuda para no empezar de cero, no un sustituto de etiquetar. Que el Rápido encuentre menos que el Básico
+Se lee así: el razonamiento acierta si ve el balón, y **lo que limita es verlo**. Con un detector y vídeo sintético se propone entre el 32 y el 43 % de las
+jugadas; en vídeo real, bastante menos (ver abajo). Es una ayuda para no empezar de cero, no un sustituto de etiquetar. Que el Rápido encuentre menos que el Básico
 no dice nada de un vídeo real: aquí busca un balón dibujado.
 
 El balón se pierde sobre todo pegado a la bota. Por eso una jugada se propone aunque no se vea hasta 2 s (criterio «Hueco máximo del balón» en
 Ajustes), con menos confianza y diciendo cuánto no se vio. La posesión de ese rato queda sin saber.
 
+## Vídeo real de grada
+
+Cuatro partidos reales del club esloveno NK Nafta 1903, publicados por «NK Nafta 1903» en Wikimedia Commons con licencia
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). La cámara sigue el juego; no consta cuál es. Se usó la versión de 1920 × 1080.
+
+| Partido | Archivo | Cámara |
+|---|---|---|
+| [NK Bravo – Nafta](https://commons.wikimedia.org/wiki/File:NK_Bravo_-_NK_Nafta_1903_2-1_-_1._polčas.webm) | `bravo.webm` | Grada baja, a ras de banda |
+| [Nafta – NK Ljutomer](https://commons.wikimedia.org/wiki/File:NK_Nafta_1903_-_NK_Ljutomer_6-1_-_1._polčas.webm) | `ljutomer.webm` | A ras de suelo, en una esquina y con valla delante |
+| [Nafta – Blau-Weiß Linz](https://commons.wikimedia.org/wiki/File:NK_Nafta_1903_-_Blau-Weiß_Linz_3-1_-_1._polčas.webm) | `linz.webm` | Grada alta, campo casi entero |
+| [Radomlje – Nafta](https://commons.wikimedia.org/wiki/File:Radomlje_-_Nafta_1903_0-0_%281._polčas%29.webm) | `radomlje.webm` | Grada media, hierba artificial |
+
+**Quién lo anotó.** Un modelo de visión, mirando los fotogramas. **Ninguna persona lo ha revisado.** Las jugadas salen de dos pasadas independientes, hechas sin ver lo que
+proponía el programa. Las cajas de jugadores parten de candidatos de YOLOX-s, así que favorecen algo a los perfiles que usan YOLOX.
+
+### Qué se ve
+
+20 fotogramas por partido. Cuentan los jugadores, porteros y árbitro; «otras cajas» son sobre todo banquillo y público.
+
+| Partido | Jugadores, Básico | Jugadores, Rápido | Jugadores, Detallado | Otras cajas por fotograma, Rápido | Balón: Básico / Rápido / Detallado |
+|---|---|---|---|---|---|
+| NK Bravo – Nafta | 206 de 345 (60 %) | 338 de 345 (98 %) | 340 de 345 (99 %) | 2,8 | 8 / 13 / 12 de 19 |
+| Nafta – NK Ljutomer | 29 de 322 (9 %) | 307 de 322 (95 %) | 308 de 322 (96 %) | 3,4 | 2 / 8 / 8 de 20 |
+| Nafta – Blau-Weiß Linz | 222 de 315 (70 %) | 307 de 315 (98 %) | 310 de 315 (98 %) | 11,8 | 5 / 9 / 9 de 19 |
+| Radomlje – Nafta | 6 de 277 (2 %) | 251 de 277 (91 %) | 256 de 277 (92 %) | 6,3 | 1 / 4 / 5 de 17 |
+| **Total** | 463 de 1259 (37 %) | 1203 de 1259 (96 %) | 1214 de 1259 (96 %) | | 16 / 34 / 34 de 75 |
+
+El Básico depende del campo: en Radomlje, con hierba artificial y nieve, y en Ljutomer, a ras de suelo, casi no sirve. El Rápido ve a casi todos, y el Detallado solo un poco más. El
+balón, en cambio, se ve en menos de la mitad de los fotogramas.
+
+### Qué jugadas propone
+
+Aciertos / propuestas / jugadas reales, con 1 s de margen, el mismo equipo y sin corregir nada:
+
+| Partido | Usados para corregir (0:00–2:00), Básico | Rápido | **Sin usar (2:00–3:00)**, Básico | Rápido |
+|---|---|---|---|---|
+| NK Bravo – Nafta | 21 / 30 / 60 | 41 / 56 / 60 | 3 / 6 / 26 | 6 / 16 / 26 |
+| Nafta – NK Ljutomer | 4 / 6 / 42 | 11 / 20 / 42 | 0 / 0 / 46 | 0 / 0 / 46 |
+| Nafta – Blau-Weiß Linz | 0 / 0 / 36 | 0 / 0 / 36 | 0 / 0 / 26 | 0 / 0 / 26 |
+| Radomlje – Nafta | 0 / 0 / 34 | 13 / 18 / 34 | 0 / 0 / 10 | 0 / 0 / 10 |
+| **Los cuatro** | **25 / 36 / 172** | **65 / 94 / 172** | **3 / 6 / 108** | **6 / 16 / 108** |
+
+**La cifra que cuenta es la de los minutos sin usar: 6 aciertos en 16 propuestas, de 108 jugadas.** La referencia se cerró y se subió antes de medir, y esa es la primera
+medida, sin repetir. La diferencia con los otros minutos dice cuánto se había amoldado el programa a lo que ya se había mirado. Son los mismos partidos, así que un partido
+nuevo puede ir igual o peor.
+
+El Detallado solo se midió en Radomlje: 12 / 12 / 34 en los minutos usados y 0 / 0 / 10 en los otros. Es muy lento, y al ver ese resultado se dejó fuera de los otros tres partidos. Si
+allí propone más o menos que el Rápido, no se sabe.
+
+**Por eso las propuestas de jugadas se presentan en la aplicación como experimentales.** Encontrar a los jugadores aguanta en vídeo real; las jugadas, de momento, hay que
+etiquetarlas a mano.
+
+### Por qué se le escapan
+
+Mirado después, en los minutos 2:00–3:00 y con el Rápido. Una jugada necesita dos contactos seguidos, el balón seguido entre ellos y el equipo de quien lo toca:
+
+| Partido | Fotogramas con balón seguido | Parejas de contactos con balón | Toques que ve el programa | De ellos, con equipo | Qué falla |
+|---|---|---|---|---|---|
+| NK Bravo – Nafta | 65 % | 15 de 17 | 14 | 13 | Se equivoca de jugador o de momento |
+| Nafta – Blau-Weiß Linz | 48 % | 14 de 19 | 11 | 0 | El rojo salía rosa pálido y no se asociaba al equipo |
+| Nafta – NK Ljutomer | 46 % | 12 de 28 | 8 | 4 | El balón y, además, toques sin equipo |
+| Radomlje – Nafta | 17 % | 2 de 12 | 3 | 1 | El balón casi no se ve |
+
+En conjunto, el balón está seguido en 43 de las 76 parejas de contactos: aunque lo demás fuera perfecto, casi la mitad de las jugadas se perdería. Es lo
+siguiente que hay que mejorar.
+
+El fallo del rojo de Linz está corregido **después de medir**. Repetido por la misma vía, ese minuto pasa de 0 a 2 aciertos en 2 propuestas, y sus dos minutos anteriores siguen en 0. Las
+tablas de arriba y `BENCHMARK.md` conservan la medida original.
+
+### Lo que salió en la primera medida
+
+Dos partidos se reservaron: su referencia se cerró y se subió al repositorio antes de ejecutar nada. **En los dos, la primera medida fue de cero propuestas**:
+
+| Partido reservado | Jugadores vistos, Rápido | Jugadas propuestas | Qué fallaba |
+|---|---|---|---|
+| Nafta – Blau-Weiß Linz | 246 de 315 (78 %) | 0 de 36 | La línea de medio campo partía el césped en dos, y el banquillo pasaba por equipo |
+| Radomlje – Nafta | 251 de 277 (91 %) | 0 de 34 | Los suplentes, de oscuro, pasaban por el equipo amarillo |
+
+Las dos causas están corregidas, pero mirando esos mismos partidos, y en Linz se siguió sin proponer nada en esos dos minutos. Desde entonces **no queda ningún partido sin
+usar**. Los minutos de 2:00 a 3:00 eran lo más parecido a una medida limpia, y ya se han mirado por dentro: para la próxima hace falta un vídeo nuevo. Lo razonable con un partido nuevo es esperar que algo falle de una manera que aquí no se ha visto.
+
+Tras las correcciones, con el Rápido y en los fotogramas anotados, de 263 jugadores vistos 229 llevan el equipo correcto, 2 el contrario y el resto ninguno. Es una comprobación
+aparte, que no repite `make bench`.
+
 ## Repetir las medidas
 
 ```sh
-uv run entrelineas bench --caso seguimiento            # todo, unos 10 minutos en 4 núcleos
+uv run entrelineas bench --caso seguimiento            # vídeo sintético, unos 10 minutos en 4 núcleos
 uv run entrelineas bench --caso seguimiento --rapido   # comprobación corta
+uv run entrelineas bench --caso real_deteccion --caso real_jugadas      # vídeo real: entre tres y cuatro horas
 uv run pytest -m modelo                                # las pruebas que necesitan los pesos descargados
 ```
+
+Los vídeos reales no están en el repositorio. Abre en el navegador la página de cada uno (tabla de «Vídeo real de grada»), baja la versión de 1080p y guárdala como
+`bravo.webm`, `ljutomer.webm`, `linz.webm` o `radomlje.webm` en `videos-de-prueba`, dentro de tu carpeta de datos, o donde diga `ENTRELINEAS_VIDEOS_REALES`. Los que
+falten se saltan. **Para medir con un partido tuyo**, deja en esa misma carpeta el vídeo y un `.json` con la forma de los de `backend/entrelineas/bench/reales/`.

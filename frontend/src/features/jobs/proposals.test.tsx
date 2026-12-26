@@ -36,6 +36,7 @@ it('no se ofrece hasta que hay seguimiento, y busca en todos los vídeos que lo 
   view.unmount(); queryClient.clear()
   runs.mockResolvedValue([run('tracking'), run('tracking', { asset_id: 'v2' })])
   render(wrap(<Proposals match={match()} />))
+  expect(await screen.findByText('Experimental')).toBeTruthy()
   fireEvent.click(await screen.findByRole('button', { name: 'Proponer jugadas' }))
   await waitFor(() => expect(start.mock.calls).toEqual([['v1', { kind: 'proposals' }], ['v2', { kind: 'proposals' }]]))
 })

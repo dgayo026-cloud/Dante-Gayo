@@ -270,6 +270,13 @@ def match_teams(groups: list[dict[str, Any]], home: str | None, away: str | None
     if len(mine) != 2 or all(v is None for v in targets.values()):
         return {}
     a, b = (rgb_to_lab(g["rgb"]) for g in mine)
+    if all(v is not None for v in targets.values()):
+        # El tono aguanta donde la distancia no: con el sol de cara, el rojo sale rosa pálido. Solo si encaja en un sentido y no en el otro.
+        same = [[_same_shirt(x, targets[side]) for side in ("home", "away")] for x in (a, b)]
+        fits = same[0][0] and same[1][1], same[0][1] and same[1][0]
+        if fits[0] != fits[1]:
+            sides = ("home", "away") if fits[0] else ("away", "home")
+            return {mine[0]["cluster"]: sides[0], mine[1]["cluster"]: sides[1]}
 
     def cost(x: np.ndarray, side: str) -> float:
         return 40.0 if targets[side] is None else float(distance(x, targets[side]))   # sin declarar: ni a favor ni en contra

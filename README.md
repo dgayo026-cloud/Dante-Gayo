@@ -58,13 +58,17 @@ y lo que confirmas o corriges no lo cambia ningún análisis posterior.
 
 ## Qué esperar y qué no
 
-- **El análisis automático no se ha medido con vídeo real de grada**, solo con vídeo sintético: figuras dibujadas de las que se conoce la
-  verdad. Eso comprueba el funcionamiento y las fórmulas; no dice cuánto acierta en tu campo. El etiquetado a mano, los clips y los
-  datos no dependen de ello.
+- **El análisis automático se ha medido con cuatro partidos reales** grabados desde la grada o la banda. El perfil Rápido ve a
+  más del 90 % de los jugadores; el Básico, que no descarga nada, a entre el 2 y el 70 %, según el campo.
+- **Proponer jugadas es experimental.** En minutos de esos partidos que no se habían usado para ajustar nada, acertó 6 de las 16 que propuso, y había 108: el
+  balón es pequeño y se pierde. Para tener todas tus jugadas, etiquétalas a mano.
+  El etiquetado a mano, los clips y los datos no dependen de ello. **Con tus vídeos no se ha medido.**
+- Pon el color de las dos camisetas antes de analizar: con él se sabe qué grupos de gente son los equipos.
 - Entre jugadores con la misma camiseta, el seguimiento se confunde al cruzarse. Se corrige señalando «es él solo hasta aquí».
 - Distancias y velocidades necesitan situar el campo en la imagen y las medidas reales. Son estimaciones y así aparecen.
 - «No disponible» no es cero: significa que falta algo para calcularlo, y se dice qué.
-- Los modelos funcionan en el procesador. No hace falta tarjeta gráfica, pero un partido entero con el perfil Detallado lleva horas.
+- Los modelos funcionan en el procesador. No hace falta tarjeta gráfica, pero un partido entero son horas: entre tres y seis con el
+  Rápido en un ordenador de cuatro núcleos. Empieza por los diez minutos que más te interesen.
 
 Resultados medidos: [`docs/BENCHMARK.md`](docs/BENCHMARK.md) · Modelos y licencias: [`docs/MODELOS.md`](docs/MODELOS.md)
 

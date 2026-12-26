@@ -317,7 +317,7 @@ NOTES = {
     "recursos": "Segundos de cálculo por minuto de vídeo de 1280×720 en este equipo, sin otra carga a propósito.",
     "real_deteccion": "Fotogramas de partidos reales grabados desde la grada. Origen, licencia y quién los anotó: `docs/MODELOS.md`. «Otras cajas» son sobre todo banquillo y público junto al campo, "
                       "que no llegan a los datos porque nadie los asigna.",
-    "real_jugadas": "Los minutos anotados de cada vídeo real, analizados por la misma vía que en la aplicación y sin corregir nada. «Otro tramo» son minutos que no se usaron para ajustar, pero de un partido con el que sí se ajustó: valen menos que un partido nuevo. Tolerancia de 1 s y mismo equipo. Son pocas jugadas: "
+    "real_jugadas": "Los minutos anotados de cada vídeo real, analizados por la misma vía que en la aplicación y sin corregir nada. «Otro tramo» son minutos que no se usaron para ajustar, pero de un partido con el que sí se ajustó: valen menos que un partido nuevo. Un perfil que falte en un vídeo no se midió ahí. Tolerancia de 1 s y mismo equipo. Son pocas jugadas: "
                     "sirven para comparar y para saber qué esperar, no como porcentaje exacto.",
 }
 

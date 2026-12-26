@@ -236,3 +236,31 @@ Medido el 2026-12-26, modo completo, 256,2 s.
 | radomlje | grada media, hierba artificial | ajuste | basico | 20 | 277 | 6 | 2,2 | 11,4 | 1/17 | 4,5 |
 | radomlje | grada media, hierba artificial | ajuste | rapido | 20 | 277 | 251 | 90,6 | 6,3 | 4/17 | 0,2 |
 | radomlje | grada media, hierba artificial | ajuste | detallado | 20 | 277 | 256 | 92,4 | 5,6 | 5/17 | 0,2 |
+
+
+## Vídeo real de grada: jugadas propuestas
+
+Los minutos anotados de cada vídeo real, analizados por la misma vía que en la aplicación y sin corregir nada. «Otro tramo» son minutos que no se usaron para ajustar, pero de un partido con el que sí se ajustó: valen menos que un partido nuevo. Un perfil que falte en un vídeo no se midió ahí. Tolerancia de 1 s y mismo equipo. Son pocas jugadas: sirven para comparar y para saber qué esperar, no como porcentaje exacto.
+
+Medido el 2026-12-26, modo completo, 7000,3 s.
+
+| video | tramo | cámara | reparto | perfil | todas (acierto/propuesto/real) | precision | recall | f1 | reception (acierto/propuesto/real) | pass (acierto/propuesto/real) | loss (acierto/propuesto/real) | recovery (acierto/propuesto/real) | min de cálculo por minuto |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bravo | 0:00–2:00 | grada baja, a ras de banda | ajuste | basico | 21/30/60 | 0,7 | 0,35 | 0,467 | 10/13/27 | 11/13/27 | 0/2/3 | 0/2/3 | 0,8 |
+| bravo | 0:00–2:00 | grada baja, a ras de banda | ajuste | rapido | 41/56/60 | 0,732 | 0,683 | 0,707 | 19/23/27 | 18/23/27 | 2/5/3 | 2/5/3 | 3,4 |
+| bravo | 2:00–3:00 | grada baja, a ras de banda | otro tramo | basico | 3/6/26 | 0,5 | 0,115 | 0,188 | 1/2/9 | 2/2/9 | 0/1/4 | 0/1/4 | 0,7 |
+| bravo | 2:00–3:00 | grada baja, a ras de banda | otro tramo | rapido | 6/16/26 | 0,375 | 0,231 | 0,286 | 3/5/9 | 2/5/9 | 1/3/4 | 0/3/4 | 3,3 |
+| linz | 0:00–2:00 | grada alta, campo casi entero | ajuste | basico | 0/0/36 | — | 0,0 | 0,0 | 0/0/15 | 0/0/15 | 0/0/3 | 0/0/3 | 0,8 |
+| linz | 0:00–2:00 | grada alta, campo casi entero | ajuste | rapido | 0/0/36 | — | 0,0 | 0,0 | 0/0/15 | 0/0/15 | 0/0/3 | 0/0/3 | 3,8 |
+| linz | 2:00–3:00 | grada alta, campo casi entero | otro tramo | basico | 0/0/26 | — | 0,0 | 0,0 | 0/0/11 | 0/0/11 | 0/0/2 | 0/0/2 | 0,7 |
+| linz | 2:00–3:00 | grada alta, campo casi entero | otro tramo | rapido | 0/0/26 | — | 0,0 | 0,0 | 0/0/11 | 0/0/11 | 0/0/2 | 0/0/2 | 4,2 |
+| ljutomer | 0:00–2:00 | a ras de suelo, en una esquina y con valla delante | ajuste | basico | 4/6/42 | 0,667 | 0,095 | 0,167 | 1/3/18 | 3/3/18 | 0/0/3 | 0/0/3 | 0,6 |
+| ljutomer | 0:00–2:00 | a ras de suelo, en una esquina y con valla delante | ajuste | rapido | 11/20/42 | 0,55 | 0,262 | 0,355 | 5/6/18 | 5/6/18 | 1/4/3 | 0/4/3 | 3,2 |
+| ljutomer | 2:00–3:00 | a ras de suelo, en una esquina y con valla delante | otro tramo | basico | 0/0/46 | — | 0,0 | 0,0 | 0/0/12 | 0/0/12 | 0/0/11 | 0/0/11 | 0,6 |
+| ljutomer | 2:00–3:00 | a ras de suelo, en una esquina y con valla delante | otro tramo | rapido | 0/0/46 | — | 0,0 | 0,0 | 0/0/12 | 0/0/12 | 0/0/11 | 0/0/11 | 3,0 |
+| radomlje | 0:00–2:00 | grada media, hierba artificial | ajuste | basico | 0/0/34 | — | 0,0 | 0,0 | 0/0/17 | 0/0/17 | 0/0/0 | 0/0/0 | 0,7 |
+| radomlje | 0:00–2:00 | grada media, hierba artificial | ajuste | rapido | 13/18/34 | 0,722 | 0,382 | 0,5 | 7/9/17 | 6/9/17 | 0/0/0 | 0/0/0 | 3,2 |
+| radomlje | 0:00–2:00 | grada media, hierba artificial | ajuste | detallado | 12/12/34 | 1,0 | 0,353 | 0,522 | 6/6/17 | 6/6/17 | 0/0/0 | 0/0/0 | 8,0 |
+| radomlje | 2:00–3:00 | grada media, hierba artificial | otro tramo | basico | 0/0/10 | — | 0,0 | 0,0 | 0/0/5 | 0/0/5 | 0/0/0 | 0/0/0 | 0,6 |
+| radomlje | 2:00–3:00 | grada media, hierba artificial | otro tramo | rapido | 0/0/10 | — | 0,0 | 0,0 | 0/0/5 | 0/0/5 | 0/0/0 | 0/0/0 | 2,7 |
+| radomlje | 2:00–3:00 | grada media, hierba artificial | otro tramo | detallado | 0/0/10 | — | 0,0 | 0,0 | 0/0/5 | 0/0/5 | 0/0/0 | 0/0/0 | 8,6 |
