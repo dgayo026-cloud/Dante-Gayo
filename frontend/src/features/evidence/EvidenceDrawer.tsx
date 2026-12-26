@@ -23,18 +23,19 @@ export interface EvidenceRequest {
 }
 
 function useEvidence(request: EvidenceRequest | null) {
-  const tax = useTaxonomy(useProject().project?.id).taxonomy
+  const labels = useTaxonomy(useProject().project?.id), tax = labels.taxonomy
   const wanted = useMemo(() => {
     const w = wantedOf(request?.refs ?? [])
     return { ...w, event_ids: [...new Set([...(request?.event_ids ?? []), ...w.event_ids])], clip_ids: [...new Set([...(request?.clip_ids ?? []), ...w.clip_ids])] }
   }, [request])
   const label = (id: string | null) => (id === 'unknown' ? null : outcomeLabel(tax, id))
   const q = useQuery({
+    // Espera a los nombres de los resultados: cargar antes sin ellos obligaba a repetirlo todo, y el vídeo parpadeaba.
     queryKey: ['evidence', wanted, !!tax], queryFn: () => loadChain(wanted, label), staleTime: 0,
-    enabled: !!request && !request.events && wanted.event_ids.length + wanted.clip_ids.length + wanted.sequences.length > 0,
+    enabled: !!request && !request.events && (!!tax || labels.isError) && wanted.event_ids.length + wanted.clip_ids.length + wanted.sequences.length > 0,
   })
   const given = useMemo(() => request?.events?.map((e) => itemOfEvent(e, label(e.outcome))), [request, tax]) // eslint-disable-line react-hooks/exhaustive-deps
-  return given ? { items: given, lost: 0, isError: false, error: null, refetch: q.refetch, isPending: false } : { items: q.data?.items, lost: q.data?.lost ?? 0, isError: q.isError, error: q.error, refetch: q.refetch, isPending: q.fetchStatus !== 'idle' && !q.data }
+  return given ? { items: given, lost: 0, isError: false, error: null, refetch: q.refetch, isPending: false } : { items: q.data?.items, lost: q.data?.lost ?? 0, isError: q.isError, error: q.error, refetch: q.refetch, isPending: !q.data && !q.isError && (q.fetchStatus !== 'idle' || (!tax && !labels.isError)) }
 }
 
 export function EvidenceDrawer({ request, onClose }: { request: EvidenceRequest | null; onClose: () => void }) {

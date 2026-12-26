@@ -53,14 +53,28 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const wrap = useRef<HTMLDivElement>(null)
   const shown = useRef(p.initialTime ?? 0)
   const pending = useRef<number | null>(p.initialTime ?? null)
+  /** Parado tras un salto: manda `currentTime`, no el último fotograma avisado. */
+  const landed = useRef(false)
+  /** Último fotograma del que ha avisado el navegador. */
+  const seen = useRef<number | null>(null)
   const frames = useFrames(p.asset).data
   const live = useRef(p)
   live.current = p
   const [box, setBox] = useState<VideoBox>({ left: 0, top: 0, width: 0, height: 0 })
   const [failed, setFailed] = useState(false)
 
-  const report = useCallback((t: number) => {
+  const table = useRef(frames)
+  table.current = frames
+  const report = useCallback((given: number) => {
     const v = video.current
+    let t = given
+    // El aviso de un fotograma puede llegar tarde, con el salto ya terminado, y entonces no habrá otro: el nuevo ya se pintó.
+    // Sin esto el reloj se quedaba en 0 con la imagen en su sitio, y la jugada se guardaba donde no era.
+    if (v && landed.current && v.paused && !v.seeking) {
+      const f = table.current
+      if (f?.length) t = f[frameAt(f, v.currentTime)]
+      else if (t > v.currentTime + 1e-3 || t < v.currentTime - 0.1) t = v.currentTime
+    }
     // Con otro salto en curso, este fotograma ya es viejo: no debe pisar el instante pedido.
     if (!v?.seeking) shown.current = t
     const { range, loop, onFrame, onEnded } = live.current
@@ -77,7 +91,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     if (!v) return
     let handle = 0, stopped = false
     if ('requestVideoFrameCallback' in v) {
-      const tick = (_: number, meta: { mediaTime: number }) => { if (stopped) return; report(meta.mediaTime); handle = v.requestVideoFrameCallback(tick) }
+      const tick = (_: number, meta: { mediaTime: number }) => { if (stopped) return; seen.current = meta.mediaTime; report(meta.mediaTime); handle = v.requestVideoFrameCallback(tick) }
       handle = v.requestVideoFrameCallback(tick)
       return () => { stopped = true; v.cancelVideoFrameCallback(handle) }
     }
@@ -96,6 +110,16 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     if (v.readyState < 1) { pending.current = clamped; return }
     v.currentTime = i >= 0 ? seekPoint(frames!, i) : clamped
   }, [frames])
+
+  /** Fin de un salto: el instante es el del fotograma al que se ha ido, haya llegado o no su aviso. */
+  const settle = useCallback(() => {
+    const v = video.current
+    if (!v || v.seeking) return
+    landed.current = v.paused
+    if (v.paused) report(seen.current ?? shown.current)
+  }, [report])
+  // Los tiempos de los fotogramas pueden llegar después de colocar el vídeo.
+  useEffect(() => { if (frames?.length && landed.current) settle() }, [frames, settle])
 
   const play = useCallback(() => {
     const v = video.current, { range } = live.current
@@ -149,8 +173,8 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     <div ref={wrap} className={p.className} style={{ position: 'relative', background: '#000', overflow: 'hidden', width: '100%', height: '100%', minHeight: 0 }}>
       <video ref={video} key={p.asset.id} src={p.asset.play_url ?? undefined} poster={p.asset.poster_url ?? undefined} preload="auto" playsInline muted={p.muted} autoPlay={p.autoPlay}
         onLoadedMetadata={() => { const v = video.current; if (v) v.playbackRate = live.current.rate ?? 1; const t = pending.current; pending.current = null; if (t !== null) seek(t) }}
-        onPlay={() => p.onPlayState?.(true)} onPause={() => p.onPlayState?.(false)} onEnded={() => p.onEnded?.()} onError={() => setFailed(true)}
-        onSeeked={() => { const v = video.current; if (v) shown.current = frames?.length ? frames[frameAt(frames, v.currentTime)] : v.currentTime }}
+        onPlay={() => { landed.current = false; p.onPlayState?.(true) }} onPause={() => p.onPlayState?.(false)} onEnded={() => p.onEnded?.()} onError={() => setFailed(true)}
+        onSeeked={settle}
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }} />
       {(failed || !p.asset.play_url) && <div role="alert" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 24, background: 'var(--bg)' }}><Status tone="warn">{text(p.asset.play_url ? 'editor.video_no_carga' : 'editor.video_sin_copia')}</Status></div>}
       {p.children && box.width > 0 && <div style={{ position: 'absolute', left: box.left, top: box.top, width: box.width, height: box.height, pointerEvents: 'none' }}>{p.children(box)}</div>}

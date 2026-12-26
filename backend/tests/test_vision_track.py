@@ -230,3 +230,25 @@ def test_color_del_torso_ignora_el_cesped():
     lab = teams.torso_colors(img, d, find_grass(img))
     assert teams.lab_to_rgb(lab[0]) == pytest.approx([205, 60, 40], abs=3)
     assert np.isnan(lab[1]).all()
+
+
+def test_una_pista_no_salta_a_otra_camiseta_por_cerca_que_pase():
+    # El rojo desaparece detrás del blanco y el blanco ocupa su sitio: no puede heredar su pista.
+    frames = []
+    for i in range(30):
+        white = at(.60 - .01 * i)
+        if i < 10:
+            frames.append((i / 10, [at(.50), white], .9, [RED, WHITE]))
+        else:
+            frames.append((i / 10, [white], .9, [WHITE]))
+    out = follow(frames)
+    assert len(out) == 2
+    for tr in out:
+        assert np.linalg.norm(tr.colors - tr.colors[0], axis=1).max() < 1
+
+
+def test_sin_color_fiable_la_posicion_sigue_mandando():
+    # Unos fotogramas en que la camiseta no se ve bien (NaN) no cortan la pista.
+    nan = (np.nan,) * 3
+    frames = [(i / 10, [at(.3 + .005 * i)], .9, [nan if 8 <= i < 14 else RED]) for i in range(25)]
+    assert len(follow(frames)) == 1

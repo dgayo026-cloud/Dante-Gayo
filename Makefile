@@ -3,7 +3,7 @@
 UV := uv run --project backend
 PY := cd backend && uv run
 
-.PHONY: ayuda instalar web abrir desarrollo demo modelos prueba prueba-rapida prueba-web e2e bench copia limpiar-demo
+.PHONY: ayuda instalar web abrir desarrollo demo modelos prueba prueba-rapida prueba-web e2e e2e-instalar bench copia
 
 ayuda: ## Muestra estas órdenes
 	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
@@ -39,8 +39,11 @@ prueba-rapida: ## Pruebas sin las marcadas como lentas
 prueba-web: ## Tipos y pruebas de la interfaz
 	cd frontend && npx tsc --noEmit && npx vitest run
 
-e2e: ## Recorrido completo en un navegador real
+e2e: ## Recorrido completo en un navegador real (la primera vez, antes: make e2e-instalar)
 	node e2e/recorrido.mjs
+
+e2e-instalar: ## Navegador para el recorrido (Playwright y Chromium)
+	cd e2e && npm install && npx playwright install chromium
 
 bench: ## Benchmark reproducible; resultados en docs/BENCHMARK.md
 	$(PY) entrelineas bench

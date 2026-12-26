@@ -38,7 +38,7 @@ class Settings:
 
     @property
     def media_dir(self) -> Path:
-        """media/<match_id>/<asset_id>/{original.ext,proxy.mp4,index.npy,poster.jpg,sprite.jpg}"""
+        """media/<match_id>/<asset_id>/{original.ext,proxy.mp4,index.f64,poster.jpg,sprite.jpg}"""
         return self.data_dir / "media"
 
     @property

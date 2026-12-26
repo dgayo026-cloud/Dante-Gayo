@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
@@ -172,16 +173,27 @@ def _group(conn: sqlite3.Connection, group: db.Row | None) -> dict[str, Any]:
     return {"group": {**db.get(conn, "change_groups", group["id"]), "changes": changes}}
 
 
+def _step(conn: sqlite3.Connection, match_id: str, move: Callable[[sqlite3.Connection, str], db.Row | None]) -> dict[str, Any]:
+    """Un paso del diario y lo que se deduce de él: posiciones calculadas y asuntos que vuelven a la bandeja."""
+    from ..domain import locations
+    from ..vision import review
+
+    db.get(conn, "matches", match_id)
+    group = move(conn, match_id)
+    if group:
+        locations.refresh(conn, match_id)
+        review.sync(conn, match_id)
+    return _group(conn, group)
+
+
 @router.post("/matches/{match_id}/undo")
 def undo(conn: Conn, match_id: str) -> dict:
-    db.get(conn, "matches", match_id)
-    return _group(conn, journal.undo(conn, match_id))
+    return _step(conn, match_id, journal.undo)
 
 
 @router.post("/matches/{match_id}/redo")
 def redo(conn: Conn, match_id: str) -> dict:
-    db.get(conn, "matches", match_id)
-    return _group(conn, journal.redo(conn, match_id))
+    return _step(conn, match_id, journal.redo)
 
 
 @router.get("/matches/{match_id}/history")

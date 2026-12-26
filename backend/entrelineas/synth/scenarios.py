@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pickle
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -122,11 +123,13 @@ def build(sc: Scenario, folder: Path) -> SynthClip:
         clip: SynthClip = pickle.loads(truth.read_bytes())  # archivo propio, generado aquí
         clip.path = video
         return clip
-    tmp = folder / f".{sc.id}-{key}.parcial.mp4"
+    tmp = folder / f".{sc.id}-{key}.{os.getpid()}.parcial.mp4"   # dos procesos pueden generar el mismo a la vez
     clip = generate(sc, tmp)
     clip.path = video
     tmp.replace(video)
-    truth.write_bytes(pickle.dumps(clip))
+    part = truth.with_suffix(f".{os.getpid()}.parcial")
+    part.write_bytes(pickle.dumps(clip))
+    part.replace(truth)
     return clip
 
 

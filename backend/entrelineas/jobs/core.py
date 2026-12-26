@@ -13,8 +13,10 @@
 from __future__ import annotations
 
 import importlib
+import os
 import shutil
 import sqlite3
+import threading
 import time
 import traceback
 from collections.abc import Callable, Iterator
@@ -182,12 +184,28 @@ def retry(conn: sqlite3.Connection, job_id: str) -> db.Row:
 # ── Proceso de trabajo ───────────────────────────────────────────────────────────────────────
 
 
+def _gone(worker_id: str | None) -> bool:
+    """¿Sabemos con certeza que el proceso ya no existe? `worker_id` acaba en su PID."""
+    pid = (worker_id or "").rpartition("-")[2]
+    if not pid.isdigit():
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def recover_stale(conn: sqlite3.Connection, now: float | None = None) -> int:
-    """Trabajos cuyo proceso dejó de latir: vuelven a la cola, o a error si agotaron los intentos."""
+    """Trabajos cuyo proceso murió o dejó de latir: vuelven a la cola, o a error si agotaron los intentos."""
     limit = (now or time.time()) - STALE_AFTER_S
     n = 0
     with db.tx(conn):
-        for r in db.rows(conn, "SELECT * FROM jobs WHERE status='running' AND (heartbeat_at IS NULL OR heartbeat_at < ?)", (limit,)):
+        for r in db.rows(conn, "SELECT * FROM jobs WHERE status='running'"):
+            if (r["heartbeat_at"] or 0) >= limit and not _gone(r["worker_id"]):
+                continue
             n += 1
             if r["cancel_requested"]:
                 conn.execute("UPDATE jobs SET status='canceled', message='Cancelado', finished_at=?, updated_at=? WHERE id=?", (now_iso(), now_iso(), r["id"]))
@@ -195,6 +213,8 @@ def recover_stale(conn: sqlite3.Connection, now: float | None = None) -> int:
                 err = {"code": "proceso_interrumpido", "message": "El análisis se interrumpió varias veces. Puedes reintentarlo.", "detail": None}
                 conn.execute("UPDATE jobs SET status='error', error=?, message=?, finished_at=?, updated_at=? WHERE id=?",
                              (err, err["message"], now_iso(), now_iso(), r["id"]))
+                if r["kind"] == "ingest" and r["asset_id"]:   # sin esto el vídeo se quedaría «preparándose» para siempre
+                    conn.execute("UPDATE video_assets SET status='error', error=? WHERE id=? AND status='processing'", (err, r["asset_id"]))
             else:
                 conn.execute("UPDATE jobs SET status='queued', worker_id=NULL, message='Recuperado tras una interrupción', updated_at=? WHERE id=?",
                              (now_iso(), r["id"]))
@@ -210,7 +230,7 @@ def claim_next(conn: sqlite3.Connection, worker_id: str, kinds: tuple[str, ...])
             conn.execute("UPDATE jobs SET status='error', error=?, message=?, finished_at=?, updated_at=? WHERE id=?", (err, err["message"], now_iso(), now_iso(), r["id"]))
         row = db.one(conn, f"""SELECT j.* FROM jobs j LEFT JOIN jobs d ON d.id=j.depends_on
             WHERE j.status='queued' AND j.kind IN ({marks}) AND (j.depends_on IS NULL OR d.id IS NULL OR d.status='done')
-            ORDER BY j.priority DESC, j.created_at LIMIT 1""", kinds)
+            ORDER BY j.priority DESC, j.created_at, j.rowid LIMIT 1""", kinds)
         if row is None:
             return None
         conn.execute("UPDATE jobs SET status='running', worker_id=?, heartbeat_at=?, attempts=attempts+1, started_at=coalesce(started_at,?), message='En marcha', updated_at=? WHERE id=?",
@@ -218,8 +238,40 @@ def claim_next(conn: sqlite3.Connection, worker_id: str, kinds: tuple[str, ...])
         return db.get(conn, "jobs", row["id"])
 
 
+@contextmanager
+def heartbeat(settings: Settings, job_id: str) -> Iterator[None]:
+    """Late mientras dura el trabajo, desde otro hilo: un cálculo largo sin `progress` no parece un proceso muerto."""
+    stop = threading.Event()
+
+    def beat() -> None:
+        conn = db.connect(settings.db_path)
+        try:
+            while not stop.wait(HEARTBEAT_EVERY_S):
+                conn.execute("UPDATE jobs SET heartbeat_at=? WHERE id=? AND status='running'", (time.time(), job_id))
+        finally:
+            conn.close()
+
+    thread = threading.Thread(target=beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=2)
+
+
+def alive_file(settings: Settings, lane: str) -> Path:
+    """Señal de vida de un proceso, también cuando no tiene trabajo."""
+    return settings.tmp_dir / f"proceso-{lane}.vivo"
+
+
 def run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> db.Row:
     """Ejecuta un trabajo ya reclamado y deja su estado final. No propaga errores del trabajo."""
+    with heartbeat(settings, row["id"]):
+        return _run_claimed(conn, settings, row)
+
+
+def _run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> db.Row:
     ctx = JobContext(conn, settings, row)
     spec = load_registry().get(row["kind"])
     status, error, result, message = "done", None, None, "Terminado"
@@ -244,13 +296,14 @@ def run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> db
         (status, error, result, message, status, now_iso(), now_iso(), row["id"]))
     if status in ("done", "canceled"):
         shutil.rmtree(settings.tmp_dir / row["id"], ignore_errors=True)
-    return db.get(conn, "jobs", row["id"])
+    # Si han borrado el partido mientras corría, la fila ya no existe: no es un fallo del proceso.
+    return db.find(conn, "jobs", row["id"]) or {**row, "status": status, "error": error, "result": result, "message": message}
 
 
 def run_pending(conn: sqlite3.Connection, settings: Settings, lane: str | None = None, limit: int = 100) -> list[db.Row]:
     """Vacía la cola en este mismo proceso. Para pruebas y para `entrelineas demo`."""
     kinds = LANES[lane] if lane else tuple(k for ks in LANES.values() for k in ks)
     out = []
-    while len(out) < limit and (row := claim_next(conn, "inline", kinds)):
+    while len(out) < limit and (row := claim_next(conn, f"inline-{os.getpid()}", kinds)):
         out.append(run_claimed(conn, settings, row))
     return out

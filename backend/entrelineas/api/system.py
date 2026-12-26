@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .. import __version__, backup, db, geometry
+from ..config import Settings
 from ..domain import sharing
 from ..domain.matches import job_view
 from ..errors import NotFound
@@ -27,18 +28,24 @@ def health(conn: Conn, cfg: Cfg) -> dict:
     return {
         "ok": True, "version": __version__, "schema": db.schema_version(conn), "data_dir": str(cfg.data_dir),
         "free_gb": round(shutil.disk_usage(cfg.data_dir).free / 1024**3, 1),
-        "workers": [_worker(conn, lane, kinds) for lane, kinds in core.LANES.items()],
+        "workers": [_worker(conn, cfg, lane, kinds) for lane, kinds in core.LANES.items()],
     }
 
 
-def _worker(conn: sqlite3.Connection, lane: str, kinds: tuple[str, ...]) -> dict[str, Any]:
-    """Un proceso ocupado late. Uno libre no deja rastro: se da por parado solo si hay trabajo esperándole."""
+def _worker(conn: sqlite3.Connection, cfg: Settings, lane: str, kinds: tuple[str, ...]) -> dict[str, Any]:
+    """Ocupado, late en su trabajo. Libre, toca su archivo cada 10 s: si se queda viejo, el proceso murió sin despedirse.
+
+    Sin archivo (aún arrancando, o parado) solo se da por parado si hay trabajo esperándole."""
     busy = db.one(conn, "SELECT 1 AS x FROM jobs WHERE status='running' AND heartbeat_at > ? AND kind IN (SELECT value FROM json_each(?))",
                   (time.time() - core.STALE_AFTER_S, list(kinds))) is not None
     stuck = db.one(conn, """SELECT 1 AS x FROM jobs j LEFT JOIN jobs d ON d.id=j.depends_on WHERE j.status='queued'
         AND j.kind IN (SELECT value FROM json_each(?)) AND (d.id IS NULL OR d.status='done')
         AND unixepoch('now') - unixepoch(max(j.updated_at, coalesce(d.finished_at, ''))) > ?""", (list(kinds), WAITING_LIMIT_S)) is not None
-    return {"lane": lane, "alive": busy or not stuck, "busy": busy}
+    try:
+        silent = time.time() - core.alive_file(cfg, lane).stat().st_mtime > core.STALE_AFTER_S
+    except FileNotFoundError:
+        silent = False
+    return {"lane": lane, "alive": busy or not (stuck or silent), "busy": busy}
 
 
 @router.get("/storage")

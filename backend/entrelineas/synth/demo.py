@@ -12,6 +12,7 @@ import hashlib
 import shutil
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -56,8 +57,13 @@ def truth() -> DemoTruth:
     return DemoTruth([_world(0), _world(1)], [WARMUP_S, WARMUP_S + HALF_S + BREAK_S], WARMUP_S + 2 * HALF_S + BREAK_S + 2)
 
 
+@lru_cache(maxsize=2)
+def _renderer(half: int) -> Renderer:
+    return Renderer(_world(half), Camera(shake_px=.4, seed=half + 1))
+
+
 def frame_truth(tr: DemoTruth, half: int, t_video: float) -> FrameTruth:
-    return Renderer(tr.halves[half], Camera(shake_px=.4, seed=half + 1)).frame(t_video - tr.starts[half])[1]
+    return _renderer(half).frame(t_video - tr.starts[half])[1]
 
 
 def render_video(dst: Path) -> Path:
@@ -161,7 +167,7 @@ def create_demo(settings: Settings | None = None, analyse: bool = True) -> int:
     if db.one(conn, "SELECT id FROM matches WHERE tags LIKE ?", (f'%"{TAG}"%',)):
         print("La demostración ya existe. Ábrela desde Partidos o bórrala para volver a crearla.")
         return 0
-    print("Generando el vídeo sintético (alrededor de un minuto)…", flush=True)
+    print("Generando el partido de demostración. Dura unos minutos: crea el vídeo y luego lo analiza como si fuera tuyo…", flush=True)
     source = Path(__file__).with_name("render.py").read_bytes() + Path(__file__).with_name("world.py").read_bytes()
     video = render_video(settings.data_dir / "demo" / f"partido-sintetico-{hashlib.sha256(source).hexdigest()[:8]}.mp4")
     match_id = seed_match(conn, settings, video)
@@ -207,10 +213,44 @@ def seed_match(conn, settings: Settings, video: Path) -> str:
     return mid
 
 
+def _true_spans(conn, asset_id: str, tr: DemoTruth, half: int, step: float = .2, min_s: float = .6) -> list[tuple[str, float, float]]:
+    """Tramos de pista en los que la caja seguida es de verdad la del mediocentro."""
+    from ..vision import paths
+    start = tr.starts[half]
+    times = np.arange(start, start + HALF_S, step)
+    tracks = [x for x in paths.window_tracks(conn, asset_id, start, start + HALF_S) if x["cls"] == "player"]
+    boxes = np.stack([paths.boxes_at(x["samples"], times) for x in tracks]) if tracks else np.zeros((0, len(times), 4))
+    owner: list[int | None] = []
+    for k, t in enumerate(times):
+        ft = frame_truth(tr, half, float(t))
+        hit = np.where(ft.ids == ME)[0]
+        best = None
+        if len(hit) and len(tracks):
+            b, m = boxes[:, k], ft.boxes[hit[0]]
+            iw = np.minimum(b[:, 0] + b[:, 2], m[0] + m[2]) - np.maximum(b[:, 0], m[0])
+            ih = np.minimum(b[:, 1] + b[:, 3], m[1] + m[3]) - np.maximum(b[:, 1], m[1])
+            inter = np.nan_to_num(np.clip(iw, 0, None) * np.clip(ih, 0, None))
+            iou = np.nan_to_num(inter / (b[:, 2] * b[:, 3] + m[2] * m[3] - inter))
+            if iou.max() > .3:
+                best = int(iou.argmax())
+        owner.append(best)
+    spans, i = [], 0
+    while i < len(times):
+        j = i
+        while j + 1 < len(times) and owner[j + 1] == owner[i]:
+            j += 1
+        if owner[i] is not None and times[j] - times[i] >= min_s:
+            x = tracks[owner[i]]
+            spans.append((x["id"], max(float(times[i]), x["t_start"]), min(float(times[j]) + step, x["t_end"])))
+        i = j + 1
+    return spans
+
+
 def seed_analysis(conn, settings: Settings, match_id: str) -> None:
     """Seguimiento, calibración y propuestas, con los mismos trabajos que lanza la interfaz.
 
-    La identidad del mediocentro se señala donde está de verdad cada 10 s, como haría una persona con un clic.
+    En la primera parte, la identidad del mediocentro queda corregida con la verdad de la simulación, como tras una revisión
+    completa. En la segunda solo hay un clic cada 12 s, así que el seguimiento puede haberse ido a un compañero entre medias.
     """
     from ..jobs import core
     from ..vision import calibration, identity
@@ -226,15 +266,18 @@ def seed_analysis(conn, settings: Settings, match_id: str) -> None:
     for row in core.run_pending(conn, settings, "analysis"):
         if row["status"] != "done":
             print(f"  aviso: {row['kind']} terminó en {row['status']}: {row['message']}")
-    for half, start in enumerate(tr.starts):
-        for t in np.arange(start + 1, start + HALF_S - 1, 5.0 if half == 0 else 12.0):
-            ft = frame_truth(tr, half, float(t))
-            hit = np.where(ft.ids == ME)[0]
-            if not len(hit) or ft.visible[hit[0]] < .6:
-                continue
-            x, y, w, h = ft.boxes[hit[0]]
-            found = identity.pick(conn, aid, float(t), float(x + w / 2), float(y + h / 2))
-            if found["track"] and not any(ln["player_id"] == me and ln["status"] == "confirmed" for ln in found["track"]["links"]):
-                identity.link(conn, aid, {"track_id": found["track"]["id"], "player_id": me})
+    start = tr.starts[1]
+    for t in np.arange(start + 1, start + HALF_S - 1, 12.0):
+        ft = frame_truth(tr, 1, float(t))
+        hit = np.where(ft.ids == ME)[0]
+        if not len(hit) or ft.visible[hit[0]] < .6:
+            continue
+        x, y, w, h = ft.boxes[hit[0]]
+        found = identity.pick(conn, aid, float(t), float(x + w / 2), float(y + h / 2))
+        if found["track"] and not any(ln["player_id"] == me and ln["status"] == "confirmed" for ln in found["track"]["links"]):
+            identity.link(conn, aid, {"track_id": found["track"]["id"], "player_id": me})
+    # Después de los clics: un clic nombra el tramo entero, que puede venir de antes del descanso.
+    for track_id, a, b in _true_spans(conn, aid, tr, 0):
+        identity.link(conn, aid, {"track_id": track_id, "player_id": me, "t_start": a, "t_end": b})
     core.enqueue(conn, "proposals", {"asset_id": aid}, match_id=match_id, asset_id=aid)
     core.run_pending(conn, settings, "analysis")

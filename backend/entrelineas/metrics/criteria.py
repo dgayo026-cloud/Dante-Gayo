@@ -35,8 +35,8 @@ def _d(label: str, unit: str, group: str, default: Any, description: str, lo: fl
     return CriteriaDef(label, unit, group, default, description, lo, hi)
 
 
-CLIPS, FIELD, PASS, PLAY, PRESS, PHYS, SHAPE, SAMPLE = (
-    "Clips", "Zonas del campo", "Pase y progresión", "Jugadas", "Presión", "Carga observada", "Estructura de equipo", "Cobertura y muestra")
+CLIPS, FIELD, PASS, PLAY, PRESS, PHYS, SHAPE, SAMPLE, VISION = (
+    "Clips", "Zonas del campo", "Pase y progresión", "Jugadas", "Presión", "Carga observada", "Estructura de equipo", "Cobertura y muestra", "Seguimiento y propuestas")
 
 DEFAULTS: dict[str, CriteriaDef] = {
     "clip_before_s": _d("Margen antes", "s", CLIPS, 5.0, "Segundos de vídeo que se incluyen antes del evento.", 0, 60),
@@ -94,6 +94,20 @@ DEFAULTS: dict[str, CriteriaDef] = {
     "small_sample_n": _d("Muestra pequeña", "acciones", SAMPLE, 10, "Con menos acciones, el dato se enseña con aviso y no se ordena en comparaciones.", 1, 100),
     "small_sample_min": _d("Minutos de muestra pequeña", "min", SAMPLE, 20.0, "Con menos minutos observados, la comparación se marca como muestra pequeña.", 1, 90),
     "compare_coverage_gap": _d("Diferencia de cobertura comparable", "× cobertura", SAMPLE, 0.25, "Si la cobertura de dos columnas difiere más, sus recuentos no se consideran comparables.", 0.05, 1.0),
+
+    "calib_check_max_m": _d("Error máximo de una calibración válida", "m", VISION, 1.5, "Error medio en los puntos de comprobación. Por encima, la calibración no da posiciones de campo.", 0.2, 5),
+    "calib_reject_m": _d("Error que descarta una calibración", "m", VISION, 5.0, "Con un error mayor se marca como no válida: casi siempre hay una referencia mal puesta.", 1, 20),
+    "calib_drift_max_m": _d("Deriva máxima al seguir la cámara", "m", VISION, 2.0, "Error medido en otro fotograma calibrado del mismo tramo. Donde se supera, la calibración deja de usarse.", 0.5, 10),
+    "identity_gap_s": _d("Hueco máximo para enlazar tramos", "s", VISION, 4.0, "Tiempo sin ver al jugador a partir del cual ya no se propone una continuación por posición.", 0.5, 20),
+    "identity_min_score": _d("Parecido mínimo para proponer una identidad", "0–1", VISION, 0.55, "Por debajo no se propone nada: se pide que lo señales.", 0.3, 0.95),
+    "identity_margin": _d("Ventaja sobre la segunda opción", "0–1", VISION, 0.2, "Si dos candidatos quedan más cerca que esto, decides tú en la bandeja.", 0.05, 0.6),
+    "identity_max_ahead_s": _d("Propagación máxima de una identidad propuesta", "s", VISION, 60.0, "Segundos que se puede proponer sin que confirmes nada por el camino.", 5, 600),
+    "control_distance": _d("Distancia de control", "× altura del jugador", VISION, 0.6, "Balón a los pies: distancia en la imagen dividida entre la altura de la caja. 0,6 es algo más de un metro.", 0.2, 1.5),
+    "control_speed": _d("Velocidad relativa de control", "alturas/s", VISION, 2.2, "Por encima, el balón pasa cerca del jugador pero no lo controla. 2,2 alturas por segundo son unos 4 m/s.", 0.5, 8),
+    "control_min_s": _d("Duración mínima de control", "s", VISION, 0.35, "Menos tiempo se considera un toque: no cambia la posesión.", 0.1, 2),
+    "contested_margin": _d("Margen de balón disputado", "× altura del jugador", VISION, 0.15, "Si un rival está casi igual de cerca del balón, el estado es disputado.", 0.0, 0.6),
+    "ball_max_gap_s": _d("Hueco máximo del balón", "s", VISION, 0.5, "Si el balón deja de verse durante más tiempo, no se propone nada a través de ese hueco.", 0.1, 2),
+    "proposal_tolerance_s": _d("Tolerancia para no repetir una jugada", "s", VISION, 1.0, "Una propuesta más cercana que esto a un evento del mismo tipo ya revisado no se vuelve a proponer.", 0.2, 5),
 }
 
 CriteriaDict = dict[str, Any]
@@ -128,7 +142,7 @@ def validate(overrides: dict[str, Any]) -> dict[str, Any]:
             errors.append({"campo": key, "motivo": str(exc)})
     values = {**{k: d.default for k, d in DEFAULTS.items()}, **out}
     for lower, upper in (("third_own_end", "third_final_start"), ("lane_outer", "lane_half"), ("short_pass_length", "long_pass_length"),
-                         ("band_jog_ms", "band_run_ms"), ("band_run_ms", "band_fast_ms"), ("band_fast_ms", "band_sprint_ms")):
+                         ("band_jog_ms", "band_run_ms"), ("band_run_ms", "band_fast_ms"), ("band_fast_ms", "band_sprint_ms"), ("calib_check_max_m", "calib_reject_m")):
         if values[lower] >= values[upper]:
             errors.append({"campo": lower, "motivo": f"«{DEFAULTS[lower].label}» tiene que ser menor que «{DEFAULTS[upper].label}»."})
     if errors:

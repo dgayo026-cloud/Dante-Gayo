@@ -96,7 +96,7 @@ def sincronia(quick: bool) -> dict[str, Any]:
         ("vertical con rotación 90°", dict(times=coded.cfr(secs, 30), rotation=90)),
         ("rotación 180°", dict(times=coded.cfr(secs, 30), rotation=180)),
         ("empieza en 1,48 s", dict(times=coded.vfr(secs, 5), start_offset=1.48)),
-        ("sin audio", dict(times=coded.cfr(secs, 25), beeps=None)),
+        ("sin audio", dict(times=coded.cfr(secs, 25), audio=False)),
     ]
     rows = []
     lab = Lab()
@@ -108,7 +108,7 @@ def sincronia(quick: bool) -> dict[str, Any]:
             coded.write_coded_video(src, times, beeps=beeps, **kw)
             got = lab.match(path=src, title=label)
             asset = got["asset"]
-            proxy = [c for _, c in coded.decode_codes(lab.settings.resolve(asset["proxy_path"]))]
+            proxy = [c for _, c in coded.decode_codes(lab.settings.resolve(asset["proxy"]["path"]))]
             wrong_proxy = sum(a != b for a, b in zip(proxy, range(len(times)), strict=False)) + abs(len(proxy) - len(times))
             cuts, wrong, worst = 0, 0, 0.0
             rng = np.random.default_rng(1)
@@ -265,6 +265,9 @@ def recursos(quick: bool) -> dict[str, Any]:
         for prof in profiles.available(lab.settings):
             if quick and prof["id"] != "basico":
                 continue
+            if not prof["available"]:
+                rows.append({"trabajo": f"seguimiento · {prof['label']} (sin medir: faltan los pesos)", "s_por_minuto": None})
+                continue
             t0 = time.perf_counter()
             core.enqueue(lab.conn, "tracking", {"asset_id": got["asset"]["id"], "profile": prof["id"]}, match_id=got["match"]["id"], asset_id=got["asset"]["id"])
             lab.run("analysis")
@@ -298,6 +301,39 @@ def table(rows: list[dict]) -> str:
                       *("| " + " | ".join(fmt(r.get(k)) for k in keys) + " |" for r in rows)])
 
 
+NOTES = {
+    "sincronia": "Cada vídeo lleva el número de fotograma dibujado; se lee en la copia de reproducción y en cada clip exportado. Debe haber cero fotogramas cambiados.",
+    "calibracion": "Error en metros de los pies proyectados al campo, según lo lejos que esté el instante del fotograma calibrado. Las referencias se marcan con la precisión de la simulación, no a mano.",
+    "seguimiento": "Detección y seguimiento frente a la verdad de la simulación. IDF1 mide si cada persona conserva su identidad.",
+    "eventos": "Propuestas automáticas frente a los eventos verdaderos. «Pistas perfectas» aísla el razonamiento; «detector básico» es lo que saldría sin corregir nada.",
+    "recursos": "Segundos de cálculo por minuto de vídeo de 1280×720 en este equipo, sin otra carga a propósito.",
+}
+
+
+def report(data: dict[str, Any]) -> str:
+    """docs/BENCHMARK.md: lo mismo que el JSON, para leer."""
+    hw = data["equipo"]
+    providers = ", ".join(p["label"] if isinstance(p, dict) else str(p) for p in hw.get("providers", []))
+    out = ["# Benchmark", "", "Generado con `make bench`. No lo edites a mano: se reescribe entero.", "",
+           "**Todo el material es sintético**, dibujado por la propia aplicación y con verdad conocida. Acredita sincronía, fórmulas, flujo y comparaciones entre "
+           "configuraciones. **No dice nada de la calidad en un vídeo real de grada**: eso solo lo acredita un vídeo de grada.", "",
+           "`reparto` separa los escenarios con los que se ajustaron los umbrales de los reservados para evaluar.", "",
+           f"Equipo: {hw['sistema']}, {hw['nucleos']} núcleos, Python {hw['python']}" + (f", cálculo en {providers}" if providers else "") + ".", ""]
+    for name in CASES:
+        if (case := data["casos"].get(name)) is None:
+            continue
+        out += [f"## {case['titulo']}", "", NOTES[name], "", f"Medido el {case['fecha']}, modo {case['modo']}, {str(case['segundos']).replace('.', ',')} s.", ""]
+        tables = case.get("tablas") or {"": case.get("filas") or []}
+        for title, rows in tables.items():
+            if rows:
+                out += [*([f"### {title}", ""] if title else []), table(rows), ""]
+        for k, v in case.items():
+            if k not in ("titulo", "modo", "fecha", "segundos", "filas", "tablas", "ok") and isinstance(v, (int, float, str)):
+                out += [f"- {k.replace('_', ' ')}: {str(v).replace('.', ',') if isinstance(v, float) else v}"]
+        out.append("")
+    return "\n".join(out).rstrip() + "\n"
+
+
 def main(cases: list[str] | None = None, output: Path | None = None, quick: bool = False) -> int:
     names = cases or list(CASES)
     unknown = set(names) - set(CASES)
@@ -318,8 +354,9 @@ def main(cases: list[str] | None = None, output: Path | None = None, quick: bool
         failed |= res.get("ok") is False
         data["casos"][name] = {"titulo": label, "modo": "rápido" if quick else "completo", "fecha": time.strftime("%Y-%m-%d"),
                                "segundos": round(time.perf_counter() - t0, 1), **res}
-        store.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+        store.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+        (folder / "BENCHMARK.md").write_text(report(data))
         if res.get("filas"):
             print(table(res["filas"]))
-    print(f"Resultados en {store}")
+    print(f"Resultados en {folder / 'BENCHMARK.md'} y {store}")
     return 1 if failed else 0

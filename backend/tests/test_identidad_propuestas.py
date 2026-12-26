@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import numpy as np
 import pytest
 from verdad import make_view, seed_players, seed_run
@@ -102,7 +100,7 @@ def test_un_cambio_de_plano_rompe_la_continuidad(conn, make):
     assert _state(conn, me)["proposed"] == [] and "cambio de plano" in issue["candidates"][0]["reasons"][0]
 
 
-def test_no_se_propaga_sin_limite(conn, make, monkeypatch):
+def test_no_se_propaga_sin_limite(conn, make):
     m = make.match(periods=False)
     me = seed_players(conn, make, m, 2)[0]
     tr = _tracks(conn, m, [("yo", 0, 10, .30, .40, m.home, RED), ("larga", 10.5, 59, .405, .60, m.home, RED)])
@@ -110,8 +108,7 @@ def test_no_se_propaga_sin_limite(conn, make, monkeypatch):
     identity.refresh(conn, m.asset["id"])
     (_, _, end), = _state(conn, me)["proposed"]
     assert end == 59.0  # 60 s por defecto: cabe entera
-    before = paths.CRITERIA["identity_max_ahead_s"]
-    monkeypatch.setitem(paths.CRITERIA, "identity_max_ahead_s", replace(before, default=20.0))
+    db.update(conn, "projects", m.project_id, {"settings": {"criteria": {"identity_max_ahead_s": 20.0}}})
     identity.refresh(conn, m.asset["id"])
     (_, _, end), = _state(conn, me)["proposed"]
     assert end == pytest.approx(30.0, abs=.1)

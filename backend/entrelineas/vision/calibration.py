@@ -510,7 +510,14 @@ def create(conn: sqlite3.Connection, settings: Settings, asset_id: str, body: di
         _refresh(conn, asset_id, lim, lambda id_, patch: ch.update("calibrations", id_, patch))
     if moving:
         _enqueue_motion(conn, row)
+    _place_events(conn, match["id"], asset_id)
     return view(conn, db.get(conn, "calibrations", row["id"]))
+
+
+def _place_events(conn: sqlite3.Connection, match_id: str, asset_id: str) -> None:
+    """Las jugadas ya etiquetadas se sitúan en el campo, o se recolocan, con lo que dicen ahora las calibraciones."""
+    from ..domain import locations
+    locations.refresh(conn, match_id, asset_id)
 
 
 def delete(conn: sqlite3.Connection, calibration_id: str, *, author: str = "local", change: journal.Change | None = None) -> None:
@@ -519,6 +526,8 @@ def delete(conn: sqlite3.Connection, calibration_id: str, *, author: str = "loca
     with nullcontext(change) if change else journal.change(conn, row["match_id"], "Borrar calibración", author) as ch:
         ch.delete("calibrations", calibration_id)
         _refresh(conn, row["asset_id"], limits(conn, row["match_id"]), lambda id_, patch: ch.update("calibrations", id_, patch))
+    if change is None:              # dentro de otro cambio, lo hace quien lo abrió
+        _place_events(conn, row["match_id"], row["asset_id"])
 
 
 def _refresh(conn: sqlite3.Connection, asset_id: str, limits: dict[str, Any], write: Callable[[str, dict], Any]) -> None:
@@ -538,6 +547,14 @@ def _refresh(conn: sqlite3.Connection, asset_id: str, limits: dict[str, Any], wr
         patch = {"drift": drift, "status": status, "status_reason": " ".join(x for x in (reason, note) if x)}
         if any(r[k] != v for k, v in patch.items()):
             write(r["id"], patch)
+
+
+def reassess(conn: sqlite3.Connection, project_id: str) -> None:
+    """Tras cambiar los criterios: qué calibraciones valen con los nuevos límites, y las posiciones que dependen de ellas."""
+    from .paths import limits
+    for a in db.rows(conn, "SELECT DISTINCT c.asset_id, c.match_id FROM calibrations c JOIN matches m ON m.id=c.match_id WHERE m.project_id=?", (project_id,)):
+        _refresh(conn, a["asset_id"], limits(conn, a["match_id"]), lambda id_, patch: db.update(conn, "calibrations", id_, patch))
+        _place_events(conn, a["match_id"], a["asset_id"])
 
 
 def _measure_drift(row: dict[str, Any], motion: np.ndarray | None, others: list[dict[str, Any]], limit: float) -> tuple[dict[str, Any] | None, str]:
@@ -628,5 +645,6 @@ def run_motion(conn: sqlite3.Connection, settings: Settings, calibration_id: str
                      (calibration_id, int(good.sum()), pack_motion(est["t"][good], est["H"][good], est["quality"][good])))
         _refresh(conn, asset["id"], paths.limits(conn, row["match_id"]), lambda id_, patch: db.update(conn, "calibrations", id_, patch))
         journal.bump(conn, row["match_id"])
+        _place_events(conn, row["match_id"], asset["id"])
     done = db.get(conn, "calibrations", calibration_id)
     return {"calibration_id": calibration_id, "n": int(good.sum()), "status": done["status"], "drift": done["drift"]}

@@ -7,8 +7,20 @@ import logging
 import sys
 from pathlib import Path
 
+from .errors import AppError
+
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _run(argv)
+    except AppError as exc:
+        print(exc.message, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+def _run(argv: list[str] | None) -> int:
     p = argparse.ArgumentParser(prog="entrelineas", description="Análisis de vídeo de fútbol en local")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve", help="Abre la aplicación (API, interfaz y procesos de análisis)")

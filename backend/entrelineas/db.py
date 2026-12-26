@@ -169,7 +169,11 @@ _NAMES = {
     "projects": "el proyecto", "teams": "el equipo", "players": "el jugador", "matches": "el partido",
     "video_assets": "el vídeo", "events": "el evento", "segments": "el tramo", "periods": "el periodo",
     "clips": "el clip", "collections": "la colección", "reports": "el informe", "exports": "la exportación",
-    "jobs": "el trabajo", "tracks": "la pista", "calibrations": "la calibración",
+    "jobs": "el trabajo", "tracks": "la pista", "calibrations": "la calibración", "sequences": "la secuencia",
+    "annotations": "el dibujo", "review_coverage": "el rango revisado", "control_intervals": "el intervalo de posesión",
+    "identity_links": "la asociación", "review_items": "el asunto", "participations": "la participación",
+    "taxonomies": "el vocabulario", "analysis_runs": "el análisis", "objectives": "el objetivo", "rival_patterns": "el patrón",
+    "event_links": "el enlace", "collection_items": "el clip de la colección", "change_groups": "el cambio",
 }
 
 

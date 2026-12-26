@@ -20,7 +20,7 @@ import numpy as np
 from .. import db, intervals
 from ..clocks import Timeline
 from ..intervals import EPS, Interval
-from ..metrics.criteria import CriteriaDef, for_project
+from ..metrics.criteria import for_project
 from . import samples as smp
 
 PEOPLE = ("person", "player", "goalkeeper")
@@ -29,28 +29,9 @@ FEET_LIMIT = 0.995              # una caja que toca el borde inferior tiene los 
 FIELD_MARGIN_M = 5.0            # más lejos de la línea que esto es un error de proyección, no un jugador
 SAME_BOX_IOU = 0.5
 
-_VISION = "Visión y calibración"
-# Umbrales de la capa de visión. `limits` usa los del proyecto cuando `metrics/criteria.py` los conoce.
-CRITERIA: dict[str, CriteriaDef] = {
-    "calib_check_max_m": CriteriaDef("Error máximo de una calibración válida", "m", _VISION, 1.5, "Error medio en los puntos de comprobación. Por encima, la calibración no da posiciones de campo.", 0.2, 5),
-    "calib_reject_m": CriteriaDef("Error que descarta una calibración", "m", _VISION, 5.0, "Con un error mayor se marca como no válida: casi siempre hay una referencia mal puesta.", 1, 20),
-    "calib_drift_max_m": CriteriaDef("Deriva máxima al seguir la cámara", "m", _VISION, 2.0, "Error medido en otro fotograma calibrado del mismo tramo. Donde se supera, la calibración deja de usarse.", 0.5, 10),
-    "identity_gap_s": CriteriaDef("Hueco máximo para enlazar tramos", "s", _VISION, 4.0, "Tiempo sin ver al jugador a partir del cual ya no se propone una continuación por posición.", 0.5, 20),
-    "identity_min_score": CriteriaDef("Parecido mínimo para proponer una identidad", "0–1", _VISION, 0.55, "Por debajo no se propone nada: se pide que lo señales.", 0.3, 0.95),
-    "identity_margin": CriteriaDef("Ventaja sobre la segunda opción", "0–1", _VISION, 0.2, "Si dos candidatos quedan más cerca que esto, decides tú en la bandeja.", 0.05, 0.6),
-    "identity_max_ahead_s": CriteriaDef("Propagación máxima de una identidad propuesta", "s", _VISION, 60.0, "Segundos que se puede proponer sin que confirmes nada por el camino.", 5, 600),
-    "control_distance": CriteriaDef("Distancia de control", "× altura del jugador", _VISION, 0.6, "Balón a los pies: distancia en la imagen dividida entre la altura de la caja. 0,6 es algo más de un metro.", 0.2, 1.5),
-    "control_speed": CriteriaDef("Velocidad relativa de control", "alturas/s", _VISION, 2.2, "Por encima, el balón pasa cerca del jugador pero no lo controla. 2,2 alturas por segundo son unos 4 m/s.", 0.5, 8),
-    "control_min_s": CriteriaDef("Duración mínima de control", "s", _VISION, 0.35, "Menos tiempo se considera un toque: no cambia la posesión.", 0.1, 2),
-    "contested_margin": CriteriaDef("Margen de balón disputado", "× altura del jugador", _VISION, 0.15, "Si un rival está casi igual de cerca del balón, el estado es disputado.", 0.0, 0.6),
-    "ball_max_gap_s": CriteriaDef("Hueco máximo del balón", "s", _VISION, 0.5, "Si el balón deja de verse durante más tiempo, no se propone nada a través de ese hueco.", 0.1, 2),
-    "proposal_tolerance_s": CriteriaDef("Tolerancia para no repetir una jugada", "s", _VISION, 1.0, "Una propuesta más cercana que esto a un evento del mismo tipo ya revisado no se vuelve a proponer.", 0.2, 5),
-}
-
-
 def limits(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
-    project_id = db.get(conn, "matches", match_id)["project_id"]
-    return {**{k: d.default for k, d in CRITERIA.items()}, **for_project(conn, project_id)}
+    """Umbrales vigentes en el proyecto del partido, los de visión entre ellos."""
+    return for_project(conn, db.get(conn, "matches", match_id)["project_id"])
 
 
 # ── Asociaciones y muestras ──────────────────────────────────────────────────────────────────
@@ -366,7 +347,7 @@ def _all_gaps(conn: sqlite3.Connection, match_id: str, asset_id: str) -> list[di
     return _GAPS[key][1]
 
 
-def _inside(xy: np.ndarray, length: float, width: float) -> np.ndarray:
+def inside(xy: np.ndarray, length: float, width: float) -> np.ndarray:
     with np.errstate(invalid="ignore"):
         return ((xy >= -FIELD_MARGIN_M) & (xy <= [length + FIELD_MARGIN_M, width + FIELD_MARGIN_M])).all(1)
 
@@ -399,7 +380,7 @@ def positions(conn: sqlite3.Connection, match_id: str, asset_id: str, t_from: fl
         if not len(samples):
             continue
         xy, _ = field.project(samples["t"], feet(samples))
-        ok = _inside(xy, field.length, field.width)
+        ok = inside(xy, field.length, field.width)
         for s, (x, y) in zip(samples[ok], xy[ok], strict=True):
             t = float(s["t"])
             if intervals.contains(blocked, t):
@@ -431,7 +412,7 @@ def player_track_metric(conn: sqlite3.Connection, match_id: str, player_id: str)
                 continue
             t = part["t"]
             xy, key = field.project(t, feet(part))
-            ok = _inside(xy, field.length, field.width) & ~np.array([intervals.contains(blocked, x) for x in t])
+            ok = inside(xy, field.length, field.width) & ~np.array([intervals.contains(blocked, x) for x in t])
             t, xy, key, part = t[ok], xy[ok], key[ok], part[ok]
             for a, b in _continuous(t, xy, key, lim["track_max_gap_s"], lim["max_speed_ms"], lim["jump_tolerance_m"]):
                 out.append({"asset_id": aid, "t": t[a:b].copy(), "x": xy[a:b, 0].copy(), "y": xy[a:b, 1].copy(),

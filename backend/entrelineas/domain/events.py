@@ -363,29 +363,12 @@ def _check_location(ctx: MatchContext, row: db.Row, given: db.Row, current: db.R
 
 def place_on_field(ctx: MatchContext, row: db.Row) -> None:
     """Completa la posición con la calibración: del punto marcado en la imagen o de la pista confirmada del jugador."""
-    if row["field_x"] is not None or row["location_source"] == "manual":
-        return
-    calibration = ctx.calibration_at(row["asset_id"], row["t"])
-    if calibration is None:
-        return
-    point = None
-    if row["img_x"] is not None:
-        from ..vision import calibration as fields
+    from . import locations
 
-        point = fields.field_at(ctx.conn, row["asset_id"], row["t"], [(row["img_x"], row["img_y"])])[0]
-    elif row["player_id"] is not None:
-        from ..vision import paths
-
-        confirmed = {r["track_id"] for r in db.rows(ctx.conn, """SELECT track_id FROM identity_links WHERE asset_id=? AND player_id=?
-            AND status='confirmed' AND t_start<=? AND t_end>=?""", (row["asset_id"], row["player_id"], row["t"], row["t"]))}
-        if confirmed:
-            near = [p for p in paths.positions(ctx.conn, ctx.match["id"], row["asset_id"], max(0.0, row["t"] - 0.5), row["t"] + 0.5, player_id=row["player_id"])
-                    if p["track_id"] in confirmed]
-            if near:
-                best = min(near, key=lambda p: abs(p["t"] - row["t"]))
-                point = (best["x"], best["y"])
-    if point is not None:
-        row.update(field_x=float(point[0]), field_y=float(point[1]), location_source="calibrated", calibration_id=calibration)
+    if row["field_x"] is not None or row["location_source"] == "manual" or ctx.calibration_at(row["asset_id"], row["t"]) is None:
+        return
+    if place := locations.compute(ctx.conn, ctx.match["id"], row["asset_id"], [row])[0]:
+        row.update(field_x=place[0], field_y=place[1], location_source="calibrated", calibration_id=place[2])
 
 
 # ── Escribir ─────────────────────────────────────────────────────────────────────────────────
@@ -538,8 +521,8 @@ def _hand_over(ch: journal.Change, keep: db.Row, other: db.Row) -> None:
             ch.insert("event_sightings", {"event_id": keep["id"], "asset_id": asset_id, **{k: seen[k] for k in ("t", "clip_start", "clip_end")}})
     for r in db.rows(conn, "SELECT id FROM annotations WHERE event_id=?", (other["id"],)):
         ch.update("annotations", r["id"], {"event_id": keep["id"]})
-    # Los clips no entran en el diario; sin esto perderían su evento al borrarse el duplicado.
-    conn.execute("UPDATE clips SET event_id=? WHERE event_id=?", (keep["id"], other["id"]))
+    for r in db.rows(conn, "SELECT id FROM clips WHERE event_id=?", (other["id"],)):
+        ch.relink("clips", r["id"], "event_id", keep["id"])
 
 
 def link(conn: sqlite3.Connection, match_id: str, from_id: str, to_id: str, kind: str, *, author: str = "local",

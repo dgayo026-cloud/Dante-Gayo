@@ -187,6 +187,25 @@ def match_teams(groups: list[dict[str, Any]], home: str | None, away: str | None
     return {mine[0]["cluster"]: sides[0], mine[1]["cluster"]: sides[1]}
 
 
+def _decide(votes: dict[int, dict[str, float]], declared: dict[int, str], clusters: list[int], teams: list[str]) -> dict[int, str]:
+    """Qué equipo es cada uno de los dos grupos. Solo cuentan los segundos que la persona ha asociado, no la pista entera.
+
+    Se compara el reparto completo (A-B frente a B-A): así una pista contaminada, que hace votar a los dos grupos por el
+    mismo equipo, pesa lo que duran sus segundos y no deja a todo el análisis sin equipos."""
+    if not votes or len(clusters) != 2 or not teams:
+        return declared
+    a, b = clusters
+    if len(set(teams)) == 1:            # el rival no está declarado: solo se puede decir cuál es el nuestro
+        ours = [votes.get(k, {}).get(teams[0], 0.0) for k in clusters]
+        return {clusters[ours.index(max(ours))]: teams[0]} if max(ours) > 2 * min(ours) else declared
+    straight = {a: teams[0], b: teams[1]}
+    crossed = {a: teams[1], b: teams[0]}
+    backing = [sum(votes.get(k, {}).get(t, 0.0) for k, t in m.items()) for m in (straight, crossed)]
+    if max(backing) > 2 * min(backing):
+        return straight if backing[0] > backing[1] else crossed
+    return declared         # lo dicho a mano no lo aclara: queda el color declarado o, sin él, preguntar
+
+
 def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
     """Asigna los grupos de color de un análisis a los equipos del partido y lo guarda en sus pistas.
 
@@ -201,7 +220,7 @@ def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
     mapping = {k: sides[s] for k, s in match_teams(groups, colors["home"], colors["away"]).items() if sides[s]}
 
     votes: dict[int, dict[str, float]] = {}
-    for r in db.rows(conn, """SELECT t.color, t.t_end - t.t_start AS s, t.team_id, t.team_conf, coalesce(p.team_id, j.team_id) AS player_team FROM tracks t
+    for r in db.rows(conn, """SELECT t.color, CASE WHEN t.team_conf=1.0 THEN t.t_end - t.t_start ELSE min(l.t_end, t.t_end) - max(l.t_start, t.t_start) END AS s, t.team_id, t.team_conf, coalesce(p.team_id, j.team_id) AS player_team FROM tracks t
             LEFT JOIN identity_links l ON l.track_id=t.id AND l.status='confirmed'
             LEFT JOIN players j ON j.id=l.player_id
             LEFT JOIN participations p ON p.match_id=t.match_id AND p.player_id=l.player_id
@@ -216,16 +235,7 @@ def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
         if d[k] < SAME_COLOR and max(d.values()) - d[k] > SAME_COLOR / 2:
             votes.setdefault(k, {}).setdefault(team, 0.0)
             votes[k][team] += r["s"]
-    for k, by_team in votes.items():
-        winner = max(by_team, key=by_team.get)
-        if by_team[winner] > 2 * (sum(by_team.values()) - by_team[winner]):
-            other_team = next((t for t in sides.values() if t != winner), None)
-            mapping[k] = winner
-            for other in teams:
-                if other != k and other not in votes and other_team:
-                    mapping[other] = other_team
-    if len(set(mapping.values())) < len(mapping):
-        mapping = {}      # las pistas dicen que los dos grupos son el mismo equipo: mejor preguntar
+    mapping = _decide(votes, mapping, teams, [t for t in sides.values() if t])
 
     with db.tx(conn):
         for r in db.rows(conn, "SELECT id, color, team_id FROM tracks WHERE run_id=? AND cls='player' AND team_conf<1.0", (run_id,)):

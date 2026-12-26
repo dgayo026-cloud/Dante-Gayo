@@ -37,6 +37,7 @@ class TrackConfig:
     camera_motion: bool = True
     color_weight: float = .7          # 0 = sin color
     color_scale: float = 60.0         # diferencia de color (Lab) que ya cuenta como distinto del todo
+    color_gate: float | None = 35.0   # con más diferencia no se une: es otra camiseta, por cerca que esté
     box_margin: float = .4            # ensancha las cajas al comparar: con 10 Hz un esprín apenas se solapa consigo mismo
     max_cost: float = .85
     max_gap_s: float = .6             # hueco máximo que se interpola; ver docs/MODELOS.md para la medida
@@ -199,8 +200,10 @@ class Tracker:
         blocked = cost > cfg.max_cost
         if cfg.color_weight:
             known = np.stack([c if (c := self.active[i].color) is not None else np.full(3, np.nan) for i in tracks])
-            gap = np.linalg.norm(known[:, None] - lab[dets][None], axis=-1) / cfg.color_scale
-            cost = cost + cfg.color_weight * np.nan_to_num(np.minimum(gap, 1.0), nan=.4)
+            gap = np.linalg.norm(known[:, None] - lab[dets][None], axis=-1)
+            if cfg.color_gate is not None:
+                blocked |= np.nan_to_num(gap, nan=0.0) > cfg.color_gate
+            cost = cost + cfg.color_weight * np.nan_to_num(np.minimum(gap / cfg.color_scale, 1.0), nan=.4)
         rows, cols = linear_sum_assignment(np.where(blocked, 1e6, cost))
         return [(tracks[r], int(dets[c])) for r, c in zip(rows, cols, strict=True) if not blocked[r, c]]
 

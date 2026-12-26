@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field, FiniteFloat
 
 from .. import db
+from ..domain import locations
 from ..errors import AppError
 from ..jobs import core
 from ..vision import calibration, identity, paths, review
@@ -105,6 +106,12 @@ class TrackPatch(BaseModel):
     excluded: bool | None = None
 
 
+def _settle(conn: Conn, asset_id: str) -> None:
+    """Tras corregir quién es quién: propuestas para el resto del partido y posición de las jugadas afectadas."""
+    identity.refresh(conn, asset_id)
+    locations.refresh(conn, db.get(conn, "video_assets", asset_id)["match_id"], asset_id)
+
+
 @router.patch("/tracks/{track_id}")
 def update_track(conn: Conn, track_id: str, body: TrackPatch) -> dict:
     given = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k == "team_id"}
@@ -113,7 +120,7 @@ def update_track(conn: Conn, track_id: str, body: TrackPatch) -> dict:
         # Con un equipo dicho a mano se sabe cuál es cada color: se aplica al resto de pistas del análisis.
         from ..vision import teams
         teams.remap(conn, out["run_id"])
-    identity.refresh(conn, out["asset_id"])
+    _settle(conn, out["asset_id"])
     return out
 
 
@@ -163,7 +170,7 @@ def preview_link(conn: Conn, asset_id: str, body: LinkInput) -> dict:
 @router.post("/assets/{asset_id}/identity", status_code=201)
 def link(conn: Conn, asset_id: str, body: LinkInput) -> dict:
     out = identity.link(conn, asset_id, body.model_dump(exclude_none=True))
-    identity.refresh(conn, asset_id)        # las propuestas para el resto del partido salen al momento
+    _settle(conn, asset_id)
     return out
 
 
@@ -171,14 +178,14 @@ def link(conn: Conn, asset_id: str, body: LinkInput) -> dict:
 def split(conn: Conn, link_id: str, body: Split) -> list[dict]:
     asset_id = db.get(conn, "identity_links", link_id)["asset_id"]
     out = identity.split(conn, link_id, body.t, body.keep)
-    identity.refresh(conn, asset_id)
+    _settle(conn, asset_id)
     return out
 
 
 @router.patch("/identity/{link_id}")
 def update_link(conn: Conn, link_id: str, body: LinkPatch) -> dict:
     out = identity.update_link(conn, link_id, {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None})
-    identity.refresh(conn, out["asset_id"])
+    _settle(conn, out["asset_id"])
     return out
 
 
@@ -186,13 +193,13 @@ def update_link(conn: Conn, link_id: str, body: LinkPatch) -> dict:
 def unlink(conn: Conn, link_id: str) -> None:
     asset_id = db.get(conn, "identity_links", link_id)["asset_id"]
     identity.unlink(conn, link_id)
-    identity.refresh(conn, asset_id)
+    _settle(conn, asset_id)
 
 
 @router.post("/assets/{asset_id}/manual-track", status_code=201)
 def manual_track(conn: Conn, asset_id: str, body: ManualTrack) -> dict:
     out = identity.manual_track(conn, asset_id, body.player_id, [b.model_dump() for b in body.boxes])
-    identity.refresh(conn, asset_id)
+    _settle(conn, asset_id)
     return out
 
 

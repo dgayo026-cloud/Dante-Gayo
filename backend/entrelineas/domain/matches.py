@@ -47,7 +47,8 @@ def status_of(match: db.Row, assets: list[db.Row], jobs: list[db.Row], n_reviews
     latest: dict[tuple, db.Row] = {}
     for j in work:
         latest.setdefault((j["kind"], j["asset_id"]), j)
-    failed = next((j for j in latest.values() if j["status"] == "error"), None)
+    # Buscar cortes es una ayuda: si falla, se puede etiquetar igual y no se anuncia el partido como roto.
+    failed = next((j for j in latest.values() if j["status"] == "error" and j["kind"] != "cuts"), None)
     if failed:
         return "error", f"{JOB_LABELS[failed['kind']]}: {(failed['error'] or {}).get('message') or 'no terminó. Puedes reintentarlo.'}"
     if all(a["status"] == "pending" for a in assets):

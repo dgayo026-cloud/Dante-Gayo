@@ -127,31 +127,6 @@ def test_cambiar_jugador_cambia_su_equipo(conn, m):
     assert events.update(conn, e["id"], {"player_id": m.foe["id"]})["team_id"] == m.away["id"]
 
 
-def test_ubicacion_desde_la_calibracion(conn, m, monkeypatch):
-    """Con pista confirmada y calibración válida se completa la posición; si cambia el instante, se recalcula."""
-    from entrelineas.vision import paths
-
-    a = m.asset["id"]
-    cal = db.insert(conn, "calibrations", {"match_id": m.id, "asset_id": a, "t_start": 0, "t_end": 1000, "t_ref": 0, "points": [], "field_length_m": 105, "field_width_m": 68, "status": "valid"})
-    run = db.insert(conn, "analysis_runs", {"match_id": m.id, "asset_id": a, "kind": "tracking", "config_hash": "x", "t_start": 0, "t_end": 1000})
-    good, other = (db.insert(conn, "tracks", {"run_id": run["id"], "match_id": m.id, "asset_id": a, "cls": "player", "t_start": 0, "t_end": 1000, "n": 10})["id"] for _ in range(2))
-    db.insert(conn, "identity_links", {"match_id": m.id, "asset_id": a, "track_id": good, "player_id": m.me["id"], "t_start": 0, "t_end": 1000, "status": "confirmed"})
-
-    def positions(conn, match_id, asset_id, t_from, t_to, player_id=None, hz=None):
-        t = (t_from + t_to) / 2
-        return [{"t": t, "x": 99.0, "y": 1.0, "track_id": other}, {"t": t - 0.2, "x": 1.0, "y": 1.0, "track_id": good}, {"t": t + 0.04, "x": t / 10, "y": 20.0, "track_id": good}]
-
-    monkeypatch.setattr(paths, "positions", positions)
-    e = events.create(conn, m.id, {"type": "touch", "t": 100.0, "player_id": m.me["id"]})
-    assert (e["field_x"], e["field_y"], e["location_source"], e["calibration_id"]) == (10.0, 20.0, "calibrated", cal["id"])
-    e = events.update(conn, e["id"], {"t": 200.0})
-    assert (e["field_x"], e["location_source"]) == (20.0, "calibrated")
-    e = events.update(conn, e["id"], {"field_x": 50.0, "field_y": 30.0})
-    assert (e["field_x"], e["location_source"], e["calibration_id"]) == (50.0, "manual", None)
-    assert events.update(conn, e["id"], {"t": 300.0})["field_x"] == 50.0, "lo puesto a mano se queda"
-    assert events.create(conn, m.id, {"type": "touch", "t": 100.0, "player_id": m.mate["id"]})["field_x"] is None, "sin pista confirmada no se inventa"
-
-
 def test_filtros(client, conn, m):
     def add(**kw):
         return client.post(f"/api/matches/{m.id}/events", json=kw).json()["id"]

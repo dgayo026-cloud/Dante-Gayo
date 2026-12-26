@@ -19,6 +19,7 @@ from typing import Any
 
 from .. import db, journal
 from ..clocks import Timeline, fmt
+from ..domain import locations
 from ..errors import AppError, Conflict
 from ..intervals import EPS
 from . import identity, paths
@@ -306,6 +307,7 @@ def resolve(conn: sqlite3.Connection, item_id: str, body: dict[str, Any], *, aut
                 group = ch.group_id
         done = {"action": action, "status": OUTCOME[action], "group_id": group, "previous": row["resolution"]}
         db.update(conn, "review_items", item_id, {"status": OUTCOME[action], "resolution": done})
+        locations.refresh(conn, match_id, row["asset_id"])
         rebuild(conn, match_id)
         now = db.find(conn, "review_items", item_id) or {**row, "status": OUTCOME[action]}       # reabierto y ya sin motivo
     return views(conn, match_id, [now])[0]
@@ -385,10 +387,14 @@ def _reopen(ch: journal.Change, row: dict[str, Any]) -> None:
     for c in db.rows(ch.conn, "SELECT * FROM changes WHERE group_id=? ORDER BY id DESC", (row["resolution"]["group_id"],)):
         table, id_, before, after = c["entity"], c["entity_id"], c["before"], c["after"]
         now = db.find(ch.conn, table, id_)
-        untouched = now is None if after is None else now is not None and all(now.get(k) == v for k, v in after.items() if k != "updated_at")
+        untouched = now is None if after is None else now is not None and locations.same_apart_from_place(now, after)
         if not untouched:
             raise Conflict("cambiado_despues", "Eso ha cambiado después de responder. Deshaz primero lo más reciente o corrígelo en el editor.")
-        if before is None:
+        if table in journal.LINK_ONLY:
+            if now is not None:
+                for column in before.keys() - {"id"}:
+                    ch.relink(table, id_, column, before[column])
+        elif before is None:
             ch.delete(table, id_)
         elif now is None:
             ch.insert(table, before)

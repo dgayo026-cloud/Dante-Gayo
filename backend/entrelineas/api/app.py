@@ -20,6 +20,33 @@ ROUTERS = ["system", "library", "media", "timeline", "events", "vision", "metric
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1", "testserver"}
 
 
+# Motivos de pydantic en español. Lo que no esté aquí se dice con una frase general y el código, nunca en inglés.
+REASONS = {
+    "missing": "Falta este dato.", "extra_forbidden": "Este campo no existe.", "json_invalid": "El contenido no es JSON válido.",
+    "string_type": "Tiene que ser un texto.", "string_too_short": "Es demasiado corto.", "string_too_long": "Es demasiado largo.",
+    "string_pattern_mismatch": "No tiene el formato esperado.", "int_type": "Tiene que ser un número entero.", "int_parsing": "Tiene que ser un número entero.",
+    "int_from_float": "Tiene que ser un número entero.", "float_type": "Tiene que ser un número.", "float_parsing": "Tiene que ser un número.",
+    "finite_number": "Tiene que ser un número finito.", "bool_type": "Tiene que ser sí o no.", "bool_parsing": "Tiene que ser sí o no.",
+    "list_type": "Tiene que ser una lista.", "dict_type": "Tiene que ser un objeto.", "model_attributes_type": "Tiene que ser un objeto.",
+    "model_type": "Tiene que ser un objeto.", "greater_than": "Tiene que ser mayor que {gt}.", "greater_than_equal": "Tiene que ser {ge} o más.",
+    "less_than": "Tiene que ser menor que {lt}.", "less_than_equal": "Tiene que ser {le} o menos.", "too_short": "Hacen falta al menos {min_length} elementos.",
+    "too_long": "No puede haber más de {max_length} elementos.", "date_from_datetime_parsing": "Tiene que ser una fecha AAAA-MM-DD.",
+    "date_parsing": "Tiene que ser una fecha AAAA-MM-DD.", "date_type": "Tiene que ser una fecha AAAA-MM-DD.",
+}
+
+
+def _reason(e: dict) -> str:
+    ctx = e.get("ctx") or {}
+    if e["type"] in ("literal_error", "enum"):
+        return f"Tiene que ser uno de estos valores: {str(ctx.get('expected', '')).replace(' or ', ' o ')}."
+    if e["type"] == "value_error" and "error" in ctx:
+        return str(ctx["error"])        # mensajes de nuestros propios validadores, ya en español
+    try:
+        return REASONS.get(e["type"], f"El valor no es válido ({e['type']}).").format(**ctx)
+    except (KeyError, IndexError):
+        return "El valor no es válido."
+
+
 def _error(status: int, code: str, message: str, detail=None) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message, "detail": detail}}, status_code=status)
 
@@ -54,7 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError):
-        detail = [{"campo": ".".join(str(x) for x in e["loc"][1:]), "motivo": e["msg"]} for e in exc.errors()]
+        detail = [{"campo": ".".join(str(x) for x in e["loc"][1:]), "motivo": _reason(e)} for e in exc.errors()]
         return _error(422, "datos_no_validos", "Hay campos con valores no válidos.", detail)
 
     @app.exception_handler(HTTPException)

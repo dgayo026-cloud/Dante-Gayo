@@ -36,7 +36,7 @@ from .frames import FrameReader, source_path
 from .motion import CameraMotion, Pair
 from .track import CONFIGS, Tracker, TrackResult, track_ball
 
-VERSION = 1              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
+VERSION = 2              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
 CHUNK_S = 20.0
 WARM_UP_S = 1.0          # al reanudar, el detector y la cámara vuelven a coger el hilo antes del trozo
 _MIN_PIECE_S = .5
@@ -361,12 +361,15 @@ def _absorb(conn: sqlite3.Connection, old: db.Row, run_id: str, a: float, b: flo
 
 
 def _after_run(ctx: JobContext, run_id: str) -> dict[str, Any]:
+    from ..domain import locations
     from . import identity
     conn = ctx.conn
     with ctx.stage("identidad", .99, 1, "Proponiendo quién es cada uno"):
         mapping = teams.remap(conn, run_id)
         identities = identity.propose_after_run(conn, run_id, replace_confirmed=bool(ctx.payload.get("replace_confirmed")))
-        return {"teams_assigned": len(mapping), "identity": identities, "review_items": _rebuild_review(ctx)}
+        run = db.get(conn, "analysis_runs", run_id)
+        located = locations.refresh(conn, run["match_id"], run["asset_id"])
+        return {"teams_assigned": len(mapping), "identity": identities, "events_located": located, "review_items": _rebuild_review(ctx)}
 
 
 def _rebuild_review(ctx: JobContext) -> int:

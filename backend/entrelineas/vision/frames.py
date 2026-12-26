@@ -21,6 +21,7 @@ import numpy as np
 
 from ..config import Settings, get_settings
 from ..errors import AppError
+from ..media.ffmpeg import DEMUXERS
 
 _ROTATE = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 _EPS = 1e-6
@@ -49,6 +50,7 @@ class FrameReader:
         asset = asset or {}
         self.hz, self.max_width, self.check, self.errors = hz, max_width, check, 0
         self._path, self._container = str(path), None
+        self._index = (asset.get("probe") or {}).get("stream")          # la pista de vídeo que eligió la ingesta
         self._open()
         self._rotation = int(asset.get("rotation") or 0) % 360
         self._start = asset.get("start_pts")
@@ -72,8 +74,9 @@ class FrameReader:
         """Abre el archivo por el principio: es la única forma de ir a él que no falla en ningún formato."""
         self.close()
         try:
-            self._container = av.open(self._path)
-            self._stream = self._container.streams.video[0]
+            # Mismas barreras que FFmpeg en la ingesta: solo archivos locales y contenedores conocidos.
+            self._container = av.open(f"file:{self._path}", options={"protocol_whitelist": "file", "format_whitelist": f"{DEMUXERS},mpegts"})
+            self._stream = self._container.streams[self._index] if self._index is not None else self._container.streams.video[0]
         except (av.error.FFmpegError, IndexError) as exc:
             raise AppError("video_ilegible", "No se puede leer el vídeo original.", type(exc).__name__) from exc
         self._stream.codec_context.thread_type = "AUTO"

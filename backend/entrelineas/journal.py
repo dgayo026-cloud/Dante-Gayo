@@ -32,6 +32,11 @@ _CASCADE: dict[str, list[tuple[str, str]]] = {
 }
 _NULLIFY: dict[str, list[tuple[str, str]]] = {"periods": [("events", "period_id")]}
 
+# Filas que no se deshacen enteras, pero cuyo vínculo con algo que sí se deshace hay que poder devolver. De ellas solo se
+# apunta esa columna: deshacer no pisa un título de clip cambiado después.
+_LINKED: dict[str, list[tuple[str, str]]] = {"events": [("clips", "event_id")]}
+LINK_ONLY = {"clips"}
+
 
 class Change:
     def __init__(self, conn: sqlite3.Connection, match_id: str, group_id: str):
@@ -63,9 +68,19 @@ class Change:
             self._log(table, id_, before, after)
         return after
 
+    def relink(self, table: str, id_: str, column: str, value: str | None) -> None:
+        """Cambia solo el vínculo de una fila de LINK_ONLY."""
+        before = db.get(self.conn, table, id_)[column]
+        if before != value:
+            self.conn.execute(f"UPDATE {table} SET {column}=? WHERE id=?", (value, id_))
+            self._log(table, id_, {"id": id_, column: before}, {"id": id_, column: value})
+
     def delete(self, table: str, id_: str) -> None:
         self._check(table)
         before = db.get(self.conn, table, id_)
+        for child, column in _LINKED.get(table, []):
+            for r in db.rows(self.conn, f"SELECT id FROM {child} WHERE {column}=?", (id_,)):
+                self.relink(child, r["id"], column, None)
         for child, column in _CASCADE.get(table, []):
             for r in db.rows(self.conn, f"SELECT id FROM {child} WHERE {column}=?", (id_,)):
                 self.delete(child, r["id"])
@@ -100,6 +115,8 @@ def bump(conn: sqlite3.Connection, match_id: str) -> None:
 
 def _apply(conn: sqlite3.Connection, table: str, id_: str, target: db.Row | None) -> None:
     exists = db.find(conn, table, id_) is not None
+    if not exists and table in LINK_ONLY:
+        return                  # el clip se ha borrado después: no hay vínculo que devolver
     if target is None:
         if exists:
             db.delete(conn, table, id_)

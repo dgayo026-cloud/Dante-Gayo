@@ -54,7 +54,12 @@ def create_project(conn: Conn, body: NewProject) -> dict:
 def update_project(conn: Conn, project_id: str, body: ProjectPatch) -> dict:
     with db.tx(conn):
         old = db.get(conn, "projects", project_id)
-        return db.update(conn, "projects", project_id, _project_settings(body.given(), old["settings"]))
+        new = db.update(conn, "projects", project_id, _project_settings(body.given(), old["settings"]))
+        if (old["settings"] or {}).get("criteria") != (new["settings"] or {}).get("criteria"):
+            from ..vision import calibration
+
+            calibration.reassess(conn, project_id)
+        return new
 
 
 def _project_settings(data: dict, old: dict) -> dict:
@@ -258,7 +263,12 @@ def get_match(conn: Conn, match_id: str) -> dict:
 
 @router.patch("/matches/{match_id}")
 def update_match(conn: Conn, match_id: str, body: MatchPatch) -> dict:
-    matches.update(conn, match_id, body.given(*MATCH_NULLABLE))
+    given = body.given(*MATCH_NULLABLE)
+    matches.update(conn, match_id, given)
+    if {"field_length_m", "field_width_m", "format"} & set(given):   # las posiciones se miden sobre estas dimensiones
+        from ..domain import locations
+
+        locations.refresh(conn, match_id)
     return matches.detail(conn, match_id)
 
 
