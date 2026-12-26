@@ -209,6 +209,64 @@ try {
     assert.ok(en >= t_start - 0.1 && en <= t_end + 0.1, `el vídeo está en ${en}, la jugada va de ${t_start} a ${t_end}`)
   })
 
+  // ── El caso principal: qué hizo antes de recibir ──────────────────────────────────────────
+  await paso('antes de recibir: empezar unos segundos antes, contestar y ver el recuento', async () => {
+    const r = marcados[0]
+    await ir(`/partido/${id}/antes-de-recibir`)
+    await videoListo()
+    await page.waitForFunction((t) => { const v = document.querySelector('video'); return v.currentTime < t - 1 }, r.t)
+    const inicio = await instante()
+    assert.ok(inicio >= r.t - 15 && inicio < r.t - 1, `empieza en ${inicio}, recibe en ${r.t}`)
+    const pregunta = page.getByRole('group', { name: /hombro/i })
+    await pregunta.getByRole('button', { name: /Sí/ }).click()
+    await app.hasta('que se guarde la respuesta', async () => (await eventos())[0].attrs.scan === 'yes')
+    await page.getByRole('button', { name: 'Resumen' }).or(page.getByRole('radio', { name: 'Resumen' })).first().click()
+    await page.getByText('Miró por encima del hombro en 1 de 1 recepción en que se ve la cabeza.').waitFor()
+    // Contestar no mueve la jugada ni la quita de donde estaba.
+    assert.equal((await eventos())[0].t, r.t)
+  })
+
+  await paso('recorrer las capas del campo y volver a los datos', async () => {
+    await ir(`/partido/${id}/campo`)
+    const capas = page.locator('.pp-layers button')
+    await capas.first().waitFor()
+    const n = await capas.count()
+    assert.ok(n >= 5)
+    for (let i = 0; i < n; i++) {
+      await capas.nth(i).click()
+      await page.waitForFunction((k) => document.querySelectorAll('.pp-layers button')[k]?.getAttribute('aria-pressed') === 'true', i)
+    }
+    await page.getByRole('link', { name: 'Datos', exact: true }).click()
+    await page.getByRole('button', { name: 'Recepciones: 1. Ver las jugadas (1)' }).first().waitFor()
+  })
+
+  await paso('descargar las jugadas, corregirlas en una hoja de cálculo y traerlas de vuelta', async () => {
+    await ir(`/partido/${id}/editor`)
+    await videoListo()
+    await page.getByLabel('Traer o llevar eventos').click()
+    const [descarga] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Descargar eventos (CSV)' }).click()])
+    const csv = await readFile(await descarga.path(), 'utf8')
+    const antes = await eventos(), perdida = antes[2]
+    const filas = csv.trimEnd().split(/\r?\n/)
+    assert.equal(filas.length, 4, csv)
+    const sep = filas[0].includes(';') ? ';' : ',', cabecera = filas[0].replace('\ufeff', '').split(sep)
+    const poner = (fila, cambios) => { const c = fila.split(sep); for (const [k, v] of Object.entries(cambios)) c[cabecera.indexOf(k)] = v; return c.join(sep) }
+    const cambiadas = filas.map((f) => (f.includes(perdida.id) ? poner(f, { notes: 'Me giré tarde' }) : f))
+    const mala = poner(filas[1], { id: '', t: 'casi al final' })
+    const ruta = join(videos, 'jugadas.csv')
+    await writeFile(ruta, [...cambiadas, mala].join('\r\n'))
+    await page.getByLabel('Traer o llevar eventos').click()
+    await page.getByRole('button', { name: 'Importar eventos…' }).click()
+    const d = page.getByRole('dialog')
+    await d.locator('input[type=file]').setInputFiles(ruta)
+    await d.getByText('1 fila no se puede importar').waitFor()
+    await d.getByText('Fila 5:').waitFor()
+    assert.deepEqual(await eventos(), antes, 'comprobar no guarda nada')
+    await d.getByRole('button', { name: /^Importar \d/ }).click()
+    await app.hasta('que llegue la nota', async () => (await eventos())[2].notes === 'Me giré tarde')
+    assert.deepEqual((await eventos()).map((e) => [e.id, e.t]), antes.map((e) => [e.id, e.t]))
+  })
+
   // ── Fase 2: el análisis se cancela y se repite sin perder lo hecho a mano ─────────────────
   const seguimiento = async () => (await partido()).jobs.find((j) => j.kind === 'tracking')
   const analizado = () => app.hasta('que termine el análisis', async () => {
