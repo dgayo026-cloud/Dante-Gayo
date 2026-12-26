@@ -17,7 +17,7 @@ Qué usa Entre Líneas para encontrar jugadores y balón, de dónde sale, qué s
 
 El coste es la media medida en una CPU de 4 núcleos con vídeo de 1280 × 720. El Detallado trabaja hasta 1920 de ancho: con un
 original más grande hace más mosaicos y tarda más. En cuanto analices algo, la aplicación enseña el coste medido en tu equipo.
-Pico de memoria de todo el banco de pruebas: 372 MB.
+Pico de memoria del benchmark: 419 MB.
 
 Se puede analizar solo un rato, cancelar y seguir después: cada trozo de unos 20 s queda guardado.
 
@@ -133,30 +133,39 @@ cada pasada, pero no se ha cambiado nada por ellos:
 
 | Detector | Reparto | Escenarios | Seguimiento | IDF1 | Tiempo bien seguido | Saltos a otro/min | Cortes de pista/min |
 |---|---|---|---|---|---|---|---|
-| basico | ajuste | 9 | sort | 0,49 | 0,84 | 40 | 170 |
-| basico | ajuste | 9 | dos_etapas | 0,70 | 0,93 | 26 | 61 |
+| basico | ajuste | 9 | sort | 0,50 | 0,84 | 40 | 170 |
+| basico | ajuste | 9 | dos_etapas | 0,70 | 0,93 | 18 | 71 |
 | basico | evaluacion | 2 | sort | 0,59 | 0,88 | 47 | 179 |
-| basico | evaluacion | 2 | dos_etapas | 0,81 | 0,95 | 27 | 60 |
+| basico | evaluacion | 2 | dos_etapas | 0,80 | 0,95 | 12 | 72 |
 | rapido | ajuste | 2 | sort | 0,73 | 0,85 | 42 | 145 |
-| rapido | ajuste | 2 | dos_etapas | 0,89 | 0,94 | 15 | 38 |
+| rapido | ajuste | 2 | dos_etapas | 0,90 | 0,95 | 15 | 42 |
 | rapido | evaluacion | 1 | sort | 0,80 | 0,75 | 23 | 61 |
-| rapido | evaluacion | 1 | dos_etapas | 0,97 | 0,98 | 61 | 46 |
+| rapido | evaluacion | 1 | dos_etapas | 0,97 | 0,98 | 0 | 23 |
 | detallado | ajuste | 2 | sort | 0,72 | 0,90 | 30 | 144 |
-| detallado | ajuste | 2 | dos_etapas | 0,89 | 0,95 | 11 | 49 |
+| detallado | ajuste | 2 | dos_etapas | 0,89 | 0,95 | 8 | 49 |
 | detallado | evaluacion | 1 | sort | 0,80 | 0,92 | 53 | 91 |
-| detallado | evaluacion | 1 | dos_etapas | 0,98 | 0,99 | 0 | 8 |
+| detallado | evaluacion | 1 | dos_etapas | 0,98 | 0,99 | 0 | 15 |
 
-**Por defecto: `dos_etapas`**. Gana en IDF1 y en tiempo bien seguido en todas las filas, y corta menos las pistas. Hay una excepción que
-no conviene esconder: con el perfil Rápido, en el tramo de evaluación, salta más de una persona a otra que `sort`. Son 8 s de vídeo
-(cada salto cuenta 7,5 por minuto), muy poco para sacar conclusiones, pero está sin explicar. Con el Básico la ventaja viene
-del color, de descontar la cámara y de ensanchar las cajas al compararlas, no de la segunda etapa: ese detector no da detecciones
-dudosas. `entrelineas bench --caso seguimiento` las vuelve a comparar; el
-archivo de resultados dice cuál gana en `mejor_en_ajuste`.
+**Por defecto: `dos_etapas`**. Gana en las cuatro medidas en todas las filas. Con el Básico la ventaja viene del color, de descontar la
+cámara y de ensanchar las cajas al compararlas, no de la segunda etapa: ese detector no da detecciones dudosas. Los tramos de YOLOX son
+de 8 s, muy poco para comparar Rápido y Detallado entre sí. `entrelineas bench --caso seguimiento` lo mide otra vez.
+
+**Una pista no pasa a alguien con otra camiseta** (`color_gate`), por cerca que esté. Sin eso, en los cruces tus metros acaban en la cuenta
+de un rival. `sin_barrera` es lo mismo sin ese límite, para ver qué aporta. Con el Básico:
+
+| | Ajuste, sin | Ajuste, con | Evaluación, sin | Evaluación, con |
+|---|---|---|---|---|
+| Saltos a un rival o al árbitro, por minuto | 16 | 10 | 18 | 8 |
+| Muestras de una pista sobre otra persona | 2,9 % | 1,5 % | 1,7 % | 0,4 % |
+| IDF1 | 0,70 | 0,70 | 0,81 | 0,80 |
+| Cortes de pista por minuto | 61 | 71 | 60 | 72 |
+
+El precio son más trozos que unir. Se prefiere porque unir dos trozos es un clic, y un dato que es de otro no se nota.
 
 * *IDF1*: de 0 a 1, cuánto coincide la identidad de principio a fin.
 * *Tiempo bien seguido*: parte del tiempo visible en que cada persona lleva encima la caja de alguna pista, sea la misma o no.
 * *Saltos a otro*: veces por minuto, sumando a todos los que se ven (entre 10 y 20), en que una pista pasa de una persona a otra.
-  Son los errores que ensucian los datos y que hay que cortar a mano: con el Básico, más o menos uno o dos por persona y minuto.
+  Son los errores que ensucian los datos y que hay que cortar a mano: con el Básico, alrededor de uno por persona y minuto.
 * *Cortes de pista*: veces por minuto en que alguien visible pierde su pista y empieza otra. Se arreglan uniendo pistas.
 
 ### Huecos
@@ -197,46 +206,32 @@ cae, se corta: no se arrastra una calibración a través de un barrido borroso.
 
 ## Resultados por escenario
 
-Personas con IoU ≥ 0,5 y al menos un 40 % del cuerpo a la vista. Tramos de 20 s (Básico; `cortes`, 40 s) y 8 s (YOLOX). `dos_etapas`.
-En `cortes` el IDF1 es bajo por fuerza: cada corte cierra todas las pistas.
+Están en [`BENCHMARK.md`](BENCHMARK.md), que se genera solo. Cuenta como encontrada una persona con IoU ≥ 0,5 y al menos un 40 % del cuerpo a la
+vista. Para leerlos:
 
-### Básico (sin modelo)
+- En `cortes` el IDF1 es bajo por fuerza: cada corte cierra todas las pistas.
+- En `noche` el árbitro, de negro, se pierde a menudo. En `sin_balon` no hay balón visible: lo correcto es no dar ninguno.
+- YOLOX son redes entrenadas con fotos mirando dibujos: sus cifras no miden su calidad real, ni para bien ni para mal.
 
-| Escenario | Precisión personas | Sensib. jugador | Sensib. árbitro | Error del pie (alturas) | IDF1 | Tiempo bien seguido | Saltos a otro/min | Cortes de pista/min | Precisión balón | Sensib. balón | s por min de vídeo |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| fijo | 0,97 | 0,93 | 0,96 | 0,055 | 0,81 | 0,94 | 33 | 72 | 0,92 | 0,48 | 40 |
-| paneo | 0,94 | 0,90 | 0,96 | 0,045 | 0,67 | 0,92 | 30 | 57 | 0,93 | 0,74 | 43 |
-| movil | 0,93 | 0,94 | 0,89 | 0,052 | 0,82 | 0,95 | 21 | 54 | 0,83 | 0,46 | 40 |
-| lejano | 0,95 | 0,94 | 0,90 | 0,063 | 0,89 | 0,95 | 9 | 18 | 0,71 | 0,48 | 26 |
-| cortes | 0,93 | 0,93 | 0,92 | 0,046 | 0,34 | 0,94 | 10 | 69 | 0,89 | 0,58 | 32 |
-| colores | 0,94 | 0,92 | 0,97 | 0,045 | 0,74 | 0,93 | 45 | 60 | 0,92 | 0,83 | 40 |
-| noche | 0,95 | 0,91 | 0,33 | 0,035 | 0,79 | 0,89 | 27 | 51 | 0,73 | 0,57 | 47 |
-| sin_balon | 0,96 | 0,92 | 0,87 | 0,043 | 0,66 | 0,94 | 27 | 84 | — | — | 41 |
-| reservado (evaluación) | 0,94 | 0,92 | 0,90 | 0,048 | 0,77 | 0,94 | 24 | 66 | 0,78 | 0,38 | 40 |
-| reservado_fijo (evaluación) | 0,96 | 0,95 | 0,94 | 0,054 | 0,85 | 0,96 | 30 | 54 | 0,82 | 0,47 | 37 |
-| f7 | 0,92 | 0,87 | 0,88 | 0,043 | 0,63 | 0,88 | 30 | 84 | 0,79 | 0,34 | 39 |
+## Propuestas de jugadas
 
-En `noche` el árbitro, de negro, se pierde a menudo. En `sin_balon` no hay balón visible: lo correcto es no dar ninguno.
+Recepciones, pases, pérdidas y recuperaciones, comparadas con las verdaderas a menos de 1 s. Suma de los escenarios:
 
-### YOLOX (solo como dato)
+| Entrada | Reparto | Aciertos / propuestas / jugadas reales | Precisión | Encontradas | F1 |
+|---|---|---|---|---|---|
+| Pistas perfectas | ajuste | 123 / 137 / 129 | 0,90 | 0,95 | 0,92 |
+| Pistas perfectas | evaluación | 59 / 59 / 60 | 1,00 | 0,98 | 0,99 |
+| Detector Básico | ajuste | 42 / 44 / 129 | 0,95 | 0,33 | 0,49 |
+| Detector Básico | evaluación | 26 / 39 / 60 | 0,67 | 0,43 | 0,53 |
+| Detector Rápido | ajuste | 31 / 39 / 129 | 0,79 | 0,24 | 0,37 |
+| Detector Rápido | evaluación | 20 / 24 / 60 | 0,83 | 0,33 | 0,48 |
 
-Son redes entrenadas con fotos mirando dibujos: estas cifras **no miden su calidad real**, ni para bien ni para mal.
+Se lee así: el razonamiento acierta si ve el balón, y **lo que limita es verlo**. Con un detector real se propone entre una cuarta parte y algo
+menos de la mitad de las jugadas. Es una ayuda para no empezar de cero, no un sustituto de etiquetar. Que el Rápido encuentre menos que el Básico
+no dice nada de un vídeo real: aquí busca un balón dibujado.
 
-Rápido:
-
-| Escenario | Precisión personas | Sensib. jugador | Sensib. árbitro | Error del pie (alturas) | IDF1 | Tiempo bien seguido | Saltos a otro/min | Cortes de pista/min | Precisión balón | Sensib. balón | s por min de vídeo |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| paneo | 0,99 | 0,98 | 0,94 | 0,057 | 0,90 | 0,98 | 15 | 38 | 0,98 | 0,92 | 119 |
-| lejano | 0,95 | 0,91 | 0,86 | 0,081 | 0,88 | 0,91 | 15 | 38 | 0,00 | 0,00 | 116 |
-| reservado (evaluación) | 0,98 | 0,97 | 0,94 | 0,061 | 0,97 | 0,98 | 61 | 46 | 1,00 | 0,95 | 122 |
-
-Detallado:
-
-| Escenario | Precisión personas | Sensib. jugador | Sensib. árbitro | Error del pie (alturas) | IDF1 | Tiempo bien seguido | Saltos a otro/min | Cortes de pista/min | Precisión balón | Sensib. balón | s por min de vídeo |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| paneo | 0,99 | 0,98 | 0,96 | 0,056 | 0,92 | 0,99 | 8 | 38 | 0,96 | 0,96 | 358 |
-| lejano | 0,95 | 0,89 | 0,88 | 0,079 | 0,85 | 0,90 | 15 | 61 | — | 0,00 | 354 |
-| reservado (evaluación) | 0,99 | 0,98 | 0,96 | 0,057 | 0,98 | 0,99 | 0 | 8 | 1,00 | 0,65 | 369 |
+El balón se pierde sobre todo pegado a la bota. Por eso una jugada se propone aunque no se vea hasta 2 s (criterio «Hueco máximo del balón» en
+Ajustes), con menos confianza y diciendo cuánto no se vio. La posesión de ese rato queda sin saber.
 
 ## Repetir las medidas
 
