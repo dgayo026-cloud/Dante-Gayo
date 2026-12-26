@@ -1,0 +1,423 @@
+/**
+ * Contrato de datos entre la interfaz y la API. Los nombres coinciden con las columnas de
+ * backend/entrelineas/migrations. Reglas:
+ *  - Todo tiempo `t*` es tiempo de vídeo del ORIGINAL en segundos. Los relojes vienen calculados en `clock`.
+ *  - `null` significa "no se sabe" o "no disponible"; nunca se sustituye por 0.
+ *  - Coordenadas de imagen 0..1 en la orientación en que se ve. Campo en metros, coordenadas originales.
+ */
+
+export type Id = string
+export type Iso = string
+
+export interface Clock {
+  period_id: Id | null
+  period_name: string | null
+  period_s: number | null
+  match_s: number | null
+  /** Texto listo para mostrar: "63:12", "45+2:10" o "vídeo 12:03" si no hay parte marcada. */
+  label: string
+  segment_id: Id | null
+  in_replay: boolean
+  observed: boolean
+}
+
+export interface ApiErrorBody { code: string; message: string; detail: unknown }
+
+// ── Proyecto, equipos, jugadores ──
+export interface Criteria {
+  version: number
+  clip_before_s: number
+  clip_after_s: number
+  /** Ver metrics/criteria.py. Todos los umbrales editables, con su descripción en `CriteriaCard`. */
+  [key: string]: number | string | boolean
+}
+export interface CriteriaCard { key: string; label: string; unit: string; description: string; default: number | string | boolean; group: string }
+export interface Project {
+  id: Id; name: string; notes: string
+  settings: { criteria?: Partial<Criteria>; shortcuts?: Record<string, string>; [k: string]: unknown }
+  created_at: Iso; updated_at: Iso
+}
+export interface Team {
+  id: Id; project_id: Id; name: string; short_name: string
+  color_primary: string | null; color_secondary: string | null; is_own: boolean; notes: string
+  n_players?: number; n_matches?: number
+}
+export type Role = 'goalkeeper' | 'centre_back' | 'full_back' | 'midfielder' | 'winger' | 'forward' | 'other'
+export interface Player {
+  id: Id; project_id: Id; team_id: Id | null; name: string; default_number: number | null
+  role: Role | null; position_label: string; dominant_foot: 'left' | 'right' | 'both' | null
+  is_me: boolean; notes: string; team_name?: string | null; n_matches?: number
+}
+
+// ── Partido ──
+export type MatchFormat = 'F11' | 'F7' | 'sala' | 'custom'
+export type MatchStatus = 'pending' | 'processing' | 'to_review' | 'ready' | 'error'
+export interface Match {
+  id: Id; project_id: Id; kind: 'match' | 'training' | 'free'; title: string
+  date: string | null; season: string; competition: string; venue: string
+  format: MatchFormat; field_length_m: number | null; field_width_m: number | null
+  field_source: 'default' | 'declared' | 'measured'
+  home_team_id: Id | null; away_team_id: Id | null; own_side: 'home' | 'away' | null
+  score_home: number | null; score_away: number | null
+  main_player_id: Id | null
+  camera_kind: '' | 'stand_fixed' | 'stand_pan' | 'phone' | 'broadcast' | 'drone' | 'other'
+  starts_off_camera: boolean; clock_convention: 'continuous' | 'per_period'
+  tags: string[]; notes: string; review_state: 'open' | 'ready'; revision: number
+  created_at: Iso; updated_at: Iso
+  // Calculados
+  status: MatchStatus
+  status_detail: string
+  home_team_name: string | null; away_team_name: string | null; main_player_name: string | null
+  duration_s: number | null; n_assets: number; n_events: number; n_open_reviews: number
+  poster_url: string | null
+  origin: 'personal' | 'synthetic' | 'licensed' | null
+}
+export interface MatchDetail extends Match {
+  assets: VideoAsset[]; periods: Period[]; segments: Segment[]
+  participations: Participation[]; coverage: ReviewCoverage[]
+  teams: Team[]; jobs: Job[]
+  can_undo: boolean; can_redo: boolean; undo_label: string | null; redo_label: string | null
+}
+export interface Participation {
+  id: Id; match_id: Id; player_id: Id; team_id: Id | null; number: number | null
+  role: Role | null; position_label: string; starter: boolean | null
+  minutes_declared: number | null
+  stints: { period_id: Id; start_s: number; end_s: number | null; role?: Role | null }[]
+  notes: string; player_name: string
+}
+
+// ── Vídeo ──
+export interface VideoAsset {
+  id: Id; match_id: Id; ord: number; label: string; filename: string
+  storage: 'copied' | 'linked'; size_bytes: number | null
+  origin: 'personal' | 'synthetic' | 'licensed'; origin_note: string
+  status: 'pending' | 'processing' | 'ready' | 'partial' | 'error'
+  error: { code: string; message: string; usable: string } | null
+  duration_s: number | null; usable_until_s: number | null
+  width: number | null; height: number | null; rotation: number
+  codec: string | null; pix_fmt: string | null; has_audio: boolean | null
+  fps_avg: number | null; is_vfr: boolean | null; n_frames: number | null
+  proxy: { width: number; height: number; n_frames: number; max_drift_s: number; verified: boolean } | null
+  sync_ref_asset_id: Id | null; sync_offset_s: number | null; sync_drift: number
+  sync_points: { t_this: number; t_ref: number }[]
+  // Calculados
+  play_url: string | null          // proxy si existe; si no, el original cuando el navegador puede con él
+  play_source: 'proxy' | 'original' | null
+  poster_url: string | null
+  sprite: { url: string; cols: number; rows: number; tile_w: number; tile_h: number; interval_s: number; count: number } | null
+  frames_url: string | null        // Float64Array little-endian con el PTS (s) de cada fotograma del original
+}
+export interface Period {
+  id: Id; match_id: Id; kind: string; name: string; ord: number
+  nominal_s: number | null; clock_start_s: number; duration_s: number | null
+  home_attacks: 'right' | 'left' | null; notes: string
+}
+export type SegmentKind = 'play' | 'break' | 'stoppage' | 'replay' | 'closeup' | 'no_field' | 'excluded'
+export interface Segment {
+  id: Id; match_id: Id; asset_id: Id; period_id: Id | null; kind: SegmentKind
+  t_start: number; t_end: number; period_start_s: number | null; label: string
+  source: 'manual' | 'auto'; confidence: number | null; review_status: ReviewStatus
+}
+export interface ReviewCoverage {
+  id: Id; match_id: Id; asset_id: Id; scope: 'player' | 'team' | 'all'
+  player_id: Id | null; team_id: Id | null; families: string[]; t_start: number; t_end: number
+}
+
+// ── Taxonomía y eventos ──
+export type ReviewStatus = 'proposed' | 'confirmed' | 'corrected' | 'rejected' | 'deferred'
+export interface AttrDef { label: string; type: 'enum' | 'bool' | 'text' | 'number' | 'list'; options?: { id: string; label: string }[]; derivable?: boolean }
+export interface EventTypeDef {
+  id: string; family: string; label: string; kind: 'point' | 'episode'; key?: string
+  touch?: boolean; has_end_location?: boolean; secondary?: string; outcomes: string[]; attributes: string[]
+}
+export interface PresetDef { id: string; label: string; type: string; outcome?: string; attrs?: Record<string, unknown>; key?: string }
+export interface TaxonomyDef {
+  id: string; name: string; version: number
+  families: { id: string; label: string }[]
+  attributes: Record<string, AttrDef>; types: EventTypeDef[]; presets: PresetDef[]; outcomes: Record<string, string>
+}
+export interface Taxonomy { id: Id; project_id: Id | null; name: string; version: number; builtin: boolean; archived: boolean; definition: TaxonomyDef }
+
+export interface EventParticipant { player_id: Id; role: string; player_name?: string | null }
+export interface MatchEvent {
+  id: Id; match_id: Id; asset_id: Id | null; type: string; family: string; kind: 'point' | 'episode'
+  t: number; t_end: number | null; clip_start: number | null; clip_end: number | null
+  period_id: Id | null; team_id: Id | null; player_id: Id | null; participants: EventParticipant[]
+  outcome: string | null
+  img_x: number | null; img_y: number | null
+  field_x: number | null; field_y: number | null; field_end_x: number | null; field_end_y: number | null
+  location_source: 'manual' | 'calibrated' | null
+  attrs: Record<string, unknown>; tags: string[]; notes: string
+  source: 'manual' | 'auto' | 'import'; run_id: Id | null; confidence: number | null
+  review_status: ReviewStatus; evidence: Record<string, unknown>; is_replay: boolean
+  taxonomy_id: string | null; taxonomy_version: number | null
+  created_by: string; updated_by: string; created_at: Iso; updated_at: Iso
+  // Calculados
+  type_label: string; player_name: string | null; team_name: string | null
+  clock: Clock
+  clip: { t_start: number; t_end: number }        // rango efectivo con los márgenes vigentes
+  counts: boolean                                  // false si está rechazado, propuesto o en repetición
+  attack_x: number | null; attack_y: number | null // posición normalizada al sentido de ataque (m)
+  attack_end_x: number | null; attack_end_y: number | null
+  derived: Record<string, boolean | string | null> // progressive, switch, final_third… según criterios vigentes
+  links: { id: Id; kind: string; other_id: Id; direction: 'from' | 'to' }[]
+}
+export type EventInput = Partial<Omit<MatchEvent, 'clock' | 'clip' | 'counts' | 'links' | 'derived'>> & { type: string; t: number }
+export interface EventFilters {
+  match_id?: Id[]; type?: string[]; family?: string[]; player_id?: Id[]; team_id?: Id[]
+  period_id?: Id[]; asset_id?: Id; outcome?: string[]; review_status?: ReviewStatus[]; source?: string[]
+  tag?: string[]; t_from?: number; t_to?: number; attr?: string[]   // "body:back"
+  q?: string; ids?: Id[]; include_rejected?: boolean
+}
+export interface ControlInterval {
+  id: Id; match_id: Id; asset_id: Id; t_start: number; t_end: number
+  state: 'team' | 'contested' | 'out' | 'unknown'; team_id: Id | null; player_id: Id | null
+  source: 'manual' | 'auto'; confidence: number | null; review_status: ReviewStatus
+}
+export type Phase = 'build_up' | 'attack' | 'defence' | 'transition_off' | 'transition_def' | 'set_piece' | 'other'
+export interface Sequence {
+  id: Id; match_id: Id; asset_id: Id; phase: Phase; team_id: Id | null; t_start: number; t_end: number
+  title: string; event_ids: Id[]; tags: string[]; outcome: string | null; notes: string
+  source: 'manual' | 'auto'; review_status: ReviewStatus; clock: Clock
+}
+export interface Annotation {
+  id: Id; match_id: Id; asset_id: Id; event_id: Id | null
+  kind: 'arrow' | 'line' | 'circle' | 'spot' | 'cone' | 'text' | 'pause'
+  t_start: number; t_end: number
+  /** arrow/line {x1,y1,x2,y2}; circle {x,y,rx,ry}; spot {x,y,r}; cone {x,y,angle,spread,length}; text {x,y}; pause {hold_s} */
+  geometry: Record<string, number>
+  style: { color?: string; width?: number; opacity?: number; curve?: number }
+  text: string
+}
+export interface ChangeGroup {
+  id: Id; seq: number; label: string; author: string; created_at: Iso; undone: boolean
+  changes: { entity: string; entity_id: Id; before: Record<string, unknown> | null; after: Record<string, unknown> | null }[]
+}
+export interface ImportResult {
+  dry_run: boolean; total: number; created: number; updated: number; skipped: number
+  errors: { row: number; field: string | null; message: string; value?: unknown }[]
+  warnings: { row: number; field: string | null; message: string }[]
+}
+
+// ── Visión ──
+export interface Hardware {
+  providers: string[]; cpu_count: number; memory_gb: number | null; platform: string
+  models: { id: string; name: string; license: string; source: string; installed: boolean; size_mb: number; note: string }[]
+  profiles: AnalysisProfile[]
+}
+export interface AnalysisProfile {
+  id: string; label: string; description: string; available: boolean; unavailable_reason: string | null
+  config: Record<string, unknown>
+  /** Medido en este equipo (o en la referencia del benchmark): minutos de cálculo por minuto de vídeo. */
+  cost: { minutes_per_minute: number | null; measured_on: string | null }
+}
+export interface AnalysisRun {
+  id: Id; match_id: Id; asset_id: Id; kind: 'tracking' | 'cuts' | 'proposals'; profile: string
+  config: Record<string, unknown>; config_hash: string
+  model: { name?: string; version?: string; source?: string; license?: string }
+  t_start: number; t_end: number; status: 'running' | 'done' | 'error' | 'canceled' | 'superseded'
+  is_active: boolean; stats: Record<string, unknown>; created_at: Iso
+}
+export interface Track {
+  id: Id; run_id: Id; asset_id: Id; cls: 'player' | 'goalkeeper' | 'referee' | 'ball' | 'person'
+  t_start: number; t_end: number; n: number; mean_conf: number | null
+  team_id: Id | null; team_conf: number | null; color: { rgb: [number, number, number]; cluster: number } | null
+  start_reason: string; end_reason: string; excluded: boolean
+  links: IdentityLink[]
+}
+export interface IdentityLink {
+  id: Id; match_id: Id; asset_id: Id; track_id: Id; player_id: Id; t_start: number; t_end: number
+  status: 'proposed' | 'confirmed' | 'rejected' | 'deferred'; source: 'user' | 'auto'; score: number | null
+  reason: Record<string, unknown>; player_name?: string
+}
+/** Muestras para dibujar un rango. Columnas paralelas para no repetir claves. */
+export interface TrackWindow {
+  t_from: number; t_to: number
+  tracks: {
+    id: Id; cls: Track['cls']; team_id: Id | null; rgb: [number, number, number] | null
+    player_id: Id | null; player_name: string | null; number: number | null
+    identity: 'confirmed' | 'proposed' | null
+    t: number[]; x: number[]; y: number[]; w: number[]; h: number[]; conf: number[]
+    flags: number[]                                // 1 interpolado · 2 manual · 4 baja calidad
+  }[]
+  gaps: { player_id: Id; t_start: number; t_end: number; reason: string }[]
+}
+export interface PlayerPath {
+  player_id: Id; asset_id: Id
+  spans: { track_id: Id; t_start: number; t_end: number; status: 'confirmed' | 'proposed' }[]
+  gaps: { t_start: number; t_end: number; reason: string }[]
+  visible_s: number; reliable_s: number; calibrated_s: number
+}
+export interface FieldPosition { t: number; x: number; y: number; player_id: Id | null; team_id: Id | null; track_id: Id; interpolated: boolean }
+export interface CalibrationPoint { name: string; img: [number, number]; field: [number, number]; use: 'fit' | 'check' }
+export interface Calibration {
+  id: Id; match_id: Id; asset_id: Id; t_start: number; t_end: number; t_ref: number; version: number
+  method: 'manual' | 'assisted'; motion: 'static' | 'compensated'; points: CalibrationPoint[]
+  h: number[][] | null; field_length_m: number; field_width_m: number
+  fit_rms_m: number | null; fit_max_m: number | null; check_rms_m: number | null; check_max_m: number | null; n_check: number
+  drift: { max_m: number | null; checked_at: number[]; lost_from: number | null } | null
+  status: 'draft' | 'valid' | 'low_quality' | 'invalid'; status_reason: string; notes: string
+  /** Líneas del campo proyectadas a la imagen en t_ref, para comprobar a ojo. Polilíneas 0..1. */
+  overlay?: [number, number][][]
+}
+export interface FieldReference { name: string; label: string; field: [number, number] }
+export type ReviewItemKind = 'identity_lost' | 'identity_ambiguous' | 'identity_proposal' | 'event_proposal' | 'duplicate' | 'out_of_frame' | 'cut' | 'low_calibration'
+export interface ReviewItem {
+  id: Id; match_id: Id; asset_id: Id | null; kind: ReviewItemKind; t_start: number; t_end: number
+  impact: number; uncertainty: number; status: 'open' | 'resolved' | 'dismissed' | 'deferred'
+  title: string; description: string; clock: Clock
+  payload: {
+    event_id?: Id; event_ids?: Id[]; player_id?: Id; segment_id?: Id; link_id?: Id; calibration_id?: Id
+    candidates?: { track_id: Id; score: number; reasons: string[]; t_start: number; t_end: number }[]
+  }
+  event?: MatchEvent | null
+}
+export type ReviewAction = 'accept' | 'correct' | 'merge' | 'reject' | 'defer' | 'reopen'
+
+// ── Métricas ──
+export type MetricStatus = 'ok' | 'zero' | 'partial' | 'pending' | 'unavailable'
+export interface MetricCard {
+  id: string; area: string; name: string; definition: string; unit: string
+  numerator: string | null; denominator: string | null; inputs: string[]; source: string
+  filters: string[]; version: string; criteria: string[]; roles: string[]; formats: MatchFormat[]; higher_is_better: boolean | null
+}
+export interface MetricQuery {
+  match_ids: Id[]; player_id?: Id | null; team_id?: Id | null
+  period_ids?: Id[]; metric_ids?: string[]; areas?: string[]
+  zone?: string | null; phase?: string | null; score_state?: 'winning' | 'drawing' | 'losing' | null
+  pressure?: string | null; venue?: 'home' | 'away' | null; rival_id?: Id | null; role?: string | null
+  /** Por defecto solo cuenta lo confirmado o corregido. Con true, las propuestas van en `proposed`, nunca sumadas. */
+  include_proposed?: boolean
+}
+export interface MetricValue {
+  id: string; name: string; area: string; unit: string
+  value: number | null; status: MetricStatus; reason: string | null
+  numerator: number | null; denominator: number | null; unknown: number | null; n: number
+  /** Minutos que respaldan el valor. `scope_min` = lo que habría que cubrir. */
+  coverage: { observed_min: number | null; scope_min: number | null; ratio: number | null; basis: string }
+  rate: { value: number | null; per_min: number; label: string } | null
+  sources: { manual: number; auto: number; import: number }
+  proposed: number | null
+  event_ids: Id[]
+  breakdown: { key: string; label: string; value: number | null; n: number; event_ids?: Id[] }[]
+  version: string; criteria_version: number
+}
+export interface Exposure {
+  played_min: number | null; played_source: 'declared' | 'stints' | 'none'
+  recorded_min: number; visible_min: number | null; reliable_min: number | null; calibrated_min: number | null
+  reviewed_min: number
+  by_period: { period_id: Id; name: string; played_min: number | null; recorded_min: number; reviewed_min: number; visible_min: number | null }[]
+}
+export interface MetricsResult {
+  query: MetricQuery; exposure: Exposure; metrics: MetricValue[]
+  source_revisions: Record<Id, number>; criteria_version: number; warnings: string[]
+}
+export interface HeatmapResult {
+  status: MetricStatus; reason: string | null; basis: 'positions' | 'events'
+  cols: number; rows: number; field_length_m: number; field_width_m: number
+  values: number[][]            // filas × columnas; minutos u ocurrencias por celda, ataque hacia la derecha
+  unit: string; minutes: number | null; n: number; source_note: string
+}
+export interface PitchPoint {
+  event_id: Id; type: string; outcome: string | null; x: number; y: number; end_x: number | null; end_y: number | null
+  label: string; clock: string; match_id: Id; t: number; asset_id: Id | null; player_id: Id | null; receiver_id: Id | null; flags: string[]
+}
+export interface PitchData {
+  field_length_m: number; field_width_m: number; format: MatchFormat; normalized: boolean
+  points: PitchPoint[]; n_total: number; n_without_location: number; n_without_direction: number
+  connections: { from: Id; to: Id; from_name: string; to_name: string; n: number; event_ids: Id[] }[]
+}
+export interface CompareResult {
+  columns: { key: string; label: string; exposure: Exposure; role: string | null; format: MatchFormat | null; warnings: string[] }[]
+  rows: { metric_id: string; name: string; unit: string; cells: MetricValue[]; comparable: boolean; note: string | null; small_sample: boolean }[]
+  warnings: string[]
+}
+export interface PlayerProfile {
+  player: Player
+  matches: { match: Match; role: string | null; position_label: string; number: number | null; exposure: Exposure; metrics: MetricValue[] }[]
+  totals: MetricsResult; objectives: Objective[]
+  evolution_metrics: string[]
+}
+
+// ── Clips, colecciones, objetivos ──
+export interface ClipRender {
+  aspect?: 'source' | '9:16' | '1:1'
+  /** Centro horizontal del encuadre 0..1 con claves temporales (tiempo de vídeo). */
+  crop?: { t: number; cx: number }[]
+  follow_player_id?: Id | null
+  highlight?: 'none' | 'circle' | 'spot'
+  annotations?: boolean
+  audio?: 'original' | 'mute'
+  title_card?: boolean
+}
+export interface Clip {
+  id: Id; match_id: Id; asset_id: Id; event_id: Id | null; sequence_id: Id | null; player_id: Id | null
+  title: string; t_start: number; t_end: number; comment: string; favorite: boolean; tags: string[]; render: ClipRender
+  created_at: Iso; updated_at: Iso
+  clock: Clock; match_title: string; event?: MatchEvent | null; exports: ExportItem[]
+}
+export interface Collection {
+  id: Id; project_id: Id; name: string; description: string; kind: string; n_items: number; duration_s: number
+  created_at: Iso; updated_at: Iso
+}
+export interface CollectionDetail extends Collection { items: { id: Id; ord: number; comment: string; clip: Clip }[] }
+export interface Objective {
+  id: Id; project_id: Id; player_id: Id; title: string; description: string
+  status: 'open' | 'improving' | 'achieved' | 'dropped'
+  origin_match_id: Id | null; review_match_id: Id | null; clip_ids: Id[]; review_notes: string; created_at: Iso; updated_at: Iso
+}
+export interface ExportItem {
+  id: Id; project_id: Id; match_id: Id | null; kind: 'clip' | 'montage' | 'events_csv' | 'events_json' | 'stats_csv' | 'report_html'
+  title: string; status: 'pending' | 'done' | 'error'; job_id: Id | null; size_bytes: number | null
+  params: Record<string, unknown>; source_revisions: Record<Id, number>; stale: boolean
+  result: { n_frames?: number; expected_frames?: number; first_t?: number; last_t?: number; duration_s?: number; verified?: boolean }
+  error: ApiErrorBody | null; url: string | null; created_at: Iso
+}
+
+// ── Informes y asistente ──
+export interface Ref { kind: 'event' | 'metric' | 'clip' | 'match' | 'sequence'; id: Id; label: string; match_id?: Id | null; asset_id?: Id | null; t?: number | null }
+export interface Statement { id: string; text: string; refs: Ref[]; tone: 'neutral' | 'positive' | 'review' | 'missing' }
+export interface ReportSection { id: string; title: string; kind: 'context' | 'metrics' | 'statements' | 'clips' | 'coverage' | 'text' | 'patterns'
+  statements?: Statement[]; metrics?: MetricValue[]; clip_ids?: Id[]; text?: string; rows?: { label: string; value: string }[] }
+export interface Report {
+  id: Id; series_id: Id; version: number; project_id: Id; kind: 'individual' | 'team' | 'rival'; title: string
+  match_ids: Id[]; player_id: Id | null; team_id: Id | null; params: Record<string, unknown>
+  content: { sections: ReportSection[]; exposure: Exposure | null; generated_at: Iso; criteria_version: number }
+  /** Texto cambiado por la persona, por sección o frase: {"statement:<id>": "…", "section:<id>": "…", hidden: []} */
+  edits: Record<string, unknown>
+  source_revisions: Record<Id, number>; exported: boolean; stale: boolean; versions: { id: Id; version: number; created_at: Iso }[]
+  created_at: Iso; updated_at: Iso
+}
+export interface AssistantAnswer {
+  question: string; understood: boolean
+  interpretation: { label: string; value: string }[]      // filtros aplicados, visibles y editables
+  filters: EventFilters
+  statements: Statement[]; events: MatchEvent[]
+  missing: Statement[]                                     // qué falta para poder responder
+  suggestions: string[]
+  created_collection_id: Id | null
+}
+export interface RivalPattern {
+  id: Id; project_id: Id; team_id: Id; title: string; phase: Phase | null; description: string; tag: string | null
+  clip_ids: Id[]; counter_clip_ids: Id[]
+  frequency: number; n_matches: number; matches_observed: number; observed_min: number; created_at: Iso
+}
+
+// ── Sistema ──
+export interface Job {
+  id: Id; project_id: Id | null; match_id: Id | null; asset_id: Id | null; kind: string; payload: Record<string, unknown>
+  status: 'queued' | 'running' | 'done' | 'error' | 'canceled'; cancel_requested: boolean
+  stage: string; stages_done: string[]; progress: number; message: string; attempts: number; max_attempts: number
+  result: Record<string, unknown> | null; error: (ApiErrorBody & { trace?: string }) | null
+  created_at: Iso; started_at: Iso | null; finished_at: Iso | null
+}
+export interface Health { ok: boolean; version: string; schema: number; workers: { lane: string; alive: boolean; busy: boolean }[]; data_dir: string; free_gb: number }
+export interface Storage { originals_bytes: number; derived_bytes: number; exports_bytes: number; db_bytes: number; free_bytes: number
+  matches: { match_id: Id; title: string; originals_bytes: number; derived_bytes: number; exports_bytes: number }[] }
+export interface Backup { name: string; size_bytes: number; created_at: Iso; includes_video: boolean; url: string }
+export interface FormatDef {
+  id: MatchFormat; label: string; players: number; length_m: number | null; width_m: number | null
+  periods: [string, string, number | null, number][]; extra: [string, string, number, number][]; per: number
+  area_depth_m: number | null; area_width_m: number | null; goal_area_depth_m: number | null; goal_area_width_m: number | null
+  goal_width_m: number | null; penalty_m: number | null; circle_r_m: number | null; note: string
+}

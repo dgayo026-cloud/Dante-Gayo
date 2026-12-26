@@ -1,0 +1,256 @@
+"""Cola de trabajos persistida en SQLite.
+
+    @job("ingest", lane="media")
+    def ingest(ctx: JobContext) -> dict: ...
+
+* Un trabajo activo por `dedupe_key` (índice único parcial): pulsar dos veces no duplica.
+* `heartbeat_at` permite recuperar trabajos de un proceso muerto: vuelven a la cola y repiten solo
+  las etapas que no estén en `stages_done`.
+* Cancelar marca `cancel_requested`; el trabajo lo ve en `ctx.check()` y lanza `Canceled`.
+* Los resultados se escriben en `ctx.tmp()` y se publican con `os.replace` después de verificarlos.
+"""
+
+from __future__ import annotations
+
+import importlib
+import shutil
+import sqlite3
+import time
+import traceback
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .. import db
+from ..config import Settings
+from ..errors import AppError
+from ..ids import new_id, now_iso
+
+STALE_AFTER_S = 45.0
+HEARTBEAT_EVERY_S = 5.0
+
+
+class Canceled(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class JobSpec:
+    kind: str
+    lane: str
+    func: Callable[[JobContext], dict | None]
+
+
+_REGISTRY: dict[str, JobSpec] = {}
+# Módulos que registran trabajos al importarse. Se cargan perezosamente para que la API no arrastre OpenCV.
+JOB_MODULES = [
+    "entrelineas.media.jobs",       # ingest
+    "entrelineas.media.export_jobs",  # export_clip, export_montage
+    "entrelineas.vision.jobs",      # cuts, tracking, proposals, calibration_motion
+]
+LANES = {
+    "media": ("ingest", "export_clip", "export_montage", "cuts"),
+    "analysis": ("tracking", "proposals", "calibration_motion"),
+}
+
+
+def job(kind: str, lane: str) -> Callable:
+    def deco(func: Callable) -> Callable:
+        _REGISTRY[kind] = JobSpec(kind, lane, func)
+        return func
+    return deco
+
+
+def load_registry() -> dict[str, JobSpec]:
+    for name in JOB_MODULES:
+        try:
+            importlib.import_module(name)
+        except ModuleNotFoundError as exc:
+            if exc.name != name:
+                raise
+    return _REGISTRY
+
+
+class JobContext:
+    def __init__(self, conn: sqlite3.Connection, settings: Settings, row: db.Row):
+        self.conn, self.settings, self.job = conn, settings, row
+        self.payload: dict[str, Any] = row["payload"]
+        self._last_write = 0.0
+        self._last_check = 0.0
+        self._span = (0.0, 1.0)
+
+    @property
+    def id(self) -> str:
+        return self.job["id"]
+
+    def tmp(self) -> Path:
+        """Carpeta temporal propia. Se conserva entre reintentos y se borra al terminar bien."""
+        path = self.settings.tmp_dir / self.id
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def check(self, force: bool = False) -> None:
+        """Llamar con frecuencia dentro de los bucles. Lanza Canceled si la persona ha cancelado."""
+        now = time.monotonic()
+        if not force and now - self._last_check < 0.4:
+            return
+        self._last_check = now
+        r = db.one(self.conn, "SELECT cancel_requested FROM jobs WHERE id=?", (self.id,))
+        if r is None or r["cancel_requested"]:
+            raise Canceled()
+
+    def progress(self, fraction: float, message: str | None = None, force: bool = False) -> None:
+        """Avance de la etapa actual, 0..1. Se traduce al tramo global reservado para la etapa."""
+        self.check()
+        now = time.monotonic()
+        if not force and now - self._last_write < 0.4:
+            return
+        self._last_write = now
+        a, b = self._span
+        value = a + (b - a) * min(1.0, max(0.0, fraction))
+        if message is None:
+            self.conn.execute("UPDATE jobs SET progress=?, updated_at=? WHERE id=?", (value, now_iso(), self.id))
+        else:
+            self.conn.execute("UPDATE jobs SET progress=?, message=?, updated_at=? WHERE id=?", (value, message, now_iso(), self.id))
+
+    @contextmanager
+    def stage(self, name: str, start: float, end: float, message: str = "") -> Iterator[bool]:
+        """Etapa con su tramo de progreso. Da True si ya se completó en un intento anterior.
+
+            with ctx.stage("proxy", .2, .8, "Creando copia de reproducción") as done:
+                if not (done and proxy_ok()):
+                    ...
+        """
+        self._span = (start, end)
+        self.conn.execute("UPDATE jobs SET stage=?, message=?, progress=?, updated_at=? WHERE id=?",
+                          (name, message, start, now_iso(), self.id))
+        self.check(force=True)
+        done = list(db.get(self.conn, "jobs", self.id)["stages_done"])
+        yield name in done
+        if name not in done:
+            self.conn.execute("UPDATE jobs SET stages_done=?, progress=? WHERE id=?", ([*done, name], end, self.id))
+
+
+# ── Encolar, cancelar, reintentar ────────────────────────────────────────────────────────────
+
+
+def enqueue(conn: sqlite3.Connection, kind: str, payload: dict[str, Any] | None = None, *,
+            project_id: str | None = None, match_id: str | None = None, asset_id: str | None = None,
+            dedupe_key: str | None = None, priority: int = 0, depends_on: str | None = None) -> db.Row:
+    """Encola, o devuelve el trabajo activo con la misma clave."""
+    with db.tx(conn):
+        if dedupe_key:
+            active = db.one(conn, "SELECT * FROM jobs WHERE dedupe_key=? AND status IN ('queued','running')", (dedupe_key,))
+            if active:
+                return active
+        if match_id and not project_id:
+            project_id = db.get(conn, "matches", match_id)["project_id"]
+        return db.insert(conn, "jobs", {
+            "id": new_id("jobs"), "kind": kind, "payload": payload or {}, "project_id": project_id,
+            "match_id": match_id, "asset_id": asset_id, "dedupe_key": dedupe_key, "priority": priority,
+            "depends_on": depends_on,
+        })
+
+
+def cancel(conn: sqlite3.Connection, job_id: str) -> db.Row:
+    with db.tx(conn):
+        row = db.get(conn, "jobs", job_id)
+        if row["status"] == "queued":
+            conn.execute("UPDATE jobs SET status='canceled', cancel_requested=1, message='Cancelado', finished_at=?, updated_at=? WHERE id=?",
+                         (now_iso(), now_iso(), job_id))
+        elif row["status"] == "running":
+            conn.execute("UPDATE jobs SET cancel_requested=1, message='Cancelando…', updated_at=? WHERE id=?", (now_iso(), job_id))
+        return db.get(conn, "jobs", job_id)
+
+
+def retry(conn: sqlite3.Connection, job_id: str) -> db.Row:
+    """Vuelve a encolar un trabajo con error o cancelado, conservando las etapas completadas."""
+    with db.tx(conn):
+        row = db.get(conn, "jobs", job_id)
+        if row["status"] in ("error", "canceled"):
+            if row["dedupe_key"]:
+                active = db.one(conn, "SELECT * FROM jobs WHERE dedupe_key=? AND status IN ('queued','running')", (row["dedupe_key"],))
+                if active:
+                    return active
+            conn.execute("UPDATE jobs SET status='queued', cancel_requested=0, error=NULL, attempts=0, message='En cola', finished_at=NULL, updated_at=? WHERE id=?",
+                         (now_iso(), job_id))
+        return db.get(conn, "jobs", job_id)
+
+
+# ── Proceso de trabajo ───────────────────────────────────────────────────────────────────────
+
+
+def recover_stale(conn: sqlite3.Connection, now: float | None = None) -> int:
+    """Trabajos cuyo proceso dejó de latir: vuelven a la cola, o a error si agotaron los intentos."""
+    limit = (now or time.time()) - STALE_AFTER_S
+    n = 0
+    with db.tx(conn):
+        for r in db.rows(conn, "SELECT * FROM jobs WHERE status='running' AND (heartbeat_at IS NULL OR heartbeat_at < ?)", (limit,)):
+            n += 1
+            if r["cancel_requested"]:
+                conn.execute("UPDATE jobs SET status='canceled', message='Cancelado', finished_at=?, updated_at=? WHERE id=?", (now_iso(), now_iso(), r["id"]))
+            elif r["attempts"] >= r["max_attempts"]:
+                err = {"code": "proceso_interrumpido", "message": "El análisis se interrumpió varias veces. Puedes reintentarlo.", "detail": None}
+                conn.execute("UPDATE jobs SET status='error', error=?, message=?, finished_at=?, updated_at=? WHERE id=?",
+                             (err, err["message"], now_iso(), now_iso(), r["id"]))
+            else:
+                conn.execute("UPDATE jobs SET status='queued', worker_id=NULL, message='Recuperado tras una interrupción', updated_at=? WHERE id=?",
+                             (now_iso(), r["id"]))
+    return n
+
+
+def claim_next(conn: sqlite3.Connection, worker_id: str, kinds: tuple[str, ...]) -> db.Row | None:
+    marks = ",".join("?" * len(kinds))
+    with db.tx(conn):
+        # Una dependencia fallida o cancelada no deja el trabajo colgado para siempre.
+        for r in db.rows(conn, "SELECT j.id AS id FROM jobs j JOIN jobs d ON d.id=j.depends_on WHERE j.status='queued' AND d.status IN ('error','canceled')"):
+            err = {"code": "dependencia", "message": "El trabajo previo no terminó.", "detail": None}
+            conn.execute("UPDATE jobs SET status='error', error=?, message=?, finished_at=?, updated_at=? WHERE id=?", (err, err["message"], now_iso(), now_iso(), r["id"]))
+        row = db.one(conn, f"""SELECT j.* FROM jobs j LEFT JOIN jobs d ON d.id=j.depends_on
+            WHERE j.status='queued' AND j.kind IN ({marks}) AND (j.depends_on IS NULL OR d.id IS NULL OR d.status='done')
+            ORDER BY j.priority DESC, j.created_at LIMIT 1""", kinds)
+        if row is None:
+            return None
+        conn.execute("UPDATE jobs SET status='running', worker_id=?, heartbeat_at=?, attempts=attempts+1, started_at=coalesce(started_at,?), message='En marcha', updated_at=? WHERE id=?",
+                     (worker_id, time.time(), now_iso(), now_iso(), row["id"]))
+        return db.get(conn, "jobs", row["id"])
+
+
+def run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> db.Row:
+    """Ejecuta un trabajo ya reclamado y deja su estado final. No propaga errores del trabajo."""
+    ctx = JobContext(conn, settings, row)
+    spec = load_registry().get(row["kind"])
+    status, error, result, message = "done", None, None, "Terminado"
+    try:
+        if spec is None:
+            raise AppError("tipo_desconocido", f"No hay código para el trabajo «{row['kind']}».")
+        result = spec.func(ctx) or {}
+        ctx.check(force=True)
+    except Canceled:
+        status, message = "canceled", "Cancelado"
+    except AppError as exc:
+        status, error, message = "error", exc.as_dict(), exc.message
+    except Exception as exc:  # noqa: BLE001 - se registra y se muestra; el proceso sigue vivo
+        status = "error"
+        message = "El trabajo falló por un error inesperado."
+        error = {"code": "inesperado", "message": message, "detail": f"{type(exc).__name__}: {exc}",
+                 "trace": traceback.format_exc()[-4000:]}
+    if conn.in_transaction:
+        conn.execute("ROLLBACK")
+    conn.execute(
+        "UPDATE jobs SET status=?, error=?, result=?, message=?, progress=CASE WHEN ?='done' THEN 1.0 ELSE progress END, finished_at=?, updated_at=? WHERE id=?",
+        (status, error, result, message, status, now_iso(), now_iso(), row["id"]))
+    if status in ("done", "canceled"):
+        shutil.rmtree(settings.tmp_dir / row["id"], ignore_errors=True)
+    return db.get(conn, "jobs", row["id"])
+
+
+def run_pending(conn: sqlite3.Connection, settings: Settings, lane: str | None = None, limit: int = 100) -> list[db.Row]:
+    """Vacía la cola en este mismo proceso. Para pruebas y para `entrelineas demo`."""
+    kinds = LANES[lane] if lane else tuple(k for ks in LANES.values() for k in ks)
+    out = []
+    while len(out) < limit and (row := claim_next(conn, "inline", kinds)):
+        out.append(run_claimed(conn, settings, row))
+    return out

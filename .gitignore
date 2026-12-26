@@ -1,0 +1,34 @@
+# Vídeos, datos personales y derivados: nunca en el repositorio
+/datos/
+/data/
+*.mp4
+*.mov
+*.MOV
+*.MP4
+*.mkv
+*.avi
+*.onnx
+*.pth
+*.sqlite
+*.sqlite-*
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+e2e/.resultados/
+test-results/
+playwright-report/
+
+.DS_Store

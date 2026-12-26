@@ -1,0 +1,85 @@
+"""Aplicación FastAPI. Local por defecto, sin acceso desde otras webs."""
+
+from __future__ import annotations
+
+import importlib
+import logging
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.exceptions import HTTPException
+
+from .. import __version__
+from ..config import Settings, get_settings
+from ..errors import AppError
+
+log = logging.getLogger("entrelineas.api")
+ROUTERS = ["system", "library", "media", "timeline", "events", "vision", "metrics", "clips", "reports", "assistant"]
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1", "testserver"}
+
+
+def _error(status: int, code: str, message: str, detail=None) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message, "detail": detail}}, status_code=status)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    app = FastAPI(title="Entre Líneas", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+    app.state.settings = settings
+    allowed = LOCAL_HOSTS | {settings.host}
+
+    @app.middleware("http")
+    async def only_local(request: Request, call_next):
+        """Frena DNS rebinding y peticiones de otras webs contra la API local."""
+        host = (request.headers.get("host") or "").rsplit(":", 1)[0] if not (request.headers.get("host") or "").endswith("]") else request.headers["host"]
+        if host not in allowed:
+            return _error(403, "host_no_permitido", "Esta aplicación solo atiende en esta máquina.")
+        origin = request.headers.get("origin")
+        if origin and origin != "null" and (urlsplit(origin).hostname or "") not in allowed:
+            return _error(403, "origen_no_permitido", "Petición bloqueada: viene de otra web.")
+        if origin == "null" and request.method not in ("GET", "HEAD"):
+            return _error(403, "origen_no_permitido", "Petición bloqueada: origen desconocido.")
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        return response
+
+    @app.exception_handler(AppError)
+    async def _app_error(_: Request, exc: AppError):
+        return _error(exc.status, exc.code, exc.message, exc.detail)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(_: Request, exc: RequestValidationError):
+        detail = [{"campo": ".".join(str(x) for x in e["loc"][1:]), "motivo": e["msg"]} for e in exc.errors()]
+        return _error(422, "datos_no_validos", "Hay campos con valores no válidos.", detail)
+
+    @app.exception_handler(HTTPException)
+    async def _http(_: Request, exc: HTTPException):
+        return _error(exc.status_code, f"http_{exc.status_code}", str(exc.detail))
+
+    @app.exception_handler(Exception)
+    async def _unexpected(request: Request, exc: Exception):
+        log.exception("error en %s %s", request.method, request.url.path)
+        return _error(500, "inesperado", "Error inesperado de la aplicación. Mira el registro de la consola.", type(exc).__name__)
+
+    for name in ROUTERS:
+        app.include_router(importlib.import_module(f"entrelineas.api.{name}").router, prefix="/api")
+
+    dist = settings.frontend_dist
+    if dist and (dist / "index.html").is_file():
+        root = dist.resolve()
+
+        @app.get("/{path:path}", include_in_schema=False)
+        async def spa(path: str):
+            if path.startswith("api/"):
+                return _error(404, "no_encontrado", "Esa ruta no existe.")
+            target = (root / path).resolve()
+            if path and target.is_relative_to(root) and target.is_file():
+                return FileResponse(target, headers={"Cache-Control": "public, max-age=31536000, immutable"} if path.startswith("assets/") else None)
+            return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
+
+    return app

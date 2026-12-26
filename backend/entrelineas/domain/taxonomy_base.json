@@ -1,0 +1,131 @@
+{
+  "id": "futbol-base",
+  "name": "Fútbol",
+  "version": 1,
+  "families": [
+    {"id": "participation", "label": "Participación"},
+    {"id": "pass", "label": "Pase"},
+    {"id": "attack", "label": "Ataque"},
+    {"id": "defence", "label": "Defensa"},
+    {"id": "goalkeeping", "label": "Portería"},
+    {"id": "set_piece", "label": "Balón parado"},
+    {"id": "context", "label": "Contexto"}
+  ],
+  "attributes": {
+    "pressure": {"label": "Presión", "type": "enum", "options": [
+      {"id": "none", "label": "Sin presión"}, {"id": "near", "label": "Cercana"}, {"id": "tight", "label": "Encima"}, {"id": "unknown", "label": "No se ve"}]},
+    "body": {"label": "Orientación corporal", "type": "enum", "options": [
+      {"id": "facing", "label": "De cara"}, {"id": "half_turn", "label": "Perfilado"}, {"id": "back", "label": "De espaldas"}, {"id": "unknown", "label": "No se ve"}]},
+    "first_touch": {"label": "Primer toque", "type": "enum", "options": [
+      {"id": "forward", "label": "Orientado hacia delante"}, {"id": "secure", "label": "De seguridad"}, {"id": "one_touch", "label": "Al primer toque"}, {"id": "heavy", "label": "Se le va"}, {"id": "unknown", "label": "No se ve"}]},
+    "turned": {"label": "Giró", "type": "bool"},
+    "scan": {"label": "Miró por encima del hombro", "type": "enum", "options": [
+      {"id": "yes", "label": "Sí"}, {"id": "no", "label": "No"}, {"id": "unknown", "label": "No se ve"}]},
+    "options_seen": {"label": "Opciones de pase vistas en el vídeo", "type": "list"},
+    "option_chosen": {"label": "Opción elegida", "type": "text"},
+    "next_action": {"label": "Acción posterior", "type": "enum", "options": [
+      {"id": "pass_forward", "label": "Pase adelante"}, {"id": "pass_side", "label": "Pase lateral"}, {"id": "pass_back", "label": "Pase atrás"}, {"id": "carry", "label": "Conducción"}, {"id": "dribble", "label": "Regate"}, {"id": "shot", "label": "Tiro"}, {"id": "loss", "label": "Pérdida"}, {"id": "foul_won", "label": "Falta recibida"}, {"id": "unknown", "label": "No se ve"}]},
+    "between_lines": {"label": "Entre líneas", "type": "bool"},
+    "zone": {"label": "Zona", "type": "enum", "options": [
+      {"id": "own_third", "label": "Tercio propio"}, {"id": "middle_third", "label": "Tercio medio"}, {"id": "final_third", "label": "Último tercio"}, {"id": "unknown", "label": "Sin determinar"}]},
+    "direction": {"label": "Dirección", "type": "enum", "options": [
+      {"id": "forward", "label": "Adelante"}, {"id": "side", "label": "Lateral"}, {"id": "back", "label": "Atrás"}, {"id": "unknown", "label": "Sin determinar"}]},
+    "vertical": {"label": "Vertical", "type": "bool"},
+    "progressive": {"label": "Progresivo", "type": "bool", "derivable": true},
+    "switch": {"label": "Cambio de orientación", "type": "bool", "derivable": true},
+    "final_third": {"label": "Al último tercio", "type": "bool", "derivable": true},
+    "into_box": {"label": "Al área", "type": "bool", "derivable": true},
+    "line_break": {"label": "Rompe línea rival", "type": "bool"},
+    "cross": {"label": "Centro", "type": "bool"},
+    "key": {"label": "Clave (acaba en tiro)", "type": "bool"},
+    "assist": {"label": "Asistencia", "type": "bool"},
+    "deflected": {"label": "Desviado", "type": "bool"},
+    "target": {"label": "Destino", "type": "enum", "options": [
+      {"id": "feet", "label": "Al pie"}, {"id": "space", "label": "Al espacio"}, {"id": "unknown", "label": "Sin determinar"}]},
+    "restart": {"label": "Saque", "type": "enum", "options": [
+      {"id": "none", "label": "Juego abierto"}, {"id": "kick_off", "label": "Saque de centro"}, {"id": "throw_in", "label": "Banda"}, {"id": "goal_kick", "label": "Puerta"}, {"id": "corner", "label": "Córner"}, {"id": "free_kick", "label": "Falta"}, {"id": "penalty", "label": "Penalti"}]},
+    "body_part": {"label": "Superficie", "type": "enum", "options": [
+      {"id": "right", "label": "Pie derecho"}, {"id": "left", "label": "Pie izquierdo"}, {"id": "head", "label": "Cabeza"}, {"id": "other", "label": "Otra"}, {"id": "unknown", "label": "No se ve"}]},
+    "duel_kind": {"label": "Tipo de duelo", "type": "enum", "options": [
+      {"id": "ground", "label": "Por bajo"}, {"id": "aerial", "label": "Aéreo"}]},
+    "card": {"label": "Tarjeta", "type": "enum", "options": [
+      {"id": "none", "label": "Sin tarjeta"}, {"id": "yellow", "label": "Amarilla"}, {"id": "red", "label": "Roja"}]},
+    "danger": {"label": "Peligrosa", "type": "bool"},
+    "loss_context": {"label": "Contexto de la pérdida", "type": "enum", "options": [
+      {"id": "build_up", "label": "En salida"}, {"id": "turning", "label": "Al girar"}, {"id": "pass", "label": "En pase"}, {"id": "carry", "label": "En conducción"}, {"id": "control", "label": "En el control"}, {"id": "duel", "label": "En duelo"}, {"id": "unknown", "label": "Sin determinar"}]},
+    "team_response": {"label": "Qué hizo el equipo después", "type": "enum", "options": [
+      {"id": "recovered", "label": "Recuperó pronto"}, {"id": "dropped", "label": "Replegó"}, {"id": "conceded_progress", "label": "Concedió progresión"}, {"id": "conceded_shot", "label": "Concedió tiro"}, {"id": "unknown", "label": "Sin determinar"}]},
+    "phase": {"label": "Fase", "type": "enum", "options": [
+      {"id": "build_up", "label": "Salida de balón"}, {"id": "attack", "label": "Ataque organizado"}, {"id": "defence", "label": "Defensa"}, {"id": "transition_off", "label": "Transición ofensiva"}, {"id": "transition_def", "label": "Transición defensiva"}, {"id": "set_piece", "label": "Balón parado"}]},
+    "score_for": {"label": "Goles propios", "type": "number"},
+    "score_against": {"label": "Goles rivales", "type": "number"},
+    "text": {"label": "Texto", "type": "text"}
+  },
+  "types": [
+    {"id": "reception", "family": "participation", "label": "Recepción", "kind": "point", "key": "r", "touch": true, "outcomes": ["success", "fail", "unknown"], "attributes": ["pressure", "body", "first_touch", "turned", "scan", "options_seen", "option_chosen", "next_action", "between_lines", "zone"]},
+    {"id": "control", "family": "participation", "label": "Control", "kind": "point", "touch": true, "outcomes": ["success", "fail", "unknown"], "attributes": ["pressure", "body", "first_touch"]},
+    {"id": "touch", "family": "participation", "label": "Toque", "kind": "point", "key": "t", "touch": true, "outcomes": [], "attributes": ["body_part"]},
+    {"id": "carry", "family": "participation", "label": "Conducción", "kind": "episode", "key": "c", "touch": true, "has_end_location": true, "outcomes": ["success", "fail", "unknown"], "attributes": ["pressure", "progressive", "final_third", "into_box"]},
+    {"id": "turn", "family": "participation", "label": "Giro", "kind": "point", "key": "g", "touch": true, "outcomes": ["success", "fail", "unknown"], "attributes": ["pressure"]},
+    {"id": "support", "family": "participation", "label": "Apoyo", "kind": "point", "key": "a", "outcomes": ["success", "fail", "unknown"], "attributes": ["between_lines"]},
+    {"id": "run", "family": "participation", "label": "Desmarque", "kind": "episode", "outcomes": ["success", "fail", "unknown"], "attributes": ["target"]},
+    {"id": "loss", "family": "participation", "label": "Pérdida", "kind": "point", "key": "x", "touch": true, "outcomes": [], "attributes": ["loss_context", "danger", "team_response", "pressure", "zone"]},
+    {"id": "pass", "family": "pass", "label": "Pase", "kind": "point", "key": "p", "touch": true, "has_end_location": true, "secondary": "receiver", "outcomes": ["success", "intercepted", "incomplete", "out", "unknown"], "attributes": ["direction", "vertical", "progressive", "switch", "final_third", "into_box", "line_break", "cross", "key", "assist", "target", "restart", "deflected", "pressure", "body_part"]},
+    {"id": "dribble", "family": "attack", "label": "Regate", "kind": "point", "key": "e", "touch": true, "outcomes": ["success", "fail", "unknown"], "attributes": ["pressure", "zone"]},
+    {"id": "shot", "family": "attack", "label": "Tiro", "kind": "point", "key": "s", "touch": true, "has_end_location": false, "outcomes": ["goal", "saved", "blocked", "off_target", "post", "unknown"], "attributes": ["body_part", "restart", "pressure"]},
+    {"id": "chance", "family": "attack", "label": "Ocasión", "kind": "point", "outcomes": ["success", "fail", "unknown"], "attributes": []},
+    {"id": "box_entry", "family": "attack", "label": "Llegada al área", "kind": "point", "outcomes": ["success", "fail", "unknown"], "attributes": []},
+    {"id": "second_ball", "family": "attack", "label": "Segunda jugada", "kind": "point", "outcomes": ["success", "fail", "unknown"], "attributes": []},
+    {"id": "pressing", "family": "defence", "label": "Presión", "kind": "episode", "key": "q", "outcomes": ["forced_loss", "forced_back", "beaten", "unknown"], "attributes": ["zone"]},
+    {"id": "duel", "family": "defence", "label": "Duelo", "kind": "point", "key": "d", "secondary": "opponent", "outcomes": ["success", "fail", "unknown"], "attributes": ["duel_kind", "zone"]},
+    {"id": "tackle", "family": "defence", "label": "Entrada", "kind": "point", "key": "w", "outcomes": ["success", "fail", "unknown"], "attributes": ["zone"]},
+    {"id": "interception", "family": "defence", "label": "Intercepción", "kind": "point", "key": "i", "touch": true, "outcomes": [], "attributes": ["zone"]},
+    {"id": "recovery", "family": "defence", "label": "Recuperación", "kind": "point", "key": "v", "touch": true, "outcomes": [], "attributes": ["zone", "next_action"]},
+    {"id": "forced_loss", "family": "defence", "label": "Pérdida forzada", "kind": "point", "outcomes": [], "attributes": ["zone"]},
+    {"id": "clearance", "family": "defence", "label": "Despeje", "kind": "point", "key": "z", "touch": true, "outcomes": [], "attributes": ["body_part"]},
+    {"id": "cover", "family": "defence", "label": "Cobertura", "kind": "point", "outcomes": ["success", "fail", "unknown"], "attributes": []},
+    {"id": "block", "family": "defence", "label": "Bloqueo", "kind": "point", "outcomes": [], "attributes": []},
+    {"id": "foul", "family": "defence", "label": "Falta cometida", "kind": "point", "key": "f", "outcomes": [], "attributes": ["card", "zone"]},
+    {"id": "foul_won", "family": "defence", "label": "Falta recibida", "kind": "point", "outcomes": [], "attributes": ["zone"]},
+    {"id": "save", "family": "goalkeeping", "label": "Parada", "kind": "point", "touch": true, "outcomes": ["success", "fail", "unknown"], "attributes": []},
+    {"id": "claim", "family": "goalkeeping", "label": "Centro interceptado", "kind": "point", "touch": true, "outcomes": ["success", "fail", "unknown"], "attributes": []},
+    {"id": "sweep", "family": "goalkeeping", "label": "Salida", "kind": "point", "outcomes": ["success", "fail", "unknown"], "attributes": []},
+    {"id": "gk_distribution", "family": "goalkeeping", "label": "Distribución del portero", "kind": "point", "touch": true, "has_end_location": true, "outcomes": ["success", "intercepted", "incomplete", "out", "unknown"], "attributes": ["target"]},
+    {"id": "corner", "family": "set_piece", "label": "Córner", "kind": "episode", "outcomes": ["shot", "goal", "cleared", "unknown"], "attributes": []},
+    {"id": "free_kick", "family": "set_piece", "label": "Falta (saque)", "kind": "episode", "outcomes": ["shot", "goal", "cleared", "unknown"], "attributes": []},
+    {"id": "throw_in", "family": "set_piece", "label": "Saque de banda", "kind": "point", "outcomes": ["success", "fail", "unknown"], "attributes": []},
+    {"id": "goal_kick", "family": "set_piece", "label": "Saque de puerta", "kind": "point", "outcomes": ["success", "fail", "unknown"], "attributes": []},
+    {"id": "penalty", "family": "set_piece", "label": "Penalti", "kind": "point", "outcomes": ["goal", "saved", "off_target", "post", "unknown"], "attributes": []},
+    {"id": "set_second_play", "family": "set_piece", "label": "Segunda jugada de balón parado", "kind": "point", "outcomes": ["success", "fail", "unknown"], "attributes": []},
+    {"id": "substitution", "family": "context", "label": "Cambio", "kind": "point", "secondary": "player_off", "outcomes": [], "attributes": []},
+    {"id": "stoppage", "family": "context", "label": "Interrupción", "kind": "point", "outcomes": [], "attributes": ["text"]},
+    {"id": "resumption", "family": "context", "label": "Reanudación", "kind": "point", "outcomes": [], "attributes": []},
+    {"id": "position_change", "family": "context", "label": "Cambio de posición", "kind": "point", "outcomes": [], "attributes": ["text"]},
+    {"id": "score_change", "family": "context", "label": "Marcador", "kind": "point", "outcomes": [], "attributes": ["score_for", "score_against"]},
+    {"id": "phase", "family": "context", "label": "Fase", "kind": "episode", "outcomes": [], "attributes": ["phase"]},
+    {"id": "label", "family": "context", "label": "Etiqueta propia", "kind": "point", "key": "n", "outcomes": [], "attributes": ["text"]}
+  ],
+  "presets": [
+    {"id": "support_between_lines", "label": "Apoyo entre líneas", "type": "support", "attrs": {"between_lines": true}},
+    {"id": "pass_completed", "label": "Pase completado", "type": "pass", "outcome": "success", "key": "1"},
+    {"id": "pass_intercepted", "label": "Pase interceptado", "type": "pass", "outcome": "intercepted", "key": "2"},
+    {"id": "pass_progressive", "label": "Pase progresivo completado", "type": "pass", "outcome": "success", "attrs": {"progressive": true, "direction": "forward"}, "key": "3"},
+    {"id": "pass_vertical", "label": "Pase vertical completado", "type": "pass", "outcome": "success", "attrs": {"vertical": true, "direction": "forward"}, "key": "4"},
+    {"id": "pass_back", "label": "Pase atrás completado", "type": "pass", "outcome": "success", "attrs": {"direction": "back"}, "key": "5"},
+    {"id": "pass_switch", "label": "Cambio de orientación", "type": "pass", "outcome": "success", "attrs": {"switch": true}, "key": "6"},
+    {"id": "pass_final_third", "label": "Pase al último tercio", "type": "pass", "outcome": "success", "attrs": {"final_third": true}},
+    {"id": "pass_box", "label": "Pase al área", "type": "pass", "outcome": "success", "attrs": {"into_box": true}},
+    {"id": "pass_cross", "label": "Centro", "type": "pass", "attrs": {"cross": true}},
+    {"id": "pass_key", "label": "Pase clave", "type": "pass", "outcome": "success", "attrs": {"key": true}},
+    {"id": "assist", "label": "Asistencia", "type": "pass", "outcome": "success", "attrs": {"assist": true, "key": true}},
+    {"id": "shot_on_target", "label": "Tiro a puerta", "type": "shot", "outcome": "saved"},
+    {"id": "shot_blocked", "label": "Tiro bloqueado", "type": "shot", "outcome": "blocked"},
+    {"id": "goal", "label": "Gol", "type": "shot", "outcome": "goal"},
+    {"id": "loss_dangerous", "label": "Pérdida peligrosa", "type": "loss", "attrs": {"danger": true}}
+  ],
+  "outcomes": {
+    "success": "Logrado", "fail": "Fallado", "unknown": "No se ve", "intercepted": "Interceptado", "incomplete": "Impreciso",
+    "out": "Fuera", "goal": "Gol", "saved": "Parado", "blocked": "Bloqueado", "off_target": "Fuera", "post": "Poste",
+    "forced_loss": "Forzó pérdida", "forced_back": "Obligó a retroceder", "beaten": "Superada", "shot": "Acaba en tiro", "cleared": "Despejado"
+  }
+}
