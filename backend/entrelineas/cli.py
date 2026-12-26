@@ -19,8 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--lane", choices=["media", "analysis"], required=True)
     w.add_argument("--parent-pid", type=int)
     sub.add_parser("migrate", help="Crea o actualiza la base de datos")
-    d = sub.add_parser("demo", help="Genera un partido sintético etiquetado y lo importa")
-    d.add_argument("--minutos", type=float, default=None)
+    sub.add_parser("demo", help="Genera un partido sintético etiquetado y lo importa")
     c = sub.add_parser("copia", help="Copia de seguridad en un archivo .zip")
     c.add_argument("destino", nargs="?", type=Path)
     c.add_argument("--sin-video", action="store_true", help="Solo base de datos e informes")
@@ -50,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "demo":
         from .synth.demo import create_demo
-        return create_demo(minutes=a.minutos)
+        return create_demo()
     if a.cmd in ("copia", "restaurar"):
         from . import backup
         if a.cmd == "copia":

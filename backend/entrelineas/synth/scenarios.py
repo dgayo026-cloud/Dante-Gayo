@@ -87,7 +87,7 @@ def generate(sc: Scenario, path: Path) -> SynthClip:
     world = simulate(sc.duration, seed=sc.seed, n=sc.players, length=sc.length, width=sc.width, home_attacks_right=sc.home_attacks_right,
                      focus=5 if sc.players == 11 else 4)
     renderer = Renderer(world, Camera(**{"seed": sc.seed, **sc.camera}), Style(**sc.style))
-    cam, rng = renderer.cam, np.random.default_rng(sc.seed)
+    cam = renderer.cam
     times = [t for t in (vfr(sc.duration, sc.seed) if sc.vfr else cfr(sc.duration, sc.fps)) if t < sc.duration - 1e-6]
     frames: list[FrameTruth | None] = []
     beeps = [e.t for e in world.events if e.type == "shot"]

@@ -1,0 +1,8 @@
+{
+  "name": "entrelineas-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Recorridos completos en un navegador real contra la aplicación real",
+  "scripts": { "test": "node recorrido.mjs" },
+  "devDependencies": { "playwright": "1.63.0" }
+}
