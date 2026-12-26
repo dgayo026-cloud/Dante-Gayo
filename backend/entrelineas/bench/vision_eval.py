@@ -247,7 +247,7 @@ def evaluate(sc: Scenario, profile: str = "basico", trackers: tuple[str, ...] = 
     for name in trackers:
         t0 = time.perf_counter()
         people, balls = jobs.link(seen, name, ASPECT)
-        labels, _ = jobs.label(people, len(seen.t) / config["hz"])
+        labels, _ = jobs.label(seen, people, len(seen.t) / config["hz"])
         spent_link = time.perf_counter() - t0
         rows.append({"escenario": sc.id, "reparto": sc.split, "detector": profile, "seguimiento": name, **found, **score_tracks(clip, seen.t, people, labels), **score_ball(clip, seen.t, balls),
                      "s_por_minuto": round((spent + spent_link) / sc.duration * 60, 1)})

@@ -1,8 +1,8 @@
 """Equipos por color de camiseta. Nunca fuerza: si dos colores se parecen, la pista se queda sin equipo.
 
 1. `torso_colors`: color Lab de la camiseta de cada detección, sin césped.
-2. `classify`: agrupa los colores de las pistas de un análisis. Los dos grupos con más gente a la vez son los equipos; los
-   sueltos son árbitro o portero según si se mueven entre los demás o en un extremo.
+2. `classify`: agrupa los colores de las pistas de un análisis. Los dos grupos con más gente a la vez, sin contar a quien no se
+   mueve del sitio, son los equipos; los sueltos son árbitro o portero según si se mueven entre los demás o en un extremo.
 3. `remap`: qué grupo es cada equipo del partido, por lo que haya dicho la persona o por el color declarado. Si no se puede
    saber, queda pendiente: el grupo y su color se guardan en `tracks.color` y `team_id` es NULL.
 
@@ -29,6 +29,8 @@ SAME_COLOR = 18.0            # por debajo, dos camisetas no se distinguen con fi
 _REACH = 26.0                # radio de un grupo
 _MIN_MARGIN = .3             # ventaja mínima sobre el segundo grupo para asignar
 _TEAM_PRESENCE = 2.0         # jugadores a la vez, de media, para que un grupo sea un equipo
+SEVERAL = 1.2                # personas a la vez, de media, a partir de las que un grupo no puede ser un árbitro ni un portero
+PLANTED_WEIGHT = .1          # lo que cuenta quien no se mueve del sitio al buscar los dos equipos: un banquillo lleno abulta más que un equipo
 
 
 def torso_colors(img: np.ndarray, detections: np.ndarray, grass: Grass | None) -> np.ndarray:
@@ -90,6 +92,7 @@ class TrackColor:
     color: np.ndarray | None      # Lab mediano; None si no se vio bien
     seconds: float
     extreme: float                # fracción del tiempo en que es quien está más a la izquierda o a la derecha
+    planted: bool = False         # no se mueve del sitio: banquillo, público, o un jugador con el juego parado
 
 
 @dataclass
@@ -125,12 +128,20 @@ def _modes(colors: np.ndarray, weight: np.ndarray) -> np.ndarray:
 def classify(tracks: list[TrackColor], analysed_s: float) -> tuple[list[Label], list[dict[str, Any]]]:
     """Etiqueta de cada pista y descripción de los grupos: [{cluster, rgb, presence, kind}], el índice es `cluster`."""
     seen = np.array([t.color is not None for t in tracks], bool)
-    nobody = Label("person", None, None, None)
     if seen.sum() < 2 or analysed_s <= 0:
-        return [nobody] * len(tracks), []
+        return [Label("person", None, None, None)] * len(tracks), []
     colors = np.stack([t.color for t in tracks if t.color is not None])
-    seconds = np.array([t.seconds for t in tracks if t.color is not None])
     extreme = np.array([t.extreme for t in tracks if t.color is not None])
+    everyone = np.array([t.seconds for t in tracks if t.color is not None])
+    playing = everyone * np.where([t.planted for t in tracks if t.color is not None], PLANTED_WEIGHT, 1.0)
+    labels, groups = _classify(tracks, colors, playing, extreme, analysed_s)
+    if sum(g["kind"] == "team" for g in groups) < 2 and (playing < everyone).any():
+        labels, groups = _classify(tracks, colors, everyone, extreme, analysed_s)       # un rato con todos parados
+    return labels, groups
+
+
+def _classify(tracks: list[TrackColor], colors: np.ndarray, seconds: np.ndarray, extreme: np.ndarray, analysed_s: float) -> tuple[list[Label], list[dict[str, Any]]]:
+    nobody = Label("person", None, None, None)
     centers = _modes(colors, np.maximum(seconds, .05))
     d = np.stack([distance(colors, c) for c in centers], 1)
     own = d.argmin(1)
@@ -180,28 +191,43 @@ def classify(tracks: list[TrackColor], analysed_s: float) -> tuple[list[Label], 
 
 
 def _join_shades(centers: np.ndarray, d: np.ndarray, own: np.ndarray, presence: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Junta al equipo que sale corto los grupos de su mismo tono con otra luz: un peto a la sombra, o visto de lado con la manga.
+    """Junta a cada equipo los grupos de su mismo tono con otra luz: un peto a la sombra, o visto de lado con la manga.
 
-    Solo si sale claramente más corto que el otro: así un árbitro o un portero de tono parecido no se suman a un equipo completo."""
+    Un grupo con más de una persona a la vez no es el árbitro ni un portero, así que si es del tono de un equipo es ese equipo. Uno
+    más pequeño solo se junta al equipo que sale claramente más corto que el otro: así un portero de tono parecido no completa a nadie."""
+    shades = [[c] for c in centers]                 # todos los tonos ya juntados en cada grupo
     while len(centers) > 2:
-        big, small = np.argsort(-presence)[:2]
-        if presence[small] < _TEAM_PRESENCE or presence[small] >= .75 * presence[big]:
+        pair = [int(k) for k in np.argsort(-presence)[:2]]
+        if presence[pair[1]] < _TEAM_PRESENCE:
             break
-        hue = np.array([np.arctan2(c[2] - 128, c[1] - 128) for c in centers])
+        hue = np.arctan2(centers[:, 2] - 128, centers[:, 1] - 128)
         chroma = np.hypot(centers[:, 1] - 128, centers[:, 2] - 128)
-        turn = np.abs((hue - hue[small] + np.pi) % (2 * np.pi) - np.pi)
-        near, far = distance(centers, centers[small]), distance(centers, centers[big])
-        ok = (chroma > 15) & (turn < np.radians(25)) & (near < 45) & (near < .6 * far) & (presence + presence[small] < 1.3 * presence[big])
-        ok[[big, small]] = False
-        if not ok.any():
+        options = []
+        for team, other in (pair, pair[::-1]):
+            near = distance(np.stack(shades[team])[:, None], centers[None]).min(0)
+            total = presence + presence[team]
+            same_tone = (chroma > 15) & (_turn(hue, hue[team]) < 25) & (near < 45)
+            short = (presence[team] < .75 * presence[other]) & (total < 1.3 * presence[other]) & (near < .6 * distance(centers, centers[other]))
+            rival_apart = chroma[team] > 15 and (chroma[other] < 15 or _turn(hue[other], hue[team]) > 60)
+            ok = same_tone & (short | (rival_apart & (presence > SEVERAL) & (total < 11)))
+            ok[pair] = False
+            options += [(float(near[k]), team, int(k)) for k in np.flatnonzero(ok)]
+        if not options:
             break
-        k = int(np.where(ok, near, np.inf).argmin())
-        d[:, small] = np.minimum(d[:, small], d[:, k])
-        own = np.where(own == k, small, own)
-        presence[small] += presence[k]
+        _, team, k = min(options)
+        d[:, team] = np.minimum(d[:, team], d[:, k])
+        own = np.where(own == k, team, own)
+        presence[team] += presence[k]
+        shades[team].extend(shades[k])
+        del shades[k]
         own = own - (own > k)
         centers, d, presence = np.delete(centers, k, 0), np.delete(d, k, 1), np.delete(presence, k)
     return centers, d, own, presence
+
+
+def _turn(a: np.ndarray, b: float) -> np.ndarray:
+    """Grados entre dos tonos."""
+    return np.degrees(np.abs((a - b + np.pi) % (2 * np.pi) - np.pi))
 
 
 def _hex_to_lab(value: str | None) -> np.ndarray | None:

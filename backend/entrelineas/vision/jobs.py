@@ -36,7 +36,8 @@ from .frames import FrameReader, source_path
 from .motion import CameraMotion, Pair
 from .track import CONFIGS, Tracker, TrackResult, track_ball
 
-VERSION = 4              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
+VERSION = 5              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
+PLANTED_S, PLANTED_H = 2.0, .2     # quien en 2 s o más apenas avanza 0,2 de su altura por segundo no se mueve del sitio
 CHUNK_S = 20.0
 WARM_UP_S = 1.0          # al reanudar, el detector y la cámara vuelven a coger el hilo antes del trozo
 _MIN_PIECE_S = .5
@@ -120,15 +121,42 @@ def link(seen: Observed, tracker_name: str, aspect: float, *, ball: bool = True,
     return tracker.finish(), track_ball(seen.t, balls, motions, new_shot, aspect) if ball and len(seen.t) else []
 
 
-def label(people: list[TrackResult], analysed_s: float) -> tuple[list[teams.Label], list[dict[str, Any]]]:
+def label(seen: Observed, people: list[TrackResult], analysed_s: float, aspect: float = 16 / 9) -> tuple[list[teams.Label], list[dict[str, Any]]]:
     """Agrupa las pistas de personas por color de camiseta."""
-    extreme = _extremes(people)
+    extreme, planted = _extremes(people), _planted(seen, people, aspect)
     info = []
     for i, p in enumerate(people):
         s = p.samples
         color = np.median(p.colors, axis=0) if len(p.colors) >= 3 else None
-        info.append(teams.TrackColor(color, float(s["t"][-1] - s["t"][0]), extreme[i]))
+        info.append(teams.TrackColor(color, float(s["t"][-1] - s["t"][0]), extreme[i], bool(planted[i])))
     return teams.classify(info, analysed_s)
+
+
+def _planted(seen: Observed, people: list[TrackResult], aspect: float) -> np.ndarray:
+    """Quién no se mueve del sitio en toda su pista, sin contar la cámara: banquillo y público, o un jugador antes del saque."""
+    out = np.zeros(len(people), bool)
+    n = max(1, round(1 / float(np.median(np.diff(seen.t))))) if len(seen.t) > 1 else 1      # fotogramas en un segundo
+    if len(seen.t) <= n:
+        return out
+    # Paso de la cámara en ese segundo: de cada fotograma al que va n después.
+    ok = np.isfinite(seen.quality) & np.r_[False, seen.shot[1:] == seen.shot[:-1]]
+    step, fine = np.tile(np.eye(3), (len(seen.t) - n, 1, 1)), np.ones(len(seen.t) - n, bool)
+    for k in range(1, n + 1):
+        part = slice(k, len(seen.t) - n + k)
+        step, fine = np.where(ok[part, None, None], seen.h[part], np.eye(3)) @ step, fine & ok[part]
+    for i, p in enumerate(people):
+        s = p.samples
+        frame = np.searchsorted(seen.t, s["t"] - 1e-3)
+        later = np.searchsorted(frame, frame + n)
+        a = np.flatnonzero((later < len(s)) & (frame[np.minimum(later, len(s) - 1)] == frame + n))
+        a = a[fine[frame[a]]]
+        if len(a) < PLANTED_S * n:
+            continue
+        b, feet = later[a], np.c_[s["x"] + s["w"] / 2, s["y"] + s["h"]].astype(float)
+        moved = np.einsum("nij,nj->ni", step[frame[a]], np.c_[feet[a], np.ones(len(a))])
+        gone = np.hypot(*((feet[b] - moved[:, :2] / moved[:, 2:]) * (aspect, 1)).T) / float(np.median(s["h"]))
+        out[i] = np.percentile(gone, 80) < PLANTED_H
+    return out
 
 
 def _extremes(people: list[TrackResult]) -> np.ndarray:
@@ -176,7 +204,7 @@ def tracking(ctx: JobContext) -> dict[str, Any]:
         with ctx.stage("pistas", .9, .95, "Uniendo a cada jugador entre fotogramas"):
             people, balls = link(seen, config["tracker"], (asset["width"] or 16) / (asset["height"] or 9), ball=config["ball"], on_progress=ctx.progress)
             analysed = len(seen.t) / config["hz"]
-            labels, groups = label(people, analysed)
+            labels, groups = label(seen, people, analysed, (asset["width"] or 16) / (asset["height"] or 9))
         with ctx.stage("guardar", .95, .99, "Guardando las pistas"):
             stats = {**facts, "ranges": [[*r] for r in ranges], "groups": groups, "analysed_s": round(analysed, 2), "video_s": round(intervals.total(ranges), 2),
                      **_summary(seen, people, balls, config["hz"])}

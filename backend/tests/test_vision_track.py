@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import cv2
 import numpy as np
 import pytest
@@ -238,6 +240,45 @@ def test_la_misma_camiseta_al_sol_y_a_la_sombra_es_un_equipo():
     full = [*people[:9], *(person(lime, 10, noise=4, seed=20 + i) for i in range(9)), person(dark_lime, 10)]
     labels, _ = teams.classify(full, 10)
     assert labels[-1].cls != "player"
+
+
+def test_un_equipo_en_varios_tonos_se_junta_y_su_portero_no():
+    """Visto en vídeo real: los azules salían en tres grupos (al sol, a contraluz y lejos) y un tercio se quedaba sin equipo."""
+    blue, light, lighter, red = (teams.rgb_to_lab(c) for c in ((33, 70, 110), (85, 127, 167), (120, 165, 205), (199, 90, 105)))
+    people = [person(blue, noise=2, seed=i) for i in range(4)] + [person(light, noise=2, seed=10 + i) for i in range(3)] + [person(lighter, noise=2, seed=20 + i) for i in range(3)]
+    people += [person(red, noise=2, seed=30 + i) for i in range(7)]
+    labels, groups = teams.classify(people, 10)
+    assert len({x.team for x in labels[:10]}) == len({x.team for x in labels[10:]}) == 1 and None not in {labels[0].team, labels[10].team} and labels[0].team != labels[10].team
+    assert sorted(g["presence"] for g in groups) == [7, 10]
+    # Una sola persona de ese tono puede ser el portero o el árbitro: con el equipo ya completo, no se le pone la camiseta.
+    labels, _ = teams.classify([person(blue, noise=2, seed=i) for i in range(9)] + [person(light, extreme=.9)] + people[10:], 10)
+    assert labels[9].cls != "player"
+
+
+def test_un_banquillo_lleno_no_le_quita_el_sitio_a_un_equipo():
+    """Visto en vídeo real: suplentes, técnicos y público de oscuro sumaban más gente que el rival, y el rival se quedaba sin equipo."""
+    dark = (35.0, 128, 128)
+    players = [person(RED, noise=3, seed=i) for i in range(9)] + [person(WHITE, noise=3, seed=20 + i) for i in range(5)]
+    bench = [replace(person(dark, noise=3, seed=40 + i), planted=True) for i in range(12)]
+    labels, groups = teams.classify([*players, *bench], 10)
+    assert {x.cls for x in labels[:14]} == {"player"} and {x.team for x in labels[14:]} == {None}
+    # Antes del saque no se mueve nadie: los dos equipos se reconocen igual.
+    labels, _ = teams.classify([replace(p, planted=True) for p in players], 10)
+    assert {x.cls for x in labels} == {"player"} and len({x.team for x in labels} - {None}) == 2
+
+
+def test_quien_no_se_mueve_del_sitio_se_mide_sin_la_camara():
+    from entrelineas.vision.jobs import Observed, _planted
+    n, pan = 50, .004                                                   # 5 s a 10 Hz; la cámara gira y todo se va a la izquierda
+    h = np.tile(np.array([[1, 0, -pan], [0, 1, 0], [0, 0, 1.0]]), (n, 1, 1))
+    t = np.arange(n) / 10
+    seen = Observed(t, np.zeros(n, int), h, np.r_[np.nan, np.full(n - 1, .9)], np.zeros(n, int), dets([]), np.zeros((0, 3)))
+    sitting, running, followed = ([(i / 10, [at(x + v * i)], .9, None) for i in range(n)] for x, v in ((.9, -pan), (.3, .01), (.5, 0.0)))
+    brief = [(i / 10, [at(.9 - pan * i)], .9, None) for i in range(12)]
+    people = [follow(f, motions=[Pair(h[i], .9) if i else None for i in range(n)])[0] for f in (sitting, running, followed, brief)]
+    assert _planted(seen, people, ASPECT).tolist() == [True, False, False, False]      # el tercero corre al ritmo de la cámara; del último no hay tiempo de saberlo
+    seen.quality[:] = np.nan                                            # sin saber cómo se mueve la cámara no se afirma que nadie esté quieto
+    assert not _planted(seen, people, ASPECT).any()
 
 
 def test_camisetas_parecidas_no_se_fuerzan():
