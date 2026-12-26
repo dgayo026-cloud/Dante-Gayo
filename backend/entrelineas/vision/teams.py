@@ -1,8 +1,8 @@
 """Equipos por color de camiseta. Nunca fuerza: si dos colores se parecen, la pista se queda sin equipo.
 
 1. `torso_colors`: color Lab de la camiseta de cada detección, sin césped.
-2. `classify`: agrupa los colores de las pistas de un análisis. Los dos grupos con más gente a la vez, sin contar a quien no se
-   mueve del sitio, son los equipos; los sueltos son árbitro o portero según si se mueven entre los demás o en un extremo.
+2. `classify`: agrupa los colores de las pistas de un análisis. Los equipos son los dos grupos que encajan con los colores
+   declarados; si no los hay, los dos con más gente a la vez, sin contar a quien no se mueve del sitio. Los sueltos son árbitro o portero según si se mueven entre los demás o en un extremo.
 3. `remap`: qué grupo es cada equipo del partido, por lo que haya dicho la persona o por el color declarado. Si no se puede
    saber, queda pendiente: el grupo y su color se guardan en `tracks.color` y `team_id` es NULL.
 
@@ -125,8 +125,10 @@ def _modes(colors: np.ndarray, weight: np.ndarray) -> np.ndarray:
     return np.array(centers).reshape(-1, 3)
 
 
-def classify(tracks: list[TrackColor], analysed_s: float) -> tuple[list[Label], list[dict[str, Any]]]:
-    """Etiqueta de cada pista y descripción de los grupos: [{cluster, rgb, presence, kind}], el índice es `cluster`."""
+def classify(tracks: list[TrackColor], analysed_s: float, kits: tuple[str | None, str | None] = (None, None)) -> tuple[list[Label], list[dict[str, Any]]]:
+    """Etiqueta de cada pista y descripción de los grupos: [{cluster, rgb, presence, kind}], el índice es `cluster`.
+
+    `kits`: color declarado de cada equipo, si se sabe. Si dos de los grupos vistos encajan con ellos, los equipos son esos."""
     seen = np.array([t.color is not None for t in tracks], bool)
     if seen.sum() < 2 or analysed_s <= 0:
         return [Label("person", None, None, None)] * len(tracks), []
@@ -134,21 +136,21 @@ def classify(tracks: list[TrackColor], analysed_s: float) -> tuple[list[Label], 
     extreme = np.array([t.extreme for t in tracks if t.color is not None])
     everyone = np.array([t.seconds for t in tracks if t.color is not None])
     playing = everyone * np.where([t.planted for t in tracks if t.color is not None], PLANTED_WEIGHT, 1.0)
-    labels, groups = _classify(tracks, colors, playing, extreme, analysed_s)
+    labels, groups = _classify(tracks, colors, playing, extreme, analysed_s, kits)
     if sum(g["kind"] == "team" for g in groups) < 2 and (playing < everyone).any():
-        labels, groups = _classify(tracks, colors, everyone, extreme, analysed_s)       # un rato con todos parados
+        labels, groups = _classify(tracks, colors, everyone, extreme, analysed_s, kits)     # un rato con todos parados
     return labels, groups
 
 
-def _classify(tracks: list[TrackColor], colors: np.ndarray, seconds: np.ndarray, extreme: np.ndarray, analysed_s: float) -> tuple[list[Label], list[dict[str, Any]]]:
+def _classify(tracks: list[TrackColor], colors: np.ndarray, seconds: np.ndarray, extreme: np.ndarray, analysed_s: float,
+              kits: tuple[str | None, str | None]) -> tuple[list[Label], list[dict[str, Any]]]:
     nobody = Label("person", None, None, None)
     centers = _modes(colors, np.maximum(seconds, .05))
     d = np.stack([distance(colors, c) for c in centers], 1)
     own = d.argmin(1)
     presence = np.bincount(own, seconds, len(centers)) / analysed_s
-    centers, d, own, presence = _join_shades(centers, d, own, presence)
-    order = np.argsort(-presence)
-    teams = [int(k) for k in order[:2] if presence[k] >= _TEAM_PRESENCE]
+    centers, d, own, presence = _join_shades(centers, d, own, presence, kits)
+    teams = [k for k in _pair(centers, presence, kits) if presence[k] >= _TEAM_PRESENCE]
     # Dos «equipos» casi del mismo color son uno mal partido, o dos que no sé separar: en ambos casos no se asigna equipo.
     separable = len(teams) == 2 and distance(centers[teams[0]], centers[teams[1]]) >= SAME_COLOR
 
@@ -190,14 +192,35 @@ def _classify(tracks: list[TrackColor], colors: np.ndarray, seconds: np.ndarray,
     return labels, groups
 
 
-def _join_shades(centers: np.ndarray, d: np.ndarray, own: np.ndarray, presence: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _pair(centers: np.ndarray, presence: np.ndarray, kits: tuple[str | None, str | None]) -> list[int]:
+    """Los dos grupos que pueden ser los equipos, del más presente al menos. Son los dos que más se ven, salvo que se hayan
+    declarado los dos colores y haya un grupo para cada uno: entonces, esos."""
+    order = [int(k) for k in np.argsort(-presence)]
+    wanted = [_hex_to_lab(v) for v in kits]
+    if all(v is not None for v in wanted):
+        fits = [[k for k in order if presence[k] >= _TEAM_PRESENCE and _same_shirt(centers[k], v)] for v in wanted]
+        if fits[0] and fits[1] and fits[0][0] != fits[1][0]:
+            return sorted((fits[0][0], fits[1][0]), key=lambda k: -presence[k])
+    return order[:2]
+
+
+def _same_shirt(seen: np.ndarray, declared: np.ndarray) -> bool:
+    """Un color visto de lejos sale más apagado y más oscuro o claro que el declarado, pero conserva el tono."""
+    a, b = seen[1:] - 128, declared[1:] - 128
+    if np.hypot(*b) < 20:                       # blanco, negro o gris: manda la claridad
+        return bool(np.hypot(*a) < 20 and abs(seen[0] - declared[0]) < 80)
+    return bool(np.hypot(*a) > 10 and _turn(np.arctan2(a[1], a[0]), np.arctan2(b[1], b[0])) < 35)
+
+
+def _join_shades(centers: np.ndarray, d: np.ndarray, own: np.ndarray, presence: np.ndarray,
+                 kits: tuple[str | None, str | None]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Junta a cada equipo los grupos de su mismo tono con otra luz: un peto a la sombra, o visto de lado con la manga.
 
     Un grupo con más de una persona a la vez no es el árbitro ni un portero, así que si es del tono de un equipo es ese equipo. Uno
     más pequeño solo se junta al equipo que sale claramente más corto que el otro: así un portero de tono parecido no completa a nadie."""
     shades = [[c] for c in centers]                 # todos los tonos ya juntados en cada grupo
     while len(centers) > 2:
-        pair = [int(k) for k in np.argsort(-presence)[:2]]
+        pair = _pair(centers, presence, kits)
         if presence[pair[1]] < _TEAM_PRESENCE:
             break
         hue = np.arctan2(centers[:, 2] - 128, centers[:, 1] - 128)
@@ -308,6 +331,13 @@ def _votes(rows: list[db.Row], groups: list[dict[str, Any]], sides: dict[str, st
     return votes
 
 
+def declared(conn: sqlite3.Connection, match_id: str) -> tuple[str | None, str | None]:
+    """Color de camiseta declarado del equipo local y del visitante."""
+    match = db.get(conn, "matches", match_id)
+    home, away = ((db.find(conn, "teams", tid) or {}).get("color_primary") if tid else None for tid in (match["home_team_id"], match["away_team_id"]))
+    return home, away
+
+
 def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
     """Asigna los grupos de color de un análisis a los equipos del partido y lo guarda en sus pistas.
 
@@ -317,7 +347,7 @@ def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
     run = db.get(conn, "analysis_runs", run_id)
     match = db.get(conn, "matches", run["match_id"])
     sides = {s: match[f"{s}_team_id"] for s in ("home", "away")}
-    colors = {s: (db.find(conn, "teams", tid) or {}).get("color_primary") if tid else None for s, tid in sides.items()}
+    home, away = declared(conn, match["id"])
     said = db.rows(conn, """SELECT t.color, CASE WHEN t.team_conf=1.0 THEN t.t_end - t.t_start ELSE min(l.t_end, t.t_end) - max(l.t_start, t.t_start) END AS s, t.team_id, t.team_conf, coalesce(p.team_id, j.team_id) AS player_team FROM tracks t
             LEFT JOIN identity_links l ON l.track_id=t.id AND l.status='confirmed'
             LEFT JOIN players j ON j.id=l.player_id
@@ -326,8 +356,8 @@ def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
     mapping: dict[int, str] = {}
     for groups in families(run["stats"]):
         teams = [g for g in groups if g["kind"] == "team"]
-        declared = {k: sides[s] for k, s in match_teams(groups, colors["home"], colors["away"]).items() if sides[s]}
-        mapping |= _decide(_votes(said, teams, sides), declared, [g["cluster"] for g in teams], [t for t in sides.values() if t])
+        by_color = {k: sides[s] for k, s in match_teams(groups, home, away).items() if sides[s]}
+        mapping |= _decide(_votes(said, teams, sides), by_color, [g["cluster"] for g in teams], [t for t in sides.values() if t])
 
     with db.tx(conn):
         moved = [(team, r["id"]) for r in db.rows(conn, "SELECT id, color, team_id FROM tracks WHERE run_id=? AND cls='player' AND team_conf<1.0", (run_id,))

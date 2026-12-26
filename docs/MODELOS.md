@@ -23,7 +23,8 @@ Se puede analizar solo un rato, cancelar y seguir después: cada trozo de unos 2
 
 ## Modelos
 
-Los pesos **no van en el repositorio y no se bajan solos**. Dentro de `backend`:
+Los pesos **no van en el repositorio y no se bajan solos**: se bajan con el botón de **Ajustes › Modelos y equipo**, con `make modelos` o,
+dentro de `backend`, con:
 
 ```sh
 uv run entrelineas modelos estado
@@ -117,8 +118,14 @@ Límites conocidos:
 
 ## Balón
 
-Se busca y se sigue aparte de las personas, con sus propios umbrales. Solo se aceptan recorridos que se mueven como un balón; donde
-ninguno convence **no hay pista, y no se rellena**. El seguimiento no dice quién lo tiene.
+Se busca y se sigue aparte de las personas, con sus propios umbrales:
+
+1. Las detecciones se unen en cadenas, y cada cadena se parte donde da un tirón: un golpeo, o un salto a otra mancha.
+2. De todos los trozos se elige la sucesión sin solapes que más suma: detecciones seguras, que se mueven, y donde el balón pudo ir de un
+   trozo al siguiente.
+3. Lo que nunca se mueve respecto al campo (un balón de repuesto, una marca, una hoja) no es el balón, por bien que se vea.
+
+Donde ninguna sucesión convence **no hay pista, y no se rellena**. El seguimiento no dice quién lo tiene.
 
 ## Seguimiento
 
@@ -185,14 +192,21 @@ parecido):
 | 1,5 s | 11956 | 49,2 % | 0,00 |
 
 Con 0,6 s casi todas las cajas rellenadas siguen encima del jugador; desde 0,8 s empieza a fallar y con 1 s falla una de cada cuatro.
-Sin descontar la cámara, a 0,6 s fallaba hasta un 12 %. Para el balón el límite es 0,4 s.
+Sin descontar la cámara, a 0,6 s fallaba hasta un 12 %. Para el balón el límite es el mismo, 0,6 s.
 
 ### Equipos
 
-Color de la camiseta, agrupado. Los dos grupos más presentes son los equipos; si se parecen demasiado no se asigna ninguno. Qué grupo
+Color de la camiseta, agrupado. Los dos grupos más presentes son los equipos; si se parecen demasiado no se asigna ninguno. Tres reglas
+salieron de mirar partidos reales:
+
+- Una camiseta amarilla o verde lima tiene el tono del césped: solo se descarta como césped si además se parece al que hay justo al lado.
+- Quien no se mueve del sitio, descontada la cámara, casi no cuenta. Si no, un banquillo lleno abulta más que un equipo y le quita el sitio.
+- La misma camiseta al sol, a contraluz y lejos da varios grupos. Se juntan si son del mismo tono y hay más de una persona a la vez.
+
+Qué grupo
 es cada equipo sale del color declarado en el partido; si no hay, se queda pendiente hasta que lo digas en una pista. `team_conf`
 es 1 cuando lo ha dicho una persona. En sintético el equipo asignado acierta el 99,9 % del tiempo o más, porque las camisetas son colores lisos: en
-vídeo real hay que esperar menos. El árbitro es un solo grupo; los porteros que salen poco se quedan como «persona».
+vídeo real es menos (ver [Vídeo real de grada](#vídeo-real-de-grada)). El árbitro es un solo grupo; los porteros que salen poco se quedan como «persona».
 
 ## Planos y movimiento de cámara
 

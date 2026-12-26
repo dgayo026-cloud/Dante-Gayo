@@ -36,7 +36,7 @@ from .frames import FrameReader, source_path
 from .motion import CameraMotion, Pair
 from .track import CONFIGS, Tracker, TrackResult, track_ball
 
-VERSION = 5              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
+VERSION = 6              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
 PLANTED_S, PLANTED_H = 2.0, .2     # quien en 2 s o más apenas avanza 0,2 de su altura por segundo no se mueve del sitio
 CHUNK_S = 20.0
 WARM_UP_S = 1.0          # al reanudar, el detector y la cámara vuelven a coger el hilo antes del trozo
@@ -121,7 +121,8 @@ def link(seen: Observed, tracker_name: str, aspect: float, *, ball: bool = True,
     return tracker.finish(), track_ball(seen.t, balls, motions, new_shot, aspect) if ball and len(seen.t) else []
 
 
-def label(seen: Observed, people: list[TrackResult], analysed_s: float, aspect: float = 16 / 9) -> tuple[list[teams.Label], list[dict[str, Any]]]:
+def label(seen: Observed, people: list[TrackResult], analysed_s: float, aspect: float = 16 / 9,
+          kits: tuple[str | None, str | None] = (None, None)) -> tuple[list[teams.Label], list[dict[str, Any]]]:
     """Agrupa las pistas de personas por color de camiseta."""
     extreme, planted = _extremes(people), _planted(seen, people, aspect)
     info = []
@@ -129,7 +130,7 @@ def label(seen: Observed, people: list[TrackResult], analysed_s: float, aspect: 
         s = p.samples
         color = np.median(p.colors, axis=0) if len(p.colors) >= 3 else None
         info.append(teams.TrackColor(color, float(s["t"][-1] - s["t"][0]), extreme[i], bool(planted[i])))
-    return teams.classify(info, analysed_s)
+    return teams.classify(info, analysed_s, kits)
 
 
 def _planted(seen: Observed, people: list[TrackResult], aspect: float) -> np.ndarray:
@@ -189,7 +190,8 @@ def tracking(ctx: JobContext) -> dict[str, Any]:
     if not ranges:
         raise AppError("nada_que_analizar", "Todo ese rato está marcado como descanso, repetición o excluido. Elige otro.", status=409)
     model = {k: v for k, v in detector.model.items() if k != "provider"}
-    digest = _hash(asset["sha256"], model, config, ranges)
+    kits = teams.declared(conn, asset["match_id"])
+    digest = _hash(asset["sha256"], model, config, ranges, sorted(k.lower() for k in kits if k) if all(kits) else [])     # deciden qué grupos son los equipos
     run = _reusable(conn, asset["id"], digest)
     if run and run["status"] in ("done", "superseded"):
         _activate(conn, run, a, b)
@@ -204,7 +206,7 @@ def tracking(ctx: JobContext) -> dict[str, Any]:
         with ctx.stage("pistas", .9, .95, "Uniendo a cada jugador entre fotogramas"):
             people, balls = link(seen, config["tracker"], (asset["width"] or 16) / (asset["height"] or 9), ball=config["ball"], on_progress=ctx.progress)
             analysed = len(seen.t) / config["hz"]
-            labels, groups = label(seen, people, analysed, (asset["width"] or 16) / (asset["height"] or 9))
+            labels, groups = label(seen, people, analysed, (asset["width"] or 16) / (asset["height"] or 9), kits)
         with ctx.stage("guardar", .95, .99, "Guardando las pistas"):
             stats = {**facts, "ranges": [[*r] for r in ranges], "groups": groups, "analysed_s": round(analysed, 2), "video_s": round(intervals.total(ranges), 2),
                      **_summary(seen, people, balls, config["hz"])}

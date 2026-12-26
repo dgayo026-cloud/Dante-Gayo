@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api } from '@/api/client'
 import type { AnalysisProfile, Segment } from '@/api/types'
+import { ColorsHint } from '@/features/jobs/ColorsHint'
 import { JobRow } from '@/features/jobs/JobRow'
 import { defaultProfile, ModelsDownload } from '@/features/jobs/ModelsDownload'
 import { ReplaceConfirmed } from '@/features/jobs/ReplaceConfirmed'
@@ -63,6 +64,7 @@ export function AnalysisLauncher({ tracked }: { tracked: boolean }) {
             ))}
           </fieldset>
           <ModelsDownload hardware={hardware.data} />
+          <ColorsHint match={match} />
           <Field label={t('biblioteca.analisis_que')}>
             {(f) => (
               <Select {...f} value={scope} onChange={(e) => setScope(e.target.value as Scope)}>

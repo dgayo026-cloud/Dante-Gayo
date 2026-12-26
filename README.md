@@ -36,7 +36,8 @@ Entra en <http://127.0.0.1:8765>. Para cerrar, `Ctrl C` en el terminal; al volve
 make demo
 ```
 
-**Detectar jugadores mejor.** El detector básico no descarga nada, pero se pierde con facilidad. Los otros dos necesitan 55 MB:
+**Detectar jugadores mejor.** Hazlo antes del primer análisis: en vídeo real el detector básico se deja a muchos jugadores. Pulsa
+**Descargar** en **Ajustes › Modelos y equipo** (56 MB, una sola vez) o, en el terminal:
 
 ```sh
 make modelos

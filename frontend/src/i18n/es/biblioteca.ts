@@ -83,7 +83,7 @@ export const biblioteca = {
   tramo_break_ayuda: 'Pausa entre partes. El reloj del partido no corre.', tramo_stoppage_ayuda: 'Lesión, cambio o interrupción. El reloj sigue corriendo.', tramo_replay_ayuda: 'Una acción que ya se vio. No se cuenta dos veces.', tramo_closeup_ayuda: 'La cámara enfoca a alguien y no se ve la jugada.', tramo_no_field_ayuda: 'La cámara apunta a otro sitio. Ese rato no se da por observado.', tramo_excluded_ayuda: 'No quieres que cuente por cualquier otro motivo.',
 
   // ── Equipos y sentido ──
-  equipos_intro: 'Los colores ayudan a distinguir a los equipos en pantalla.', equipos_intro_libre: 'Puedes dejarlo vacío si no hay dos equipos.', equipos_cual: '¿Cuál es tu equipo?', equipos_ninguno: 'Ninguno',
+  equipos_intro: 'Pon el color de las dos camisetas: el análisis automático lo usa para saber quién es de cada equipo.', equipos_intro_libre: 'Puedes dejarlo vacío si no hay dos equipos.', equipos_cual: '¿Cuál es tu equipo?', equipos_ninguno: 'Ninguno',
   equipos_intercambiar: 'Intercambiar local y visitante', equipos_intercambiar_texto: 'Si están al revés. Cada equipo conserva sus jugadas y sus jugadores.',
   equipo_nombre_ejemplo: 'Nombre del equipo', equipo_color: 'Camiseta', equipo_color_2: 'Segundo color',
   color_blanco: 'Blanco', color_negro: 'Negro', color_rojo: 'Rojo', color_azul: 'Azul', color_celeste: 'Celeste', color_verde: 'Verde', color_amarillo: 'Amarillo', color_naranja: 'Naranja', color_granate: 'Granate', color_morado: 'Morado', color_otro: 'Otro color',
@@ -104,6 +104,7 @@ export const biblioteca = {
   senalar_hecho: '{nombre} señalado en ese tramo', senalar_seguido: 'Se le ha seguido de {desde} a {hasta}', senalar_muestra: 'Guardado en {t}. Para seguirlo más rato, señálalo en otros momentos o analiza el vídeo.',
   analisis_titulo: 'Seguir a los jugadores automáticamente', analisis_repetir: 'Volver a analizar el vídeo', analisis_texto: 'Busca a las personas en el vídeo y las sigue mientras se ven. Después tú dices quién es quién.', analisis_perfil: 'Tipo de análisis', analisis_sin_perfiles: 'No hay ningún tipo de análisis disponible en este equipo.',
   analisis_que: 'Qué parte del vídeo', analisis_play: 'Las partes marcadas', analisis_all: 'El vídeo entero', analisis_here: 'Diez minutos desde aquí', analisis_rango: 'De {desde} a {hasta}.', analisis_coste: 'Tardará {tiempo}. Dato de {donde}.', analisis_sin_medir: 'Todavía no hay medidas de cuánto tarda en este equipo. Prueba antes con diez minutos.', este_equipo: 'este equipo',
+  colores_faltan: 'Falta el color de alguna camiseta. Sin los dos, el análisis puede tomar por un equipo a los suplentes o al público.', colores_ir: 'Poner colores',
   analisis_empezar: 'Empezar a seguir jugadores', analisis_mientras: 'Funciona en segundo plano. Puedes seguir etiquetando y pararlo cuando quieras.', analisis_en_marcha: 'Análisis en marcha',
   coste_menos: 'menos de un minuto', coste_min: 'unos {n} min', coste_h: 'unas {n} h',
 

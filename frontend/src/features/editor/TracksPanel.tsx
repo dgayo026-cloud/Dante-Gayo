@@ -7,6 +7,7 @@ import { api } from '@/api/client'
 import { keys, refreshMatch, useAction } from '@/api/queries'
 import type { AnalysisRun } from '@/api/types'
 import { JobRow } from '@/features/jobs/JobRow'
+import { ColorsHint } from '@/features/jobs/ColorsHint'
 import { defaultProfile, ModelsDownload } from '@/features/jobs/ModelsDownload'
 import { Proposals } from '@/features/jobs/Proposals'
 import { ReplaceConfirmed } from '@/features/jobs/ReplaceConfirmed'
@@ -91,6 +92,7 @@ function Analysis() {
             {hardware.isSuccess && !profiles.length && <p className="small muted">{hardware.data.profiles[0]?.unavailable_reason ?? t('editor.analisis_sin_perfil')} <Link to="/ajustes">{t('comun.nav_ajustes')}</Link></p>}
             {profiles.length > 0 && <Field label={t('editor.analisis_perfil')} hint={chosen?.description}>{(p) => <Select {...p} value={chosen?.id} onChange={(e) => setProfile(e.target.value)}>{profiles.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</Select>}</Field>}
             {hardware.data && <ModelsDownload hardware={hardware.data} />}
+            <ColorsHint match={match} />
             {range && <Select aria-label={t('editor.analisis_que')} value={what} onChange={(e) => setWhat(e.target.value as 'all' | 'range')}><option value="all">{t('editor.todo_el_video')}</option><option value="range">{t('editor.analisis_solo_rango')}</option></Select>}
             {Number.isFinite(minutes) && <span className="xs muted">{t('editor.analisis_coste', { n: fmtNumber(minutes, 0) })}</span>}
             {mine.some((r) => r.kind === 'tracking' && r.profile !== 'manual') && <ReplaceConfirmed assetId={asset.id} checked={replace} onChange={setReplace} />}

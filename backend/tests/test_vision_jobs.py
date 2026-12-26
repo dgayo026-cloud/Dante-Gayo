@@ -187,6 +187,18 @@ def test_lo_ya_analizado_se_reutiliza_y_lo_distinto_lo_sustituye(lab):
     assert [r["id"] for r in lab.runs() if r["is_active"]] == [first["run_id"]]
 
 
+def test_cambiar_el_color_declarado_vuelve_a_buscar_los_equipos(lab):
+    """El color declarado decide qué dos grupos son los equipos: con otro, lo ya analizado no sirve. Cambiar de lado los mismos dos, sí."""
+    first = lab.track()["result"]["run_id"]
+    home, away = lab.m.home["id"], lab.m.away["id"]
+    ours, theirs = (db.get(lab.conn, "teams", i)["color_primary"] for i in (home, away))
+    for team, color in ((home, theirs), (away, ours)):
+        db.update(lab.conn, "teams", team, {"color_primary": color})
+    assert lab.track()["result"]["run_id"] == first
+    db.update(lab.conn, "teams", home, {"color_primary": "#1040c0"})
+    assert not lab.track()["result"]["reused"]
+
+
 def test_un_fallo_a_medias_no_toca_el_analisis_activo(lab):
     good = lab.track(t_end=2.0)["result"]["run_id"]
 
@@ -231,8 +243,8 @@ def test_repetir_un_rato_no_cambia_de_equipo_al_resto(lab, monkeypatch):
     first = lab.track()["result"]["run_id"]
     before = {t["id"]: t["team_id"] for t in lab.tracks(first, "player")}
 
-    def renumbered(info, seconds):
-        labels, groups = classify(info, seconds)
+    def renumbered(info, seconds, kits):
+        labels, groups = classify(info, seconds, kits)
         for x in labels:
             x.cluster = None if x.cluster is None else len(groups) - 1 - x.cluster
         return labels, [{**g, "cluster": len(groups) - 1 - g["cluster"]} for g in groups]

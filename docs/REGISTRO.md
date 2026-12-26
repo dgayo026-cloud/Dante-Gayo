@@ -17,6 +17,10 @@ Decisiones, órdenes comprobadas, resultados y siguiente hito. Lo que no aparece
 | Lo confirmado por la persona pertenece a la persona | Un análisis nuevo solo propone donde no hay nada confirmado | — |
 | Detector YOLOX (Apache-2.0) y no Ultralytics (AGPL-3.0) | La licencia permite cualquier uso futuro del proyecto | Interfaz `Detector` en `vision/detect.py` |
 | Hay un detector básico sin pesos | La aplicación funciona sin descargar nada; sirve además de base de comparación | Perfil `basico` |
+| El perfil recomendado es el Rápido, a 1920 de ancho | En vídeo real ve a más del 90 % de los jugadores en los cuatro partidos medidos; el Básico, entre el 2 y el 60 %. El Detallado apenas añade y cuesta varias veces más. A 1280 el balón es demasiado pequeño | `vision/profiles.py` |
+| Los modelos se bajan con un botón, además de con `make modelos` | Sin ellos el análisis de un vídeo real sirve de poco, y nadie tendría que abrir un terminal para eso | `jobs`, trabajo `models` |
+| El balón es la mejor sucesión de trozos y no la cadena más larga | En vídeo real hay balones de repuesto, botas blancas y líneas: seguir la mancha más constante elegía lo que no se movía | `vision/track.py`, `track_ball` |
+| Quien no se mueve del sitio casi no cuenta al buscar los equipos | En Linz, banquillo y público sumaban más gente que el rival y le quitaban el sitio | `vision/teams.py`, `PLANTED_WEIGHT` |
 | Sin reconocimiento facial: identidad por partido | Encargo y privacidad | — |
 | Una lectura es una sola instantánea de la base, y no puede escribir | Una pantalla se calcula con varias consultas; si entre dos se borraba un partido, fallaba | `api/deps.py`, `Read` |
 | Una pista no pasa a alguien con la camiseta del otro equipo | Confundir tu posición con la de un rival es peor que tener que unir dos trozos. Cuesta algo de IDF1 y más trozos que unir | `vision/track.py` |

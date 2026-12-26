@@ -45,7 +45,7 @@ class ModelSpec:
         return {"name": self.name, "version": self.version, "source": self.source, "license": self.license, "sha256": self.sha256}
 
 
-_COCO = "Entrenado con COCO (fotos generales): reconoce personas y balones, no equipos ni dorsales. Sin medir en vídeo real de grada."
+_COCO = "Entrenado con COCO (fotos generales): reconoce personas y balones, no equipos ni dorsales. Medido en cuatro partidos reales de grada: docs/MODELOS.md."
 MODELS: dict[str, ModelSpec] = {m.id: m for m in (
     ModelSpec("yolox_tiny", "YOLOX-tiny", "0.1.1rc0", "yolox_tiny.onnx", _RELEASE + "yolox_tiny.onnx",
               "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7", 20219662, "Apache-2.0",

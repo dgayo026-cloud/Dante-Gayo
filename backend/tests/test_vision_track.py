@@ -267,6 +267,23 @@ def test_un_banquillo_lleno_no_le_quita_el_sitio_a_un_equipo():
     assert {x.cls for x in labels} == {"player"} and len({x.team for x in labels} - {None}) == 2
 
 
+def test_los_colores_declarados_mandan_sobre_quien_mas_se_ve():
+    """Visto en vídeo real: los suplentes calentando, de oscuro, eran más que los amarillos, que salían en dos tonos. No salía ni una jugada."""
+    dark, blue, yellow, sunny = (teams.rgb_to_lab(c) for c in ((24, 25, 29), (42, 76, 118), (138, 138, 68), (198, 195, 105)))
+    people = [person(c, noise=2, seed=100 * j + i) for j, (c, n) in enumerate(((blue, 8), (yellow, 4), (dark, 6), (sunny, 1))) for i in range(n)]
+    kinds = lambda kits: [{x.cls for x in teams.classify(people, 10, kits)[0][a:b]} for a, b in ((0, 8), (8, 12), (12, 18))]  # noqa: E731
+    assert kinds(("#1f55c8", "#f0dc28")) == [{"player"}, {"player"}, {"person"}]
+    labels, _ = teams.classify(people, 10, ("#1f55c8", "#f0dc28"))
+    assert labels[18].team == labels[8].team is not None                           # y el amarillo al sol se suma al suyo
+    assert kinds((None, None)) == [{"player"}, {"person"}, {"player"}]             # sin decirlo, los dos que más se ven
+    assert kinds(("#1f55c8", None)) == kinds(("#1f55c8", "#c02020")) == kinds((None, None))     # falta uno, o nadie viste así: igual
+    # Un blanco y un negro también se reconocen: ahí no hay tono, manda la claridad.
+    grey, pale = teams.rgb_to_lab((60, 62, 64)), teams.rgb_to_lab((205, 205, 198))
+    people = [person(c, noise=2, seed=100 * j + i) for j, (c, n) in enumerate(((blue, 8), (pale, 4), (grey, 6))) for i in range(n)]
+    assert kinds(("#1f55c8", "#ffffff")) == [{"player"}, {"player"}, {"person"}]
+    assert kinds(("#1f55c8", "#101010")) == [{"player"}, {"person"}, {"player"}]
+
+
 def test_quien_no_se_mueve_del_sitio_se_mide_sin_la_camara():
     from entrelineas.vision.jobs import Observed, _planted
     n, pan = 50, .004                                                   # 5 s a 10 Hz; la cámara gira y todo se va a la izquierda
