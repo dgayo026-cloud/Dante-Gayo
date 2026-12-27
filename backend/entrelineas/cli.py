@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import logging
+import os
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 
 from .errors import AppError, from_system
@@ -40,6 +43,7 @@ def _run(argv: list[str] | None) -> int:
     s.add_argument("--host")
     s.add_argument("--port", type=int)
     s.add_argument("--sin-worker", action="store_true", help="No lanza los procesos de análisis")
+    s.add_argument("--navegador", action="store_true", help="Abre el navegador en cuanto responde")
     w = sub.add_parser("worker", help="Proceso de análisis de un carril")
     w.add_argument("--lane", choices=list(LANES), required=True)
     w.add_argument("--parent-pid", type=int)
@@ -61,9 +65,11 @@ def _run(argv: list[str] | None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
 
     # Importaciones perezosas: arrancar un proceso no debe cargar lo que no usa.
+    if sys.platform == "darwin" and a.cmd in ("serve", "worker", "demo", "bench"):
+        load_video_libraries()
     if a.cmd == "serve":
         from .server import serve
-        return serve(host=a.host, port=a.port, with_worker=not a.sin_worker)
+        return serve(host=a.host, port=a.port, with_worker=not a.sin_worker, browser=a.navegador)
     if a.cmd == "worker":
         from .jobs.worker import run_forever
         run_forever(a.lane, parent_pid=a.parent_pid)
@@ -89,6 +95,27 @@ def _run(argv: list[str] | None) -> int:
         from .bench.run import main as bench_main
         return bench_main(cases=a.caso, output=a.salida, quick=a.rapido)
     return 2
+
+
+def load_video_libraries() -> None:
+    """PyAV y OpenCV traen cada uno su FFmpeg, y macOS avisa en cada proceso de que dos clases (AVF…Receiver) están repetidas.
+
+    Son las de grabar con la cámara y el micrófono, que aquí no se usan. Se calla ese aviso y nada más: lo demás se imprime igual."""
+    sys.stderr.flush()
+    shown = os.dup(2)
+    with tempfile.TemporaryFile() as held:
+        os.dup2(held.fileno(), 2)
+        try:
+            for name in ("av", "cv2"):
+                importlib.import_module(name)
+        finally:
+            sys.stderr.flush()
+            os.dup2(shown, 2)
+            os.close(shown)
+            held.seek(0)
+            for line in held:
+                if not (line.startswith(b"objc[") and b"Class AVF" in line and b"is implemented in both" in line):
+                    os.write(2, line)
 
 
 if __name__ == "__main__":

@@ -56,7 +56,8 @@ Instala [FFmpeg](https://ffmpeg.org) 6 o posterior, [uv](https://docs.astral.sh/
 cd ~/Dante-Gayo && make abrir
 ```
 
-Entra en <http://127.0.0.1:8765>. Para cerrar, `Ctrl C` en el terminal; al volver a abrir está todo como lo dejaste.
+Se abre sola en el navegador, en <http://127.0.0.1:8765>. Deja el terminal abierto mientras la uses. Para cerrar, `Ctrl C` en el terminal; al volver a abrir está todo como
+lo dejaste.
 
 **Probar sin vídeo propio.** Crea un partido sintético de tres minutos, ya etiquetado y analizado. Tarda unos cuatro minutos:
 

@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from entrelineas import db, server
+from entrelineas import cli, db, server
 from entrelineas.config import Settings
 from entrelineas.errors import AppError
 from entrelineas.jobs import core
@@ -57,6 +57,63 @@ def test_puerto_ocupado_se_explica_antes_de_tocar_nada(tmp_path):
             server.check_port("127.0.0.1", port)
         other.shutdown()
     server.check_port("127.0.0.1", _free_port())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="el navegador de mentira es un guion de shell")
+def test_abre_el_navegador_cuando_ya_responde(tmp_path):
+    from entrelineas.config import get_settings
+
+    port, seen = _free_port(), tmp_path / "visto.txt"
+    url = f"http://127.0.0.1:{port}"
+    fake = tmp_path / "navegador"
+    # Apunta la dirección y lo que contesta en ese mismo momento: si se abriera antes de tiempo, saldría vacío.
+    fake.write_text(f"#!/bin/sh\n{{ echo \"$1\"; {sys.executable} -c 'import sys, urllib.request as u; print(u.build_opener(u.ProxyHandler({{}})).open(sys.argv[1] + \"/api/health\").status)' \"$1\"; }} >> '{seen}'\n")
+    fake.chmod(0o755)
+    env = {**os.environ, "ENTRELINEAS_DATOS": str(tmp_path / "datos"), "BROWSER": f"{fake} %s"}
+    cmd = [sys.executable, "-m", "entrelineas.cli", "serve", "--navegador", "--sin-worker", "--port", str(port)]
+    if get_settings().frontend_dist is None:
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
+        assert r.returncode == 1 and "make instalar" in r.stderr
+        return
+
+    def visits(n):
+        deadline = time.time() + 30
+        while (not seen.exists() or seen.read_text().count("200") < n) and time.time() < deadline:
+            time.sleep(.1)
+        return seen.read_text().split()
+
+    p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        assert visits(1) == [url, "200"]
+        again = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)       # abrirla otra vez la enseña, no falla
+        assert again.returncode == 0 and "ya estaba abierta" in again.stdout and visits(2) == [url, "200"] * 2
+    finally:
+        p.send_signal(signal.SIGINT)
+        out = p.communicate(timeout=20)[0]
+    assert f"Entra con el navegador en  {url}" in out and "Traceback" not in out
+
+
+def test_sin_interfaz_compilada_lo_dice_y_no_abre_nada(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "get_settings", lambda: Settings(data_dir=tmp_path / "datos", frontend_dist=None))
+    monkeypatch.setattr(server.webbrowser, "open", lambda url: pytest.fail("no hay nada que enseñar"))
+    with pytest.raises(AppError, match="make instalar"):
+        server.serve(port=_free_port(), browser=True)
+    assert not (tmp_path / "datos").exists()
+
+
+def test_se_calla_el_aviso_de_clases_repetidas_de_mac_y_solo_ese(monkeypatch, capfd):
+    noise = "objc[7741]: Class AVFAudioReceiver is implemented in both /a/libavdevice.63.dylib (0x1) and /b/libavdevice.63.dylib (0x2). This may cause spurious casting failures.\n"
+
+    def fake(name):
+        os.write(2, (noise + f"otro aviso de {name}\n").encode())
+        if name == "cv2":
+            raise ImportError("no carga")
+
+    monkeypatch.setattr(cli.importlib, "import_module", fake)
+    with pytest.raises(ImportError, match="no carga"):
+        cli.load_video_libraries()
+    os.write(2, b"sigue saliendo\n")
+    assert capfd.readouterr().err == "otro aviso de av\notro aviso de cv2\nsigue saliendo\n"
 
 
 def test_carpeta_o_base_que_no_valen_se_explican(tmp_path):

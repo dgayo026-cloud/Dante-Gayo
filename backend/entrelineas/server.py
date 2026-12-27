@@ -12,6 +12,8 @@ import socket
 import subprocess
 import sys
 import threading
+import webbrowser
+from collections.abc import Callable
 
 import uvicorn
 
@@ -72,11 +74,16 @@ class Workers:
 
 
 class Server(uvicorn.Server):
-    """Avisa a los procesos en cuanto se pide cerrar: Ctrl+C les llega a la vez, y que acaben entonces no es que se hayan caído."""
+    """Avisa cuando ya responde. Y avisa a los procesos en cuanto se pide cerrar: Ctrl+C les llega a la vez, y que acaben entonces no es que se hayan caído."""
 
-    def __init__(self, config: uvicorn.Config, stopping: threading.Event):
+    def __init__(self, config: uvicorn.Config, stopping: threading.Event, on_ready: Callable[[], None]):
         super().__init__(config)
-        self.stopping = stopping
+        self.stopping, self.on_ready = stopping, on_ready
+
+    async def startup(self, *args, **kwargs) -> None:
+        await super().startup(*args, **kwargs)
+        if self.started:
+            self.on_ready()
 
     def handle_exit(self, sig, frame) -> None:
         self.stopping.set()
@@ -119,21 +126,41 @@ def _is_us(host: str, port: int) -> bool:
         link.close()
 
 
-def serve(host: str | None = None, port: int | None = None, with_worker: bool = True) -> int:
+def show(url: str) -> None:
+    """Aparte: algún navegador no devuelve el control hasta que se cierra."""
+    threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+
+
+def serve(host: str | None = None, port: int | None = None, with_worker: bool = True, browser: bool = False) -> int:
     settings = get_settings()
     h, p = host or settings.host, port or settings.port
-    check_port(h, p)
+    url = f"http://{h}:{p}"
+    if browser and not (settings.frontend_dist and (settings.frontend_dist / "index.html").is_file()):
+        raise AppError("sin_interfaz", "La aplicación está a medio instalar: falta la interfaz. Ejecuta antes «make instalar» y mira que acabe sin errores.")
+    try:
+        check_port(h, p)
+    except AppError as exc:
+        if not browser or exc.code != "ya_abierta":
+            raise
+        print(f"Entre Líneas ya estaba abierta en {url}. La enseño en el navegador.", flush=True)
+        webbrowser.open(url)
+        return 0
     for name in prepare():
         log.info("migración aplicada: %s", name)
     workers = Workers() if with_worker else None
     if workers:
         workers.start()
-    print(f"\n  Entre Líneas · http://{h}:{p}\n  Datos en {settings.data_dir}\n", flush=True)
+
+    def ready() -> None:
+        print(f"\n  Entre Líneas está abierta. Entra con el navegador en  {url}\n\n  Deja esta ventana abierta mientras la uses. Para cerrar: Ctrl C.\n  Datos en {settings.data_dir}\n", flush=True)
+        if browser:
+            show(url)
+
     try:
         # Un vídeo abierto en el navegador mantiene su conexión: se le dan unos segundos y se cierra igual.
         config = uvicorn.Config("entrelineas.api.app:create_app", factory=True, host=h, port=p, log_level="warning", access_log=False, timeout_graceful_shutdown=3)
         logging.getLogger("uvicorn.error").addFilter(_HideCanceled())
-        Server(config, workers.stop_event if workers else threading.Event()).run()
+        Server(config, workers.stop_event if workers else threading.Event(), ready).run()
     finally:
         if workers:
             workers.stop()
