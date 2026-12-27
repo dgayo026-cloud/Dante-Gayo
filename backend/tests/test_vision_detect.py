@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import threading
+import time
 from dataclasses import replace
 from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
@@ -301,3 +303,29 @@ def test_muestras_empaquetadas_y_leidas_por_rango(conn, make):
     assert (smp.read_track(conn, track["id"]) == s).all()
     part = smp.read_track(conn, track["id"], 19.95, 20.15)
     assert part["t"].tolist() == [20.0, 20.1] and part["x"] == pytest.approx([.2, .201])
+
+
+@pytest.mark.parametrize(("fallo", "usa"), [(None, "CoreML"), ("distinto", "CPU"), ("lento", "CPU"), ("no_arranca", "CPU"), ("no_calcula", "CPU")])
+def test_la_aceleradora_solo_se_usa_si_da_lo_mismo_que_la_cpu_y_no_tarda_mas(monkeypatch, fallo, usa):
+    class Session:
+        def __init__(self, name):
+            self.name = name
+
+        def get_inputs(self):
+            return [SimpleNamespace(name="images")]
+
+        def run(self, _, feed):
+            fast = self.name == "CoreML"
+            if fast and fallo == "no_calcula":
+                raise RuntimeError("operación sin soporte")
+            time.sleep(.03 if not fast else .09 if fallo == "lento" else .002)
+            return [feed["images"][:, 0, :4, :4] / 255 + (.2 if fast and fallo == "distinto" else .001 if fast else 0)]
+
+    def session(path, *names):
+        if names[0].startswith("CoreML") and fallo == "no_arranca":
+            raise RuntimeError("no arranca")
+        return Session(names[0].removesuffix("ExecutionProvider"))
+
+    monkeypatch.setattr(models, "providers", lambda: ("CoreMLExecutionProvider", "CPUExecutionProvider"))
+    monkeypatch.setattr(models, "_session", session)
+    assert models._best_session(Path("x.onnx"), 32).name == usa

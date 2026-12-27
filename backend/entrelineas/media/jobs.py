@@ -205,7 +205,7 @@ def _index(ctx: JobContext, asset: db.Row, src: Path, info: dict[str, Any], fold
     facts = index.describe(times, tick)
     notices = p.pop("notices")
     if p["hdr"]:
-        converted = {"zscale", "tonemap"} <= ffmpeg.filters()
+        converted = ffmpeg.hdr_filter() is not None
         notices.append({"code": "hdr", "message": f"Grabación HDR ({p['hdr']}). " + (
             "La copia de reproducción y los clips se convierten a color normal; el brillo puede variar un poco respecto al móvil." if converted else
             "Tu FFmpeg no sabe convertirla y los colores se verán apagados. No afecta al análisis. Para evitarlo, desactiva el vídeo HDR en la cámara del móvil.")})

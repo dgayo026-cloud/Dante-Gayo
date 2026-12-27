@@ -207,6 +207,22 @@ def test_hdr_de_movil_se_convierte_y_se_avisa(conn, settings, tmp_path):
     assert out["pix_fmt"] == "yuv420p" and out["color_transfer"] == "bt709"
 
 
+def test_el_hdr_convertido_conserva_los_colores_de_las_camisetas(conn, settings, tmp_path):
+    """Con el filtro que traiga este FFmpeg: el de Homebrew no es el de Ubuntu. Un rojo y un azul HLG siguen siéndolo, y el gris no coge color."""
+    # Y, Cb y Cr en BT.2020 HLG de 10 bits de una camiseta roja, otra azul y un gris.
+    boxes = [("red", (420, 455, 670)), ("blue", (400, 640, 440)), ("grey", (520, 512, 512))]
+    parts = [f"color=black:s=128x128:r=10:d=1,format=yuv420p10le,lutyuv=y={y}:u={u}:v={v}[{n}]" for n, (y, u, v) in boxes]
+    ffmpeg("-filter_complex", ";".join(parts) + ";" + "".join(f"[{n}]" for n, _ in boxes) + "hstack=3", "-c:v", "libx265", "-x265-params",
+           "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc", "-tag:v", "hvc1", tmp_path / "camisetas.mov")
+    a = ingest(conn, settings, tmp_path / "camisetas.mov")
+    cap = cv2.VideoCapture(str(settings.resolve(a["proxy"]["path"])))
+    frame = cap.read()[1].astype(int)
+    cap.release()
+    (rb, rg, rr), (bb, bg, br), grey = (frame[64, x] for x in (64, 192, 320))
+    assert rr > 1.8 * max(rg, rb) and bb > 1.5 * br and bb > bg
+    assert np.ptp(grey) <= 6 and 60 < grey.mean() < 200
+
+
 # ── Archivos que no están bien ───────────────────────────────────────────────────────────────
 
 

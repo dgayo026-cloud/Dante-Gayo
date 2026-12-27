@@ -10,6 +10,7 @@ import hashlib
 import os
 import platform
 import sqlite3
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -18,6 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import onnxruntime as ort
 
 from ..config import Settings, get_settings
@@ -113,7 +115,9 @@ def download(model_id: str, settings: Settings | None = None, *, on_progress: Ca
 # Modelo ONNX mínimo (una operación Identity sobre un float), escrito a mano para comprobar un proveedor sin pesos.
 _PROBE_MODEL = (b'\x08\x08:7\n\x10\n\x01x\x12\x01y"\x08Identity\x12\x01pZ\x0f\n\x01x\x12\n\n\x08\x08\x01\x12\x04\n\x02\x08\x01'
                 b'b\x0f\n\x01y\x12\n\n\x08\x08\x01\x12\x04\n\x02\x08\x01B\x04\n\x00\x10\r')
-_PREFERENCE = ("CoreMLExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider")
+_CPU = "CPUExecutionProvider"
+_PREFERENCE = ("CoreMLExecutionProvider", "CUDAExecutionProvider", _CPU)
+_SAME_OUTPUT = .05           # en celdas de 8 a 32 px para las cajas, y sobre 1 para la confianza
 
 
 @lru_cache(maxsize=1)
@@ -142,9 +146,42 @@ def load_session(model_id: str, settings: Settings | None = None) -> ort.Inferen
     if _sha256(path) != spec.sha256:
         raise AppError("modelo_alterado", f"El archivo de {spec.name} está dañado o no es el original. Bórralo y descárgalo otra vez.",
                        {"model": model_id})
+    return _best_session(path, spec.input_px)
+
+
+def _session(path: Path, *names: str) -> ort.InferenceSession:
     options = ort.SessionOptions()
     options.log_severity_level = 3
-    return ort.InferenceSession(str(path), options, providers=list(providers()))
+    return ort.InferenceSession(str(path), options, providers=list(names))
+
+
+def _best_session(path: Path, px: int) -> ort.InferenceSession:
+    """La aceleradora, solo si con este modelo da lo mismo que la CPU y no tarda más. Las medidas del proyecto son en CPU."""
+    cpu = _session(path, _CPU)
+    image = np.random.default_rng(0).uniform(0, 255, (1, 3, px, px)).astype(np.float32)
+    expected = None
+    for name in (n for n in providers() if n != _CPU):
+        try:
+            if expected is None:
+                expected, base = _timed(cpu, image)
+            other = _session(path, name, _CPU)
+            got, took = _timed(other, image)
+            if got.shape == expected.shape and np.abs(got - expected).max() <= _SAME_OUTPUT and took <= base:
+                return other
+        except Exception:  # noqa: BLE001 - como en `providers`: si la aceleradora falla de cualquier forma, queda la CPU
+            continue
+    return cpu
+
+
+def _timed(session: ort.InferenceSession, image: np.ndarray) -> tuple[np.ndarray, float]:
+    """Resultado y segundos de la mejor de tres; la primera, que compila, no cuenta."""
+    name, best = session.get_inputs()[0].name, float("inf")
+    session.run(None, {name: image})
+    for _ in range(3):
+        t0 = time.perf_counter()
+        out = session.run(None, {name: image})[0]
+        best = min(best, time.perf_counter() - t0)
+    return out, best
 
 
 def _memory_gb() -> float | None:

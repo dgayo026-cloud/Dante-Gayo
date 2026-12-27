@@ -39,10 +39,12 @@ def picture_filters(info: dict[str, Any], width: int, height: int) -> list[str]:
     scale = [f"scale={width}:{height}", "setsar=1"]
     if info["probe"].get("interlaced"):     # videocámara 1080i: sin esto, lo que se mueve sale con dientes de sierra
         scale.insert(0, "bwdif=mode=send_frame:deint=interlaced")
-    if info["probe"].get("hdr") and {"zscale", "tonemap"} <= ffmpeg.filters():
-        # Sin este paso el HDR del móvil se ve lavado en pantallas normales. Se reduce antes para que cueste menos.
-        return [*scale, "zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=tonemap=hable:desat=0",
-                "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]
+    # Sin este paso el HDR del móvil se ve lavado en pantallas normales. Se reduce antes para que cueste menos.
+    how = ffmpeg.hdr_filter() if info["probe"].get("hdr") else None
+    if how == "zscale":
+        scale += ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=tonemap=hable:desat=0", "zscale=t=bt709:m=bt709:r=tv"]
+    elif how == "scale":
+        scale.append("scale=out_primaries=bt709:out_transfer=bt709:out_color_matrix=bt709:out_range=tv")
     return [*scale, "format=yuv420p"]
 
 

@@ -9,8 +9,7 @@ ayuda: ## Muestra estas órdenes
 	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
 
 instalar: ## Instala dependencias y compila la interfaz
-	@command -v ffmpeg >/dev/null || { echo "Falta FFmpeg. En Mac: brew install ffmpeg · En Ubuntu: sudo apt install ffmpeg"; exit 1; }
-	@command -v uv >/dev/null || { echo "Falta uv. Instálalo desde https://docs.astral.sh/uv/"; exit 1; }
+	@sh herramientas/comprobar.sh
 	cd backend && uv sync
 	cd frontend && npm ci && npm run build
 

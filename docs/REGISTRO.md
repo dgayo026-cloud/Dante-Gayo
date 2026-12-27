@@ -44,12 +44,14 @@ Decisiones, órdenes comprobadas, resultados y siguiente hito. Lo que no aparece
 
 ## Pruebas ejecutadas
 
-En Linux, CPU de 4 núcleos y 15 GB de memoria, sin tarjeta gráfica. En Mac no se ha ejecutado.
+En Linux, CPU de 4 núcleos y 15 GB de memoria, sin tarjeta gráfica. **En Mac no se ha ejecutado.** Sí se ha probado en Linux, desde una copia limpia, con las versiones que
+instala hoy Homebrew: FFmpeg 9.1 y Node 26. De ahí salieron estos arreglos: Python queda fijado en 3.13 (ONNX Runtime no tiene versión para 3.15), el HDR del iPhone se
+convierte también sin el filtro `zscale`, que el FFmpeg de Homebrew no trae, y `make instalar` avisa si el Mac es Intel o tiene un macOS anterior al 15.
 
 | Orden | Qué comprueba | Resultado |
 |---|---|---|
 | `cd backend && uv run ruff check .` | Estilo y errores estáticos | Sin avisos |
-| `cd backend && uv run pytest -q` | Backend | 790 pasan, 2 se omiten (las que piden los pesos descargados) en 301 s |
+| `cd backend && uv run pytest -q` | Backend | 796 pasan, 2 se omiten (las que piden los pesos descargados), en unos 5 minutos |
 | `cd frontend && npx tsc --noEmit -p . && npx oxlint` | Tipos y estilo | Sin avisos |
 | `cd frontend && npx vitest run` | Interfaz | 321 pasan |
 | `make e2e` | Recorrido completo en Chromium, 18 pasos | 18 de 18, en 92 s |

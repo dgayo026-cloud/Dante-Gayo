@@ -10,22 +10,50 @@ Todo ocurre en local: los vídeos no salen de tu ordenador, no hay cuenta ni rec
 
 ## Instalar
 
-Hace falta [FFmpeg](https://ffmpeg.org) 6 o posterior, [uv](https://docs.astral.sh/uv/) y [Node.js](https://nodejs.org) 22. En Mac:
+### En un Mac, desde cero
+
+Hace falta un Mac con chip de Apple (M1 o posterior) y macOS 15 o posterior: míralo en el menú de la manzana, **Acerca de este Mac**. Abre **Terminal** y pega estas órdenes de
+una en una, esperando a que cada una acabe.
+
+**1. Homebrew**, el programa que instala los demás. Pide la contraseña del Mac (al escribirla no se ve nada, es normal) y pulsar Intro:
+
+```sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+**2. Que el terminal lo encuentre**, ahora y las próximas veces:
+
+```sh
+(echo; echo 'eval "$(/opt/homebrew/bin/brew shellenv zsh)"') >> ~/.zprofile && eval "$(/opt/homebrew/bin/brew shellenv zsh)"
+```
+
+**3. Los tres programas que usa la aplicación:**
 
 ```sh
 brew install ffmpeg uv node
 ```
 
-Después, en la carpeta del proyecto:
+**4. Descargar el proyecto** en tu carpeta personal y entrar en él:
+
+```sh
+git clone https://github.com/dgayo026-cloud/Dante-Gayo.git ~/Dante-Gayo && cd ~/Dante-Gayo
+```
+
+**5. Instalarlo:**
 
 ```sh
 make instalar
 ```
 
+### En Linux
+
+Instala [FFmpeg](https://ffmpeg.org) 6 o posterior, [uv](https://docs.astral.sh/uv/) y [Node.js](https://nodejs.org) 22 o posterior, descarga el proyecto y ejecuta
+`make instalar` en su carpeta. De Python se encarga uv.
+
 ## Abrir
 
 ```sh
-make abrir
+cd ~/Dante-Gayo && make abrir
 ```
 
 Entra en <http://127.0.0.1:8765>. Para cerrar, `Ctrl C` en el terminal; al volver a abrir está todo como lo dejaste.

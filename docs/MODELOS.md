@@ -56,8 +56,9 @@ los correctos.
 ### Equipo
 
 `uv run entrelineas modelos estado` dice qué proveedores de cálculo **arrancan de verdad** en tu ordenador (se prueba cada uno con un
-modelo mínimo). Medido: solo CPU, en Linux. **CoreML (Mac) y CUDA (NVIDIA) están previstos pero sin probar**: si arrancan se usan los
-primeros.
+modelo mínimo). Medido: solo CPU, en Linux. **CoreML (Mac) y CUDA (NVIDIA) están sin probar en un equipo real.** Por eso, al cargar
+el modelo, la aplicación le da la misma imagen a la aceleradora y a la CPU, y solo usa la aceleradora si el resultado es el mismo y no tarda más. Cada análisis guarda con cuál se
+hizo.
 
 ## Bibliotecas y licencias
 

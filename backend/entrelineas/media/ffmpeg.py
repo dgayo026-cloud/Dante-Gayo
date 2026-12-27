@@ -60,6 +60,15 @@ def filters() -> frozenset[str]:
     return frozenset(parts[1] for line in out.splitlines() if len(parts := line.split()) >= 3)
 
 
+@lru_cache(maxsize=1)
+def hdr_filter() -> str | None:
+    """Con qué puede pasar HDR a color normal: `zscale`, que no viene en todos (el de Homebrew no lo trae), o `scale`, que sabe desde FFmpeg 8."""
+    if {"zscale", "tonemap"} <= filters():
+        return "zscale"
+    out = subprocess.run([tool("ffmpeg"), "-hide_banner", "-h", "filter=scale"], capture_output=True, text=True, check=False).stdout
+    return "scale" if re.search(r"^\s+out_transfer\s", out, re.M) else None
+
+
 def source(path: Path, *options: str) -> list[str]:
     """Argumentos de una entrada. `file:` evita que el nombre se interprete como opción o como otro protocolo."""
     return [*_GUARD, *options, "-i", f"file:{path}"]
