@@ -17,15 +17,18 @@ web: ## Compila la interfaz
 	cd frontend && npm run build
 
 abrir: ## Abre la aplicación en http://127.0.0.1:8765
+	@sh herramientas/comprobar.sh
 	$(PY) entrelineas serve
 
 desarrollo: ## API con procesos de análisis + interfaz con recarga en http://127.0.0.1:5173
 	@trap 'kill 0' INT TERM EXIT; (cd backend && uv run entrelineas serve) & (cd frontend && npx vite) & wait
 
 demo: ## Crea un partido sintético etiquetado para probar la aplicación
+	@sh herramientas/comprobar.sh
 	$(PY) entrelineas demo
 
 modelos: ## Descarga los pesos del detector (Apache-2.0, unos 55 MB)
+	@sh herramientas/comprobar.sh
 	$(PY) entrelineas modelos descargar
 
 prueba: ## Todas las pruebas de backend e interfaz

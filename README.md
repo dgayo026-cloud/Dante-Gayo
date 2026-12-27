@@ -13,7 +13,7 @@ Todo ocurre en local: los vídeos no salen de tu ordenador, no hay cuenta ni rec
 ### En un Mac, desde cero
 
 Hace falta un Mac con chip de Apple (M1 o posterior) y macOS 15 o posterior: míralo en el menú de la manzana, **Acerca de este Mac**. Abre **Terminal** y pega estas órdenes de
-una en una, esperando a que cada una acabe.
+una en una, esperando a que cada una acabe: ha acabado cuando vuelve a salir la línea que termina en `%`.
 
 **1. Homebrew**, el programa que instala los demás. Pide la contraseña del Mac (al escribirla no se ve nada, es normal) y pulsar Intro:
 
@@ -30,7 +30,7 @@ una en una, esperando a que cada una acabe.
 **3. Los tres programas que usa la aplicación:**
 
 ```sh
-brew install ffmpeg uv node
+HOMEBREW_NO_ASK=1 brew install ffmpeg uv node
 ```
 
 **4. Descargar el proyecto** en tu carpeta personal y entrar en él:

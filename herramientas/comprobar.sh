@@ -1,5 +1,5 @@
 #!/bin/sh
-# Antes de instalar: mira que esté lo que hace falta y, si no, dice qué hacer. Lo llama `make instalar`.
+# Antes de instalar: mira que esté lo que hace falta y, si no, dice qué hacer. Lo llaman `make instalar`, `abrir`, `demo` y `modelos`.
 falta() { printf '\n%s\n' "$1"; exit 1; }
 
 if [ "$(uname -s)" = "Darwin" ]; then
@@ -7,7 +7,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
     [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] || falta "Este Mac tiene procesador Intel. Una de las piezas del análisis (ONNX Runtime) ya no se publica para él, así que la instalación fallaría."
     version=$(sw_vers -productVersion)
     [ "${version%%.*}" -ge 15 ] || falta "Tienes macOS $version y hace falta macOS 15 o posterior. Actualízalo en Ajustes del Sistema › General › Actualización de software."
-    como="Escribe: brew install ffmpeg uv node
+    como="Escribe: HOMEBREW_NO_ASK=1 brew install ffmpeg uv node
 Si responde «command not found: brew», instala antes Homebrew: está explicado en README.md, apartado Instalar."
 else
     como="En Ubuntu: sudo apt install ffmpeg · uv: https://docs.astral.sh/uv/ · Node.js 22: https://nodejs.org"
