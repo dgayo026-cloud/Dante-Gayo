@@ -80,9 +80,29 @@ export default [
     async run(page) {
       await openMission(page)
       await skipTutorial(page)
-      await page.locator('.avanzar').dblclick()
+      // El doble clic avanza y salta la animación. El tercero y los siguientes llegan justo al acabar el turno.
+      const { x, y, width, height } = await page.locator('.avanzar').boundingBox()
+      await page.mouse.click(x + width / 2, y + height / 2, { clickCount: 5, delay: 5 })
       await page.locator('.avanzar:not(.saltando)').waitFor()
       assert.equal(await turn(page), 2)
+      await page.locator('.avanzar:not([aria-disabled])').waitFor()
+      for (const k of ['a', 'a', 'a', 'a']) await page.keyboard.press(k)
+      await page.locator('.avanzar:not(.saltando)').waitFor()
+      assert.equal(await turn(page), 3)
+    },
+  },
+  {
+    name: 'sin animaciones, un doble clic tampoco gasta dos turnos',
+    async run(page) {
+      await instant(page)
+      await openMission(page)
+      await skipTutorial(page)
+      await page.locator('.avanzar').dblclick()
+      await page.waitForTimeout(600)
+      assert.equal(await turn(page), 2)
+      await page.locator('.avanzar').click()
+      await page.waitForTimeout(100)
+      assert.equal(await turn(page), 3)
     },
   },
   {
@@ -154,7 +174,13 @@ export default [
       await train(page, 'Gaviota').tap()
       await station(page, 'mercado').tap()
       await page.locator('.tren.elegido', { hasText: 'Mercado' }).waitFor()
-      for (let i = 0; i < 7; i++) { await page.locator('.avanzar').tap(); await page.locator('.avanzar.saltando').tap(); await page.locator('.avanzar:not(.saltando)').waitFor() }
+      for (let i = 0; i < 7; i++) {
+        await page.locator('.avanzar').tap()
+        const at = await page.locator('.avanzar').boundingBox()
+        await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2) // salta la animación, o cae en el descanso si ya ha acabado
+        await page.locator('.avanzar:not(.saltando)').waitFor()
+        assert.equal(await turn(page), i + 2)
+      }
       const box = await page.locator('.avanzar').boundingBox(), risk = await page.locator('.riesgo-movil').boundingBox()
       assert.ok(box.y + box.height <= 740 && box.height >= 44, 'Avanzar turno tiene que verse entero')
       assert.ok(risk && risk.y > 0 && risk.y + risk.height <= box.y, 'El riesgo principal tiene que verse encima de avanzar')
