@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RadioDef, Speaker } from '../../engine/index.ts'
 import type { Session } from '../../game/session.ts'
 import { Icon } from '../icons.tsx'
@@ -40,9 +40,21 @@ export function RadioBox({ radio }: { radio: ReturnType<typeof useRadio> }) {
     <div aria-live="polite" className="radio-hueco">
       {m && <div className={`radio-caja ${m.who}`} key={m.id}>
         <Icon name="radio" size={20} />
-        <p><b>{SPEAKERS[m.who].name}</b> <small>{SPEAKERS[m.who].role}</small><br />{m.text}</p>
+        <Message who={m.who} text={m.text} />
         <button className="icono" onClick={() => radio.close(m.id)} aria-label={radio.more > 0 ? 'Siguiente mensaje' : 'Cerrar el mensaje'}><Icon name={radio.more > 0 ? 'saltar' : 'cerrar'} size={14} /></button>
       </div>}
+    </div>
+  )
+}
+
+/** En pantallas pequeñas el mensaje se pliega a dos líneas para no quitarle sitio al plano. */
+function Message({ who, text }: { who: Speaker; text: string }) {
+  const p = useRef<HTMLParagraphElement>(null), [long, setLong] = useState(false), [whole, setWhole] = useState(false)
+  useLayoutEffect(() => { const el = p.current!; setLong(el.scrollHeight > el.clientHeight + 2) }, [])
+  return (
+    <div className="radio-texto">
+      <p ref={p} className={whole ? 'entero' : undefined}><b>{SPEAKERS[who].name}</b> <small>{SPEAKERS[who].role}</small><br />{text}</p>
+      {long && !whole && <button className="enlace" onClick={() => setWhole(true)}>Ver más</button>}
     </div>
   )
 }

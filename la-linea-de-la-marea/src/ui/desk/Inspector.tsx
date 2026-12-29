@@ -297,7 +297,7 @@ function Mission({ session, state: s, onSelect, onOrder }: InspectorProps) {
   const fields = b.gates.length + b.pumps.length + b.feeders.length
   return (
     <section className="ficha">
-      <header className="ficha-cabeza"><Icon name="objetivo" size={20} /><div><h2>{b.scenario.name}</h2><p>{b.scenario.tagline}</p></div></header>
+      <header className="ficha-cabeza"><Icon name="objetivo" size={20} /><div><h2>{b.scenario.name}</h2>{s.turn === 0 && <p>{b.scenario.tagline}</p>}</div></header>
       <ul className="objetivos">
         <li><Icon name="objetivo" size={14} />Pon a salvo a {b.scenario.objective} personas antes de que acabe el turno {b.scenario.turns}.</li>
         {b.scenario.secondary.map(o => { const st = secondaryStatus(b, s, o); return <li key={o.id} className={st}><Icon name={st === 'cumplido' ? 'hecho' : st === 'perdido' ? 'cerrar' : 'mas'} size={14} />{o.text}<small>{st === 'cumplido' ? 'cumplido' : st === 'perdido' ? 'ya no es posible' : 'extra'}</small></li> })}

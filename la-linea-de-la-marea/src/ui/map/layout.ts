@@ -35,6 +35,11 @@ export function buildLayout(b: Board): MapLayout {
         for (const o of b.stations) if (o.id !== st.id) { const g = Math.hypot(o.x - p.x, o.y - p.y); if (g < 46) c += (46 - g) * 0.8 }
       }
       if (st.x + dx - half < -40 || st.x + dx + half > PLAN.width + 40) c += 40
+      // Dos estaciones una encima de otra no ponen los nombres enfrentados: en el móvil se tocarían.
+      for (const o of b.stations) {
+        const gap = o.y - st.y, facing = k === 's' && gap > 0 ? 'n' : k === 'n' && gap < 0 ? 's' : null
+        if (facing && side.get(o.id) === facing && Math.abs(gap) < 170 && Math.abs(o.x - st.x) < 90) c += 14
+      }
       if (c < cost) { cost = c; best = k }
     })
     side.set(st.id, best)
@@ -50,6 +55,32 @@ export function buildLayout(b: Board): MapLayout {
   }
   // Sitio de los trenes parados, con su nombre a la derecha: el rótulo de una zona no debe quedar debajo.
   const parked = b.stations.flatMap(st => [0, 45, 90].map(dx => ({ x: st.x + dx, y: st.y + park.get(st.id)! * (st.refuge ? 46 : 34) })))
+  const gate = new Map<Id, Point>(), gateAngle = new Map<Id, number>()
+  for (const g of b.gates) {
+    const t = g.track ? b.track.get(g.track) : undefined
+    if (t) {
+      // En el centro del tramo, salvo que su rótulo caiga encima de los trenes parados al lado.
+      const room = (at: number) => { const p = pointOn(b, t, at); return Math.min(30, ...parked.map(o => Math.hypot((o.x - p.x) * 0.6, o.y - p.y - 14))) }
+      const spot = [0.5, 0.43, 0.57, 0.36, 0.64].reduce((best, at) => (room(at) > room(best) + 2 ? at : best))
+      gate.set(g.id, pointOn(b, t, spot))
+      const p = pointOn(b, t, spot - 0.04), q = pointOn(b, t, spot + 0.04)
+      gateAngle.set(g.id, Math.atan2(q.y - p.y, q.x - p.x))
+      continue
+    }
+    // Compuerta sin vía: entre las dos estaciones más próximas de las zonas que separa.
+    const link = b.links.find(l => l.id === g.link)
+    let best: Point = { x: 100, y: 100 }, d = Infinity, angle = 0
+    for (const p of b.stations) for (const q of b.stations) {
+      if (!link || p.zone !== link.a || q.zone !== link.b) continue
+      const dist = Math.hypot(p.x - q.x, p.y - q.y)
+      if (dist < d) { d = dist; best = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }; angle = Math.atan2(q.y - p.y, q.x - p.x) }
+    }
+    if (nearLine(best) < 26) best = { x: best.x - Math.sin(angle) * 44, y: best.y + Math.cos(angle) * 44 }
+    gate.set(g.id, best)
+    gateAngle.set(g.id, angle)
+  }
+  for (const p of gate.values()) taken.push({ x: p.x, y: p.y + 22 }, p)
+
   const zone = new Map<Id, Point>()
   for (const z of b.zones) {
     const own = b.stations.filter(s => s.zone === z.id), ownLines = lines.filter(l => l.t.zone === z.id)
@@ -70,28 +101,6 @@ export function buildLayout(b: Board): MapLayout {
     }
     zone.set(z.id, best)
     taken.push(best, { x: best.x - 60, y: best.y }, { x: best.x + 60, y: best.y })
-  }
-
-  const gate = new Map<Id, Point>(), gateAngle = new Map<Id, number>()
-  for (const g of b.gates) {
-    const t = g.track ? b.track.get(g.track) : undefined
-    if (t) {
-      gate.set(g.id, pointOn(b, t, 0.5))
-      const p = pointOn(b, t, 0.46), q = pointOn(b, t, 0.54)
-      gateAngle.set(g.id, Math.atan2(q.y - p.y, q.x - p.x))
-      continue
-    }
-    // Compuerta sin vía: entre las dos estaciones más próximas de las zonas que separa.
-    const link = b.links.find(l => l.id === g.link)
-    let best: Point = { x: 100, y: 100 }, d = Infinity, angle = 0
-    for (const p of b.stations) for (const q of b.stations) {
-      if (!link || p.zone !== link.a || q.zone !== link.b) continue
-      const dist = Math.hypot(p.x - q.x, p.y - q.y)
-      if (dist < d) { d = dist; best = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }; angle = Math.atan2(q.y - p.y, q.x - p.x) }
-    }
-    if (nearLine(best) < 26) best = { x: best.x - Math.sin(angle) * 44, y: best.y + Math.cos(angle) * 44 }
-    gate.set(g.id, best)
-    gateAngle.set(g.id, angle)
   }
 
   const xs = [...taken, ...lines.flatMap(l => l.line)]

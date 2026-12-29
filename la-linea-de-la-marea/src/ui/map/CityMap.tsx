@@ -44,6 +44,27 @@ export interface CityMapProps {
 const at = (x: number, y: number, extra?: Record<string, string | number>) => ({ '--x': x, '--y': y, ...extra }) as CSSProperties
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
+/** Pasa a la izquierda el nombre de los trenes que, a la derecha, taparía el de una estación u otro tren. */
+function dodge(marks: HTMLElement) {
+  const trains = [...marks.querySelectorAll<HTMLElement>('[data-tren]')]
+  for (const el of trains) el.classList.remove('a-la-izquierda')
+  const taken = [...marks.querySelectorAll('.estacion .rotulo, .estacion .nodo, .rotulo-puerta')].map(x => x.getBoundingClientRect())
+  const text = (el: HTMLElement) => { const p = el.children[0]!.getBoundingClientRect(), q = el.children[1]!.getBoundingClientRect(), a = p.width ? p : q; return new DOMRect(Math.min(a.left, q.left), a.top, Math.max(a.right, q.right) - Math.min(a.left, q.left), a.height) }
+  const edge = marks.getBoundingClientRect(), outside = (r: DOMRect) => (Math.max(0, r.right - edge.right) + Math.max(0, edge.left - r.left)) * r.height
+  const covered = (r: DOMRect) => taken.reduce((n, o) => n + Math.max(0, Math.min(r.right, o.right) - Math.max(r.left, o.left)) * Math.max(0, Math.min(r.bottom, o.bottom) - Math.max(r.top, o.top)), outside(r))
+  for (const el of trains) {
+    let box = text(el)
+    const right = covered(box)
+    if (right > 20) {
+      el.classList.add('a-la-izquierda')
+      const other = text(el)
+      if (covered(other) < right) box = other; else el.classList.remove('a-la-izquierda')
+    }
+    taken.push(box)
+  }
+}
+
+
 export function CityMap(props: CityMapProps) {
   const { board: b, state: s, forecast: f = null, playback = null, selection = null, dispatching = null, etas = {}, highlight = null, onSelect, backdrop } = props
   const layout = layoutOf(b)
@@ -60,6 +81,7 @@ export function CityMap(props: CityMapProps) {
   const apply = useCallback(() => {
     const v = view.current, m = marks.current
     if (m) { m.style.setProperty('--s', String(v.scale)); m.style.setProperty('--tx', String(v.x)); m.style.setProperty('--ty', String(v.y)); m.classList.toggle('lejos', v.scale < 0.62) }
+    box.current?.toggleAttribute('data-movido', touched.current)
     dirty.current = true
   }, [])
 
@@ -116,6 +138,7 @@ export function CityMap(props: CityMapProps) {
       const ambient = !p.still && (p.rain || (p.routes ?? []).some(r => r.strong))
       if (!dirty.current && !playing && !(ambient && now - last > 45)) return
       if (document.hidden) return
+      const settled = dirty.current && !playing
       dirty.current = false
       last = now
       paint(ctx, b, terrainOf(b), p, view.current, cache, now)
@@ -124,6 +147,7 @@ export function CityMap(props: CityMapProps) {
         const sp = sprites.get(el.dataset.tren!)
         if (sp) { el.style.setProperty('--x', String(sp.x)); el.style.setProperty('--y', String(sp.y)) }
       }
+      if (settled && marks.current) dodge(marks.current)
     }
     raf = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(raf)
@@ -303,7 +327,7 @@ export function CityMap(props: CityMapProps) {
       </div>
       {!backdrop && (
         <div className="mapa-controles">
-          <button className="icono" onClick={() => zoom(1.25)} aria-label="Acercar el plano" title="Acercar (+)"><Icon name="mas" /></button>
+          <button className="icono" onClick={() => zoom(view.current.width < 560 && !touched.current ? 1.7 : 1.25)} aria-label="Acercar el plano" title="Acercar (+)"><Icon name="mas" /></button>
           <button className="icono" onClick={() => zoom(0.8)} aria-label="Alejar el plano" title="Alejar (−)"><Icon name="menos" /></button>
           <button className="icono" onClick={fit} aria-label="Encuadrar toda la red" title="Encuadrar (0)"><Icon name="encuadrar" /></button>
         </div>

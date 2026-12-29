@@ -84,9 +84,11 @@ export async function giveOrders(page, scenario, orders) {
       for (const [i, l] of o.legs.entries()) await detail.locator('.tramos select').nth(i).selectOption(l.mode)
       continue
     }
+    const tab = page.getByRole('tab', { name: 'Detalle' })
+    if (await tab.isVisible()) await tab.click()
     if (o.type === 'fin') { await page.getByRole('button', { name: 'Cerrar servicio' }).click(); continue }
     if (o.type === 'compuerta') await page.locator('.marcas').getByRole('button', { name: name('gates', o.gate) }).click()
-    else await page.keyboard.press('Escape').then(async () => { if (await detail.locator('.ficha .icono').count()) await detail.locator('.ficha .icono').first().click() })
+    else if (await detail.getByRole('button', { name: 'Cerrar la ficha' }).count()) await detail.getByRole('button', { name: 'Cerrar la ficha' }).click()
     if (o.type === 'compuerta') await detail.getByRole('button', { name: o.action === 'cerrar' ? 'Cerrar la compuerta' : 'Volver a abrir' }).click()
     else await detail.locator('.orden-campo', { hasText: o.type === 'bomba' ? name('pumps', o.pump) : name('feeders', o.feeder) }).getByRole('button').click()
   }

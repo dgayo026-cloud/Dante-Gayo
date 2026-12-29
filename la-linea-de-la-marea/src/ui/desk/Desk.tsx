@@ -36,6 +36,7 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
   const [selection, setSelection] = useState<Selection | null>(null)
   const [adding, setAdding] = useState(false)
   const [tab, setTab] = useState<Tab>('prevision')
+  const [legend, setLegend] = useState(false)
   const [toast, setToast] = useState<{ text: string; id: number } | null>(null)
   const say = useCallback((text: string) => setToast({ text, id: Date.now() }), [])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t) }, [toast])
@@ -158,7 +159,7 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
             {planning && picked && !routes.some(r => r.train === picked) && !adding && s.trains[picked]!.place.kind === 'station' && <p className="indicacion"><Icon name="bandera" size={14} />Elige el destino de {b.train.get(picked)!.name}</p>}
             {adding && <p className="indicacion"><Icon name="mas" size={14} />Elige la siguiente parada</p>}
           </div>
-          <Leyenda />
+          <Leyenda open={legend} onToggle={() => setLegend(!legend)} />
         </CityMap>
       </main>
       <div className="comunicados">
@@ -171,6 +172,7 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
           {(['detalle', 'prevision', 'parte'] as Tab[]).map(k => (
             <button key={k} role="tab" id={`tab-${k}`} aria-selected={tab === k} aria-controls={`panel-${k}`} className={k} onClick={() => setTab(k)}>{k === 'detalle' ? 'Detalle' : k === 'prevision' ? 'Previsión' : 'Parte'}</button>
           ))}
+          <button className="icono solo-movil" aria-expanded={legend} aria-label="Leyenda" title="Leyenda" onClick={() => setLegend(!legend)}><Icon name="ayuda" /></button>
         </div>
         <div className="panel detalle" id="panel-detalle" role="tabpanel" aria-labelledby="tab-detalle">
           <Inspector session={session} state={s} selection={selection} onSelect={x => { setSelection(x); if (x) setTab('detalle') }} onOrder={order} onDispatch={dispatch} adding={adding} onAdding={setAdding} />
@@ -298,11 +300,10 @@ function LogPanel({ session, upTo, radio, onSelect }: { session: Session; upTo: 
   )
 }
 
-function Leyenda() {
-  const [open, setOpen] = useState(false)
+function Leyenda({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
     <div className={cx('leyenda', open && 'abierta')}>
-      <button className="boton suave" aria-expanded={open} aria-label="Leyenda" onClick={() => setOpen(!open)}><Icon name="ayuda" /><span className="solo-escritorio">Leyenda</span></button>
+      <button className="boton suave" aria-expanded={open} aria-label="Leyenda" onClick={onToggle}><Icon name="ayuda" /><span className="solo-escritorio">Leyenda</span></button>
       {open && (
         <ul>
           <li><i className="l costa" />Línea de la marea ahora</li>

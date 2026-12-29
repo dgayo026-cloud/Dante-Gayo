@@ -29,7 +29,8 @@ function cross(p: Point, q: Point, r: Point, s: Point): boolean {
 export function distanceToSegment(p: Point, a: Point, b: Point): number {
   const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy
   const t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0
-  return Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t)
+  const u = p.x - a.x - dx * t, v = p.y - a.y - dy * t
+  return Math.sqrt(u * u + v * v) // Math.hypot es varias veces más lento y esto se llama por cada punto del plano
 }
 
 export type PlanProblem =

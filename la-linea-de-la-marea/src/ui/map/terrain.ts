@@ -49,7 +49,7 @@ export function buildTerrain(b: Board): Terrain {
   const features: Feature[] = []
   for (const st of b.stations) {
     const jitter = (hashSeed(st.id + b.scenario.id) % 100) / 100
-    features.push({ zone: zoneIds.indexOf(st.zone), cota: st.cota, r: 66 + jitter * 26, dist: (x, y) => Math.hypot(x - st.x, y - st.y) })
+    features.push({ zone: zoneIds.indexOf(st.zone), cota: st.cota, r: 66 + jitter * 26, dist: (x, y) => Math.sqrt((x - st.x) ** 2 + (y - st.y) ** 2) })
   }
   for (const t of b.tracks) {
     if (t.kind === 'puente' || t.kind === 'tunel') continue

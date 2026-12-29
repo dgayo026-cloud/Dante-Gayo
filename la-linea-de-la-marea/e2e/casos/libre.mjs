@@ -148,9 +148,12 @@ export default [
     },
   },
   {
-    name: 'en un móvil de 360 no desborda y se empieza sin desplazarse',
+    name: 'en un móvil de 360 con letra grande no desborda y se empieza sin desplazarse',
     options: { viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true },
     async run(page) {
+      await page.getByRole('button', { name: 'Ajustes' }).click()
+      await page.getByLabel('Letra más grande').check()
+      await page.keyboard.press('Escape')
       await openFree(page)
       await openCode(page, 'MAREA1-G-D-reto.2027-01-06')
       await noOverflow(page)
