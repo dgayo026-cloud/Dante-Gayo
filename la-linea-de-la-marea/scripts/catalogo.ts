@@ -7,6 +7,7 @@ import { parseFile } from '../src/persistence/format.ts'
 import { CAMPAIGN, PUZZLES } from '../src/scenarios/campaign.ts'
 import { checkScenario } from '../src/scenarios/validate.ts'
 import { issueText } from '../src/text/es.ts'
+import { cruces, esperas, ordenes } from '../tests/cruces.ts'
 
 const FILE = new URL('../tests/huellas.json', import.meta.url), EXAMPLES = new URL('../ejemplos/', import.meta.url)
 const fixing = process.argv.includes('fijar')
@@ -46,6 +47,20 @@ for (const { scenario, games } of [...CAMPAIGN, ...PUZZLES]) {
   run(scenario.id, scenario, 'ganadora', games.win, true)
   run(scenario.id, scenario, 'perdedora', games.loss, false)
   if (games.other) run(scenario.id, scenario, 'otra-victoria', games.other, true)
+}
+console.log(`  ${cruces.name} (comprobación de vías y andenes)`)
+{
+  const b = compile(cruces)
+  let s = initialState(b), wrong = false
+  for (const orders of ordenes) {
+    const r = resolveTurn(b, s, orders)
+    if (!r.ok) { bad(`en el turno ${s.turn + 1}, ${issueText(b, r.issues[0]!)}`); wrong = true; break }
+    s = r.state
+    const list = (rows: readonly unknown[][]) => rows.map(x => x.slice(1).join(' ')).sort().join(', ') || 'nadie'
+    const got = list(r.events.filter(e => e.type === 'espera').map(e => [s.turn, e.train, e.reason, e.other])), want = list(esperas.filter(x => x[0] === s.turn))
+    if (got !== want) { bad(`turno ${s.turn}: debía esperar ${want} y espera ${got}`); wrong = true; break }
+  }
+  if (!wrong) run(cruces.id, cruces, 'tres-trenes', { orders: ordenes, people: 80 }, true)
 }
 if (existsSync(EXAMPLES)) for (const f of readdirSync(EXAMPLES).filter(x => x.endsWith('.json'))) {
   console.log(`  ejemplos/${f}`)
