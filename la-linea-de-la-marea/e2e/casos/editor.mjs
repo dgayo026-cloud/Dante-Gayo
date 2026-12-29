@@ -130,6 +130,26 @@ export default [
     },
   },
   {
+    name: 'con ocho trenes las fichas no se pisan y la elegida queda a la vista',
+    async run(page) {
+      await duplicate(page)
+      const { data } = await exported(page), s = data.scenario
+      for (const st of s.stations) st.berths = 5
+      s.trains = Array.from({ length: 8 }, (_, i) => ({ ...s.trains[0], id: `t${i + 1}`, name: `Tren ${i + 1}`, cls: 'ligero', at: i < 4 ? 'mercado' : 'inter', priority: i + 1 }))
+      s.secondary = []; s.radio = []; s.tutorial = []
+      await page.locator('.banda input[type=file]').setInputFiles({ name: 'ocho.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) })
+      await page.getByRole('button', { name: 'Abrir en el editor' }).click()
+      await page.getByRole('button', { name: 'Probar escenario' }).click()
+      await page.locator('.mesa').waitFor()
+      const cards = await page.locator('.tren').evaluateAll(list => list.map(x => { const r = x.getBoundingClientRect(); return { left: r.left, right: r.right, spill: x.scrollWidth - x.clientWidth } }))
+      assert.equal(cards.length, 8)
+      for (const [i, c] of cards.entries()) { assert.ok(c.spill <= 1, `la ficha ${i + 1} no desborda`); if (i) assert.ok(c.left >= cards[i - 1].right, `la ficha ${i + 1} no pisa a la anterior`) }
+      await page.keyboard.press('8')
+      const [strip, last] = await Promise.all([page.locator('.trenes').boundingBox(), page.locator('.tren.elegido').boundingBox()])
+      assert.ok(last.x >= strip.x - 1 && last.x + last.width <= strip.x + strip.width + 1, 'la ficha elegida queda a la vista')
+    },
+  },
+  {
     name: 'deshacer, rehacer y borrar con lo que cuelga',
     async run(page) {
       await duplicate(page)

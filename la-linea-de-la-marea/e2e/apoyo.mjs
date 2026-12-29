@@ -9,8 +9,9 @@ export async function instant(page) {
   await page.keyboard.press('Escape')
 }
 /** De la portada a la mesa de una misión de campaña. */
-export async function openMission(page, name = /^Salinas/, { hard = false } = {}) {
+export async function openMission(page, name = /^Salinas/, { hard = false, puzzle = false } = {}) {
   await page.getByRole('button', { name: /^Campaña/ }).click()
+  if (puzzle) await page.locator('.recorrido').getByRole('button', { name: 'Retos', exact: true }).click()
   await page.locator('.recorrido').getByRole('button', { name }).click()
   if (hard) await page.getByText('Temporal', { exact: true }).click()
   await page.getByRole('button', { name: /^(Empezar|Empezar de nuevo)$/ }).click()
