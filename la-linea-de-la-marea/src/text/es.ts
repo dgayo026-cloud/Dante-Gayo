@@ -161,7 +161,7 @@ export function orderText(b: Board, o: Order): string {
     case 'ruta': {
       const last = o.legs.at(-1)
       if (!last) return o.here === 'pasa' ? `${trainName(b, o.train)} espera sin recoger` : o.here === 'deja' ? `${trainName(b, o.train)} deja a la gente en el andén` : `${trainName(b, o.train)} se queda y recoge`
-      return `${trainName(b, o.train)} → ${stationName(b, last.to)}`
+      return `${trainName(b, o.train)} va a ${stationName(b, last.to)}`
     }
     case 'compuerta': return `${o.action === 'cerrar' ? 'Cerrar' : 'Abrir'} ${name(b.gate, o.gate)}`
     case 'bomba': return `Arrancar ${name(b.pump, o.pump)}`

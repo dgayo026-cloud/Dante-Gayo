@@ -12,6 +12,7 @@ import { Button, cx, Meter } from '../common.tsx'
 import { Icon } from '../icons.tsx'
 import { CityMap, type Selection } from '../map/CityMap.tsx'
 import { focusOf, worthTelling } from '../reading.ts'
+import { KeyMoments } from '../replay/KeyMoments.tsx'
 import { useApp } from './context.ts'
 import { downloadFile } from './files.ts'
 import { Signals } from './Signals.tsx'
@@ -29,6 +30,7 @@ export function Result({ finished }: { finished: Finished }) {
   const left = all.total - all.sheltered
   const puzzles = session.mode === 'reto', series = puzzles ? PUZZLES.map(x => x.scenario) : session.mode === 'campana' ? MISSIONS : []
   const at = series.findIndex(x => x.id === session.source.id), next = win && at >= 0 ? series[at + 1] : undefined
+  const file = useMemo(() => makeReplay(session, `${sc.name}, ${safe} a salvo`), [session, sc, safe])
   const again = () => app.play(new Session({ scenario: session.source, mode: session.mode, difficulty: session.difficulty }))
   const turns = useMemo(() => {
     const m = new Map<number, GameEvent[]>()
@@ -54,8 +56,8 @@ export function Result({ finished }: { finished: Finished }) {
           {next && <Button kind="principal" icon="flecha" onClick={() => app.go({ at: 'campana', mission: next.id, puzzles })}>Siguiente: {next.name}</Button>}
           {draft !== undefined && <Button kind="principal" icon="atras" onClick={() => app.go({ at: 'editor', draft })}>Volver al editor</Button>}
           <Button kind={next || draft !== undefined ? 'normal' : 'principal'} icon="deshacer" onClick={again}>Repetir con la misma semilla</Button>
-          <Button icon="rama" onClick={() => app.watch(makeReplay(session, sc.name))}>Probar otra decisión</Button>
-          <Button kind="suave" icon="exportar" onClick={() => downloadFile(`${sc.name}-${safe}-a-salvo`, makeReplay(session, `${sc.name}, ${safe} a salvo`))}>Exportar repetición</Button>
+          <Button icon="rama" onClick={() => app.watch(file)}>Probar otra decisión</Button>
+          <Button kind="suave" icon="exportar" onClick={() => downloadFile(`${sc.name}-${safe}-a-salvo`, file)}>Exportar repetición</Button>
           <Button kind="suave" onClick={() => app.go(session.mode === 'libre' ? { at: 'libre' } : at >= 0 ? { at: 'campana', mission: session.source.id, puzzles } : { at: 'portada' })}>Salir</Button>
         </div>
 
@@ -66,6 +68,8 @@ export function Result({ finished }: { finished: Finished }) {
           {alternative ? <><p>{alternativeText(b, alternative)}</p><p className="menor">{alternativeNote(alternative)}</p></>
             : <p className="menor">Cambiando una sola {b.gates.length || b.pumps.length || b.feeders.length ? 'parada u orden de campo' : 'parada'} no se salva a nadie más. Para mejorar hace falta otro plan de rutas.</p>}
         </section>
+
+        <KeyMoments file={file} onOpen={turn => app.watch(file, turn)} />
 
         <section>
           <h2>Dónde está cada persona</h2>

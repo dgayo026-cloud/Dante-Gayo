@@ -234,4 +234,24 @@ export default [
       await page.screenshot({ path: `${shots}repeticiones-final-movil.png` })
     },
   },
+  {
+    name: 'momentos decisivos en el resultado, y volver de una rama al mismo turno',
+    async run(page) {
+      await finishSalinas(page)
+      const moments = page.locator('.momentos')
+      assert.match(await moments.locator('h2').innerText(), /decisivo/i)
+      await moments.getByRole('button', { name: /Reproducir|Ver cómo quedó/ }).click()
+      const jump = moments.getByRole('button', { name: /^Abrir la repetición en el turno/ })
+      const turn = (await jump.innerText()).match(/\d+/)[0]
+      await jump.click()
+      assert.equal(await at(page), turn)
+      await page.keyboard.press('ArrowLeft')
+      await page.getByRole('button', { name: /^Probar otra decisión/ }).click()
+      await dialog(page).getByRole('button', { name: /^(Empezar|Probar|Jugar)/ }).click()
+      await page.locator('.mesa').waitFor()
+      assert.match(await page.locator('.reloj').innerText(), /Práctica/)
+      await page.goBack()
+      assert.equal(await at(page), String(turn - 1))
+    },
+  },
 ]

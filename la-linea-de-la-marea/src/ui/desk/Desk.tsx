@@ -141,7 +141,7 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
     <div className="mesa">
       <header className="banda">
         <button className="icono" onClick={onMenu} aria-label="Menú" title="Menú (Esc)"><Icon name="menu" size={20} /></button>
-        <div className="reloj"><b>{clockAt(sc.clock, s.turn)}</b><span>{sc.name}</span></div>
+        <div className="reloj"><b>{clockAt(sc.clock, s.turn)}</b><span>{sc.name}{session.mode === 'practica' ? ' · Práctica' : ''}</span></div>
         <TurnTrack session={session} turn={s.turn} />
         <div className="meta" title={`${saved} a salvo, ${aboard} a bordo`}>
           <span><b className={cx('cifra', saved >= sc.objective && 'cumplido')}>{saved}</b> de {sc.objective} a salvo</span>

@@ -40,6 +40,14 @@ const P: Record<string, ReactNode> = {
   ayuda: <><circle cx="10" cy="10" r="7.5" /><path d="M7.8 8a2.3 2.3 0 1 1 3.3 2c-.8.4-1.1.900-1.1 1.7M10 14v.300" /></>,
   rama: <><circle cx="5" cy="4.5" r="2" /><circle cx="5" cy="15.5" r="2" /><circle cx="15" cy="7" r="2" /><path d="M5 6.5v7M5 12c6 0 8-1 10-3" /></>,
   flecha: <path d="M4 10h12M11 5l5 5-5 5" />,
+  dado: <><rect x="3" y="3" width="14" height="14" rx="2.5" /><path d="M7 7v.01M13 7v.01M10 10v.01M7 13v.01M13 13v.01" strokeWidth="2.6" /></>,
+  principio: <path d="M17 4l-6 6 6 6zM10 4l-6 6 6 6zM2.5 4v12" />,
+  final: <path d="M3 4l6 6-6 6zM10 4l6 6-6 6zM17.5 4v12" />,
+  mover: <path d="M5 2.5 15.5 11l-4.6.7 2.6 4.8-2.4 1.2-2.5-4.9L5 16z" />,
+  estacion: <><circle cx="8.5" cy="11.5" r="5" /><path d="M15.5 1.8v6M12.5 4.8h6" /></>,
+  via: <><circle cx="4" cy="15.5" r="2.3" /><circle cx="16" cy="4.5" r="2.3" /><path d="M5.8 13.8 14.2 6.2" /></>,
+  rejilla: <path d="M3 3h14v14H3zM3 7.7h14M3 12.3h14M7.7 3v14M12.3 3v14" />,
+  rehacer: <path d="M16 8H8a4.5 4.5 0 0 0 0 9h4M16 8l-4-4M16 8l-4 4" />,
 }
 export type IconName = keyof typeof P
 const FILLED = new Set(['prioritario', 'rayo', 'jugar'])

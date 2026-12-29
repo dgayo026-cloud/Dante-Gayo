@@ -1,0 +1,82 @@
+/* Repeticiones: reproductor, archivo, importación y momentos del resultado. */
+.rombo { display: inline-block; width: 8px; height: 8px; background: var(--coral); rotate: 45deg; }
+.rep-aviso { border-color: var(--ambar); background: #2a2310; color: #f6dfae; }
+
+/* ── Reproductor ───────────────────────────────────────── */
+.repeticion { display: grid; height: 100dvh; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) 336px; grid-template-areas: 'cabeza cabeza' 'plano lado' 'mandos mandos'; background: var(--mar); overflow: hidden; }
+.rep-cabeza { grid-area: cabeza; display: flex; align-items: center; gap: 12px; padding: 7px 12px 7px 6px; background: var(--noche); border-bottom: 1px solid var(--linea-suave); }
+.rep-cabeza > div { min-width: 0; } .rep-cabeza h1 { font-size: 1.5em; } .rep-cabeza h1, .rep-cabeza p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.rep-lado { grid-area: lado; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; background: var(--panel); border-left: 1px solid var(--linea-suave); }
+.rep-recuento { display: grid; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--linea-suave); }
+.rep-reparto { display: flex; gap: 2px; height: 11px; } .rep-reparto i { min-width: 3px; transition: flex-grow .3s; }
+.rep-recuento dl { margin: 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; }
+.rep-recuento dt { display: flex; align-items: center; gap: 4px; font-size: .82em; color: var(--tenue); white-space: nowrap; } .rep-recuento dt i { width: 9px; height: 9px; flex: none; }
+.rep-recuento dd { margin: 0; font-size: 1.45em; font-weight: 700; line-height: 1.2; color: var(--calido); }
+.rep-recuento .salvo { background: var(--verde); } .rep-recuento .bordo { background: var(--calido); } .rep-recuento .anden { border: 1.5px solid var(--tenue); }
+.rep-recuento .aisladas { background: repeating-linear-gradient(-45deg, var(--coral) 0 3px, #6b2a26 3px 6px); }
+.rep-turno { align-content: start; overflow: auto; padding: 12px 14px 18px; scrollbar-width: thin; scrollbar-color: var(--linea) transparent; }
+.rep-turno > header { display: flex; justify-content: space-between; align-items: baseline; } .rep-turno h2 small { font: .6em var(--letra); }
+.rep-turno h3 { justify-content: flex-start; } .rep-turno .aclaracion .rombo { margin: 0 3px; }
+.rep-ordenes li { padding: 3px 8px; border-left: 3px solid var(--calido); } .rep-ordenes .nada { border: 0; }
+.rep-final { padding: 10px 12px; border: 1px solid var(--verde); border-radius: var(--r); background: var(--verde-oscuro); } .rep-final h3 { align-items: center; gap: 7px; } .rep-final p { margin-top: 3px; }
+.rep-final.mal { border-color: var(--coral); background: var(--coral-fondo); }
+
+.rep-mandos { grid-area: mandos; display: flex; align-items: center; gap: 16px; padding: 9px 12px; background: var(--noche); border-top: 1px solid var(--linea-suave); }
+.rep-botones { display: flex; align-items: center; gap: 2px; } .rep-botones .icono { min-width: 42px; min-height: 44px; } .rep-botones .icono:disabled { color: #4d6a74; }
+.rep-botones .rep-jugar { min-width: 56px; background: var(--verde); color: #04231f; } .rep-botones .rep-jugar:hover { background: #7ce2ca; color: #04231f; border-color: transparent; }
+.rep-barra { position: relative; flex: 1; min-width: 0; height: 44px; container-type: inline-size; }
+.rep-barra ol { display: flex; gap: 3px; height: 100%; }
+.rep-barra li { position: relative; flex: 1; min-width: 0; padding: 4px 0 0 4px; border-top: 4px solid var(--linea); color: var(--tenue); font: .84em var(--mono); }
+.rep-barra .hecho { border-color: var(--verde); } .rep-barra .actual { border-color: var(--calido); background: var(--panel-2); color: var(--calido); font-weight: 700; }
+.rep-barra .rombo { position: absolute; left: 5px; bottom: 5px; }
+.rep-barra.apretada ol { gap: 1px; } .apretada li { padding: 4px 0 0; display: flex; justify-content: center; } .apretada .rombo { left: calc(50% - 2.5px); width: 5px; height: 5px; }
+/* El tirador mide lo mismo que una casilla: así cada pulsación cae en el turno que se ve debajo. */
+.rep-barra input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; appearance: none; touch-action: pan-y; }
+.rep-barra input::-webkit-slider-thumb { appearance: none; width: calc(100cqw / var(--n)); height: 44px; } .rep-barra input::-moz-range-thumb { border: 0; width: calc(100cqw / var(--n)); height: 44px; }
+.rep-barra:has(:focus-visible) { outline: 3px solid var(--calido); outline-offset: 3px; border-radius: var(--r); }
+.rep-velocidad { flex-wrap: nowrap; } .rep-velocidad label { min-width: 42px; padding: 8px 6px; text-align: center; }
+.rep-rama { min-height: 44px; line-height: 1.2; } .rep-rama small { display: block; }
+
+.rep-ficha { position: absolute; left: 10px; z-index: 8; gap: 7px; width: min(310px, calc(100% - 66px)); padding: 10px 6px 11px 12px; background: #0a1d26f5; border: 1px solid var(--linea); border-radius: 4px; font-size: .92em; cursor: auto; }
+.rep-ficha.arriba { top: 10px; } .rep-ficha.abajo { bottom: 10px; } .rep-ficha > :not(header) { margin-right: 8px; } .rep-ficha h2 { font-size: 1.4em; }
+
+/* ── Archivo ───────────────────────────────────────────── */
+.archivo { position: relative; min-height: 100dvh; background: var(--mar); } .archivo > .mapa { position: fixed; --libre-izquierda: 790; }
+.archivo-hoja { position: relative; z-index: 2; display: grid; gap: 22px; align-content: start; width: min(790px, 100%); min-height: 100dvh; padding: 20px 24px 40px; background: var(--noche); border-right: 1px solid var(--linea-suave); }
+.archivo h1 { font-size: 2.6em; margin-top: -10px; } .archivo h1:focus { outline: none; }
+.archivo section { display: grid; gap: 9px; }
+.archivo .archivo-importar { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 18px; padding: 14px 16px; border: 2px dashed var(--linea); border-radius: 4px; }
+.archivo.soltando .archivo-importar { border-color: var(--verde); background: var(--verde-oscuro); } .archivo.soltando .archivo-importar .menor { color: var(--calido); }
+.archivo-importar .boton { min-height: 44px; cursor: pointer; } .archivo-importar .boton:has(:focus-visible) { outline: 3px solid var(--calido); outline-offset: 2px; }
+.archivo-vacio { display: grid; gap: 12px; justify-items: start; max-width: 34em; }
+.archivo-lista li { display: grid; grid-template-columns: 26px minmax(0, 1fr) 208px auto; gap: 4px 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--linea-suave); } .archivo-lista li:first-child { border-top: 1px solid var(--linea-suave); }
+.archivo-lista li small { display: block; } .archivo-lista li > div > b { font: 600 1.35em/1.15 var(--rotulo); color: var(--calido); overflow-wrap: anywhere; } .archivo-lista .fila { gap: 4px; flex-wrap: nowrap; } .archivo-lista .icono { min-width: 38px; min-height: 38px; }
+.archivo-lista .ilegible { grid-template-columns: 26px minmax(0, 1fr) auto; } .archivo-lista .ilegible > svg { color: var(--coral); justify-self: center; }
+.archivo-senal { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid; } .archivo-senal.ganada { background: var(--verde); border-color: var(--verde); color: #04231f; } .archivo-senal.perdida { color: var(--coral); }
+
+.importar-nombre { font-weight: 700; overflow-wrap: anywhere; } .importar-lista { display: grid; gap: 3px; padding-left: 18px; list-style: disc; overflow-wrap: anywhere; } .alerta .importar-lista { margin-top: 4px; } .alerta .enlace { color: inherit; text-decoration-color: currentColor; margin-top: 4px; }
+
+/* ── Momentos ──────────────────────────────────────────── */
+.momentos { display: grid; gap: 8px; } .momentos .segmento label { padding: 5px 10px; font-size: .92em; }
+.momento-plano { display: grid; grid-template-rows: auto 260px; border: 1px solid var(--linea); border-radius: 4px; overflow: hidden; }
+.momento-plano > p { padding: 4px 10px; background: var(--noche); border-bottom: 1px solid var(--linea-suave); color: var(--calido); font-size: .92em; } .momento-plano > div { position: relative; } .momento-plano .mapa { --libre-abajo: 9; }
+
+@media (max-width: 1180px) { .repeticion { grid-template-columns: minmax(0, 1fr) 300px; } .rep-mandos { flex-wrap: wrap; } .rep-barra { flex-basis: 100%; order: -1; } .rep-rama { margin-left: auto; } }
+@media (max-width: 900px) {
+  .repeticion { grid-template: auto minmax(180px, 54fr) minmax(110px, 46fr) auto / minmax(0, 1fr); grid-template-areas: 'cabeza' 'plano' 'lado' 'mandos'; }
+  .rep-cabeza { padding: 4px 10px 4px 2px; gap: 6px; } .rep-cabeza .boton { min-height: 40px; }
+  .rep-lado { border-left: 0; border-top: 1px solid var(--linea); } .rep-recuento { padding: 8px 12px; gap: 5px; } .rep-recuento dd { font-size: 1.2em; } .rep-turno { padding: 9px 12px 14px; }
+  .rep-mandos { gap: 7px 8px; justify-content: space-between; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); } .rep-botones { gap: 1px; } .rep-botones .icono { min-width: 40px; min-height: 42px; } .rep-botones .rep-jugar { min-width: 46px; } .rep-velocidad label { min-width: 41px; padding: 9px 4px; }
+  :is(.repeticion, .archivo, .momentos) :is(.boton, select) { min-height: 40px; }
+  .momentos .segmento label { padding: 10px; }
+  .rep-rama { flex-basis: 100%; justify-content: center; } .rep-rama small { display: inline; }
+  .archivo > .mapa { display: none; } .archivo-hoja { padding: 12px 14px 32px; border: 0; gap: 18px; } .archivo h1 { font-size: 2.2em; } .archivo .archivo-importar { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .archivo-lista li { grid-template-columns: 26px minmax(0, 1fr); gap: 8px 12px; } .archivo-lista li > p, .archivo-lista li > .fila { grid-column: 2; } .archivo-lista li > p { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; } .archivo-lista .boton { min-height: 40px; min-width: 96px; } .archivo-lista .icono { min-width: 44px; min-height: 40px; } .archivo-lista .ilegible { grid-template-columns: 26px minmax(0, 1fr); }
+}
+/* Móvil apaisado: el plano y el parte van uno al lado del otro y los mandos en dos filas. */
+@media (max-height: 520px) and (min-width: 560px) {
+  .repeticion { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) 296px; grid-template-areas: 'cabeza cabeza' 'plano lado' 'mandos mandos'; }
+  .rep-lado { border-top: 0; border-left: 1px solid var(--linea-suave); } .rep-recuento { padding: 6px 10px; } .rep-recuento dt { font-size: .78em; }
+  .rep-mandos { gap: 4px 12px; padding: 5px 8px; } .rep-barra { height: 36px; } .rep-barra .rombo { bottom: 2px; } .rep-rama { flex-basis: auto; }
+}

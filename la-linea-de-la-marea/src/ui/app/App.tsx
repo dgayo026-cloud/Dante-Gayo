@@ -27,7 +27,9 @@ export function App() {
   const [place, setPlace] = useState<Place>({ at: 'portada' })
   const [session, setSession] = useState<Session | null>(null)
   const [finished, setFinished] = useState<Finished | null>(null)
-  const [replay, setReplay] = useState<{ file: ReplayFile; turn: number } | null>(null)
+  const [replay, setReplay] = useState<ReplayFile | null>(null)
+  /** Turno por el que va la repetición, para volver a él desde una rama. */
+  const replayTurn = useRef(0)
   const [dialog, setDialog] = useState<'menu' | 'ajustes' | 'ayuda' | null>(null)
   const [tutorial, setTutorial] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -92,7 +94,9 @@ export function App() {
     closed.current = session
     const record = lib.recordResult(session)
     if (session.mode !== 'editor') {
-      lib.saveReplay(makeReplay(session, session.scenario.name))
+      const kept = lib.saveReplay(makeReplay(session, session.scenario.name))
+      if (!kept.ok) setNotice(kept.message)
+      else if (kept.dropped.length) setNotice('El archivo de repeticiones estaba lleno y se ha borrado la más antigua.')
       lib.clearGame(session.mode)
     }
     setFinished({ session, record, draft: draft.current })
@@ -101,7 +105,7 @@ export function App() {
 
   const api = useMemo<Api>(() => ({
     lib, prefs, setPrefs, still, go, play,
-    watch: (file, turn = 0) => { setReplay({ file, turn }); go({ at: 'repeticion' }) },
+    watch: (file, turn = 0) => { replayTurn.current = turn; setReplay(file); go({ at: 'repeticion' }) },
     test: (scenario, id) => { draft.current = id; open(new Session({ scenario, mode: 'editor', difficulty: 'guardia' }), false) },
     say: setNotice, openSettings: () => setDialog('ajustes'), openHelp: () => setDialog('ayuda'),
   }), [lib, prefs, setPrefs, still, go, play, open])
@@ -119,7 +123,7 @@ export function App() {
       case 'campana': return <Campaign key={String(place.puzzles)} mission={place.mission} puzzles={place.puzzles} />
       case 'libre': return <FreeScreen key={place.code} code={place.code} />
       case 'archivo': return <ArchiveScreen />
-      case 'repeticion': return replay && <ReplayScreen key={replay.file.savedAt} file={replay.file} turn={replay.turn} />
+      case 'repeticion': return replay && <ReplayScreen key={replay.savedAt} file={replay} turn={replayTurn.current} onTurn={n => { replayTurn.current = n }} />
       case 'editor': return <EditorScreen key={place.draft} draft={place.draft} />
       default: return <Portada />
     }
