@@ -106,7 +106,8 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
       if (document.querySelector('dialog[open]') || el.closest('input,textarea,select')) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); if (session.undo()) sound.undo(); return }
       if (e.ctrlKey || e.metaKey || e.altKey) return
-      if (e.key === 'Escape') { if (adding) setAdding(false); else if (selection) setSelection(null); else onMenu(); return }
+      // Sin preventDefault, el mismo Escape que abre el menú se lo cierra el navegador.
+      if (e.key === 'Escape') { e.preventDefault(); if (adding) setAdding(false); else if (selection) setSelection(null); else onMenu(); return }
       if (e.repeat) return
       if (e.key.toLowerCase() === 'a') { e.preventDefault(); advance(); return }
       const n = Number(e.key)

@@ -1,0 +1,62 @@
+// Gestos que comparten los casos. Todo pasa por la interfaz, como lo haría una persona.
+import assert from 'node:assert/strict'
+export { assert }
+
+/** Resuelve los turnos sin animarlos. Es un ajuste del propio juego. */
+export async function instant(page) {
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByLabel('Resolver los turnos al instante').check()
+  await page.keyboard.press('Escape')
+}
+/** De la portada a la mesa de una misión de campaña. */
+export async function openMission(page, name = /Salinas/, { hard = false } = {}) {
+  await page.getByRole('button', { name: /^Campaña/ }).click()
+  await page.locator('.recorrido').getByRole('button', { name }).click()
+  if (hard) await page.getByText('Temporal', { exact: true }).click()
+  await page.getByRole('button', { name: /^(Empezar|Empezar de nuevo)$/ }).click()
+  await page.locator('.mesa').waitFor()
+}
+export const skipTutorial = page => page.getByRole('button', { name: 'Saltar tutorial' }).click()
+export const train = (page, name) => page.locator('.trenes').getByRole('button', { name: new RegExp(name) })
+export const station = (page, id) => page.locator(`[data-estacion="${id}"]`)
+/** Elige un tren en la consola y su destino en el plano. */
+export async function send(page, name, id) {
+  const t = train(page, name)
+  if (await t.getAttribute('aria-pressed') !== 'true') await t.click()
+  await station(page, id).click()
+}
+export const turn = async page => Number((await page.locator('.avanzar small').textContent()).match(/\d+/)[0])
+/** Avanza y espera a que se pueda volver a planificar o a que salga el resultado. */
+export async function advance(page) {
+  await page.locator('.avanzar').click()
+  await page.locator('.avanzar:not(.saltando), .informe').first().waitFor({ timeout: 15_000 })
+}
+export async function closeGate(page, id = /[Cc]ompuerta/) {
+  await page.locator('.marcas').getByRole('button', { name: id }).first().click()
+  await page.locator('.panel.detalle').getByRole('button', { name: 'Cerrar este turno' }).click()
+}
+/** Partida ganadora de Salinas con las órdenes más sencillas: 126 personas. */
+export const SALINAS = [
+  [['Gaviota', 'mercado']],
+  [['Gaviota', 'salinas'], ['Sardina', 'parque']],
+  [['Gaviota', 'mercado'], ['Sardina', 'inter']],
+  [['Gaviota', 'refugio'], ['Sardina', 'refugio']],
+  ['compuerta', ['Sardina', 'inter']],
+  [['Gaviota', 'inter'], ['Sardina', 'parque']],
+  [['Gaviota', 'mercado'], ['Sardina', 'astilleros']],
+  [['Gaviota', 'muelle'], ['Sardina', 'parque']],
+  [['Gaviota', 'mercado'], ['Sardina', 'inter']],
+  [['Gaviota', 'refugio'], ['Sardina', 'hospital']],
+  [], [],
+]
+export async function playSalinas(page, from = 0, to = SALINAS.length) {
+  for (const step of SALINAS.slice(from, to)) {
+    for (const o of step) { if (o === 'compuerta') await closeGate(page); else await send(page, ...o) }
+    await advance(page)
+  }
+}
+/** Nada se sale por los lados. */
+export async function noOverflow(page) {
+  const [content, view] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  assert.ok(content <= view, `La página mide ${content} px en una pantalla de ${view}`)
+}

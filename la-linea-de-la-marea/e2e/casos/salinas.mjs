@@ -1,0 +1,176 @@
+import { advance, assert, instant, noOverflow, openMission, playSalinas, send, skipTutorial, station, train, turn } from '../apoyo.mjs'
+
+const saved = page => page.locator('.informe h1 .cifra').textContent()
+
+export default [
+  {
+    name: 'primera orden en dos clics desde una instalación limpia',
+    async run(page) {
+      await page.getByRole('button', { name: /Empezar servicio/ }).click()
+      await train(page, 'Gaviota').click()
+      await page.getByText('Dale un destino').waitFor()
+      await station(page, 'mercado').click()
+      await page.locator('.cola li', { hasText: 'Mercado' }).waitFor()
+      // El tutorial sigue la partida: no hace falta pulsar «siguiente».
+      await page.getByRole('heading', { name: 'Avanza el turno' }).waitFor()
+    },
+  },
+  {
+    name: 'ganar con animaciones, ver el resultado y repetir con la misma semilla',
+    async run(page) {
+      await openMission(page)
+      await skipTutorial(page)
+      await playSalinas(page)
+      await page.locator('.veredicto.bien').waitFor()
+      assert.equal(await saved(page), '126')
+      await page.getByText('Puntuación').waitFor()
+      await page.getByRole('button', { name: 'Repetir con la misma semilla' }).click()
+      assert.equal(await turn(page), 1)
+      assert.equal(await page.locator('.guia').count(), 0, 'El tutorial no debe volver tras saltarlo')
+    },
+  },
+  {
+    name: 'perder sin hacer nada y entender por qué',
+    async run(page) {
+      await instant(page)
+      await openMission(page)
+      await skipTutorial(page)
+      while (await page.locator('.avanzar').count()) await advance(page)
+      await page.getByText('Han faltado 120 personas').waitFor()
+      assert.match(await page.locator('.clave').textContent(), /T8.*Mercado queda aislada con 26/)
+      await page.locator('.clave button').click()
+      await page.locator('[data-estacion="mercado"].elegida').waitFor()
+    },
+  },
+  {
+    name: 'recargar a mitad de partida y terminarla igual',
+    async run(page, { url }) {
+      await instant(page)
+      await openMission(page)
+      await skipTutorial(page)
+      await playSalinas(page, 0, 6)
+      await page.goto(url)
+      await page.getByRole('button', { name: /Continuar.*turno 7/s }).click()
+      assert.equal(await turn(page), 7)
+      await playSalinas(page, 6)
+      assert.equal(await saved(page), '126')
+      // La marca y el progreso siguen ahí después de recargar, y la partida acabada ya no se ofrece.
+      await page.goto(url)
+      assert.equal(await page.getByRole('button', { name: /Continuar/ }).count(), 0)
+      await page.getByRole('button', { name: /^Campaña/ }).click()
+      await page.locator('.recorrido').getByRole('button', { name: /Salinas/ }).click()
+      await page.locator('.datos', { hasText: '126 a salvo' }).waitFor()
+    },
+  },
+  {
+    name: 'cerrar la pestaña mientras se anima un turno no lo pierde ni lo repite',
+    async run(page, { url }) {
+      await openMission(page)
+      await skipTutorial(page)
+      await send(page, 'Gaviota', 'mercado')
+      await page.locator('.avanzar').click()
+      await page.locator('.avanzar.saltando').waitFor()
+      await page.goto(url)
+      await page.getByRole('button', { name: /Continuar.*turno 2/s }).click()
+      await page.locator('.tren', { hasText: 'Gaviota' }).filter({ hasText: '26/60' }).waitFor()
+    },
+  },
+  {
+    name: 'pulsar avanzar muchas veces seguidas no resuelve dos turnos',
+    async run(page) {
+      await openMission(page)
+      await skipTutorial(page)
+      await page.locator('.avanzar').dblclick()
+      await page.locator('.avanzar:not(.saltando)').waitFor()
+      assert.equal(await turn(page), 2)
+    },
+  },
+  {
+    name: 'deshacer y quitar órdenes',
+    async run(page) {
+      await openMission(page)
+      await skipTutorial(page)
+      await send(page, 'Gaviota', 'mercado')
+      await send(page, 'Sardina', 'salinas')
+      await page.keyboard.press('Control+z')
+      assert.equal(await page.locator('.cola li:not(.vacia)').count(), 1)
+      await page.getByRole('button', { name: /^Quitar: Gaviota/ }).click()
+      await page.getByText('Sin órdenes nuevas este turno').waitFor()
+      await page.keyboard.press('Control+z')
+      await page.locator('.cola li', { hasText: 'Mercado' }).waitFor()
+    },
+  },
+  {
+    name: 'jugar un turno entero solo con el teclado',
+    async run(page) {
+      const focused = () => page.evaluate(() => { const a = document.activeElement; return !a || a === document.body ? '' : a.getAttribute('aria-label') ?? a.textContent })
+      const tabTo = async re => { for (let i = 0; i < 40; i++) { if (re.test(await focused())) return; await page.keyboard.press('Tab') } throw new Error(`El tabulador no llega a ${re}`) }
+      await tabTo(/Empezar servicio/)
+      await page.keyboard.press('Enter')
+      await page.locator('.mesa').waitFor()
+      await page.keyboard.press('1')
+      await page.locator('.tren.elegido', { hasText: 'Gaviota' }).waitFor()
+      // El plano es una sola parada de tabulador. Dentro se anda con las flechas.
+      await page.locator('.marcas').getByRole('button').first().evaluate(() => document.querySelector('[data-estacion=inter]').focus())
+      await page.keyboard.press('ArrowLeft')
+      for (let i = 0; i < 4 && !/a Mercado/.test(await focused()); i++) await page.keyboard.press('ArrowLeft')
+      assert.match(await focused(), /Enviar Gaviota a Mercado/)
+      await page.keyboard.press('Enter')
+      await page.locator('.cola li', { hasText: 'Mercado' }).waitFor()
+      await page.keyboard.press('a')
+      await page.keyboard.press('a')
+      await page.locator('.avanzar:not(.saltando)').waitFor()
+      assert.equal(await turn(page), 2)
+      await page.keyboard.press('Escape')
+      await page.locator('.ficha h2', { hasText: 'Salinas, 00:17' }).waitFor()
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog', { name: 'Salinas, 00:17' }).waitFor()
+      await page.keyboard.press('Escape')
+      assert.equal(await page.locator('dialog[open]').count(), 0)
+    },
+  },
+  {
+    name: 'partida guardada dañada: se explica, se puede descargar y no bloquea',
+    async run(page, { url }) {
+      await page.evaluate(() => localStorage.setItem('marea/v1/partida/campana', '{"kind":"marea-partida","schema":1,'))
+      await page.goto(url)
+      await page.getByRole('button', { name: /no se puede leer/ }).click()
+      await page.getByText(/no es JSON válido/).waitFor()
+      const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Descargar una copia' }).click()])
+      assert.match(file.suggestedFilename(), /^partida-danada/)
+      await page.getByRole('button', { name: 'Borrarla y seguir' }).click()
+      assert.equal(await page.getByRole('button', { name: /no se puede leer/ }).count(), 0)
+      await page.getByRole('button', { name: /Empezar servicio/ }).click()
+      await page.locator('.mesa').waitFor()
+    },
+  },
+  {
+    name: 'móvil de 360 px: jugar tocando, sin tapar avanzar ni los riesgos',
+    options: { viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 },
+    async run(page) {
+      await noOverflow(page)
+      await page.getByRole('button', { name: /Empezar servicio/ }).tap()
+      await skipTutorial(page)
+      await train(page, 'Gaviota').tap()
+      await station(page, 'mercado').tap()
+      await page.locator('.tren.elegido', { hasText: 'Mercado' }).waitFor()
+      for (let i = 0; i < 7; i++) { await page.locator('.avanzar').tap(); await page.locator('.avanzar.saltando').tap(); await page.locator('.avanzar:not(.saltando)').waitFor() }
+      const box = await page.locator('.avanzar').boundingBox(), risk = await page.locator('.riesgo-movil').boundingBox()
+      assert.ok(box.y + box.height <= 740 && box.height >= 44, 'Avanzar turno tiene que verse entero')
+      assert.ok(risk && risk.y > 0 && risk.y + risk.height <= box.y, 'El riesgo principal tiene que verse encima de avanzar')
+      for (const tab of ['Previsión', 'Parte', 'Detalle']) { await page.getByRole('tab', { name: tab }).tap(); assert.ok(await page.locator('.avanzar').isVisible()) }
+      await noOverflow(page)
+    },
+  },
+  {
+    name: 'con movimiento reducido no hay animación de turno',
+    options: { reducedMotion: 'reduce' },
+    async run(page) {
+      await openMission(page)
+      await skipTutorial(page)
+      await page.locator('.avanzar').click()
+      assert.equal(await page.locator('.avanzar.saltando').count(), 0)
+      assert.equal(await turn(page), 2)
+    },
+  },
+]
