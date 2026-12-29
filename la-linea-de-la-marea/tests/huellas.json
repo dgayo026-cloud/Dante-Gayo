@@ -248,6 +248,79 @@
   "a3384825",
   "15b8bec9"
  ],
+ "reto-ultimo-cruce/ganadora": [
+  "86b95ab1",
+  "1b3baf93",
+  "010e36f0",
+  "e87307e1",
+  "4bee830c",
+  "a47f7b1f",
+  "bf081604",
+  "05d3e1ba"
+ ],
+ "reto-ultimo-cruce/perdedora": [
+  "2f53fc2e",
+  "b34a956b",
+  "224e7311",
+  "b2cb61f6",
+  "7da106fe",
+  "187ac93a",
+  "c7c58633",
+  "1d96e8b7"
+ ],
+ "reto-ultimo-cruce/otra-victoria": [
+  "3608faa4",
+  "5d5b4275",
+  "b8bdfdff",
+  "7887e487",
+  "0ba2173f",
+  "65da95e4",
+  "5895da22",
+  "05d3e1ba"
+ ],
+ "reto-dos-trenes/ganadora": [
+  "5ff82aa6",
+  "7164556b",
+  "67eefef6",
+  "eec76db8",
+  "d6a1719c",
+  "0c8f3141"
+ ],
+ "reto-dos-trenes/perdedora": [
+  "5ff82aa6",
+  "c484b399",
+  "7e74d3f7",
+  "df0c6055",
+  "1aa60ba5",
+  "50587190",
+  "4a0a9465"
+ ],
+ "reto-dos-trenes/otra-victoria": [
+  "5ff82aa6",
+  "c484b399",
+  "c71085ed",
+  "4a45d34d",
+  "d6a1719c",
+  "0c8f3141"
+ ],
+ "reto-agua-prestada/ganadora": [
+  "0a22e7ae",
+  "d99658fb",
+  "f54e06a4",
+  "f3cf3fc7",
+  "12714788",
+  "14b36b55",
+  "4519cc8a"
+ ],
+ "reto-agua-prestada/perdedora": [
+  "0a22e7ae",
+  "138feb41",
+  "e41e2a95",
+  "6afe9799",
+  "fab5bc45",
+  "6bb302be",
+  "0dddbad8"
+ ],
  "prueba-cruces/tres-trenes": [
   "da5ed498",
   "d25d6cf2",
