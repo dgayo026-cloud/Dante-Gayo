@@ -186,7 +186,7 @@ export const alternativeNote = (a: Alternative): string =>
   a.dropped ? `Supone repetir el resto de tus órdenes; ${a.dropped === 1 ? 'una ya no habría sido posible y se ha omitido' : `${a.dropped} ya no habrían sido posibles y se han omitido`}.`
     : 'Supone repetir exactamente el resto de tus órdenes.'
 
-export const GAME_MODE: Record<GameMode, string> = { campana: 'Campaña', libre: 'Turno libre', practica: 'Práctica', editor: 'Prueba del editor' }
+export const GAME_MODE: Record<GameMode, string> = { campana: 'Campaña', reto: 'Reto', libre: 'Turno libre', practica: 'Práctica', editor: 'Prueba del editor' }
 
 const DATE = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 /** Fecha guardada en un fichero, en hora local. */

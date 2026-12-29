@@ -10,8 +10,8 @@ import { Icon } from '../icons.tsx'
 import { LiveMap } from './Backdrop.tsx'
 import { useApp } from './context.ts'
 import { download } from './files.ts'
+import { GAME_MODE } from '../../text/es.ts'
 
-const MODE_NAME: Record<GameMode, string> = { campana: 'Campaña', libre: 'Turno libre', practica: 'Práctica', editor: 'Prueba del editor' }
 
 export function Portada() {
   const app = useApp()
@@ -31,7 +31,7 @@ export function Portada() {
         <p className="lema">El mar entra en la ciudad. Tienes unos pocos trenes, un par de compuertas y menos de una hora para sacar a la gente.</p>
         <nav aria-label="Menú principal">
           <ul className="linea-menu">
-            {file && <Stop main title="Continuar" note={`${file.scenario.name}, turno ${Math.min(file.state.turn + 1, file.scenario.turns)} · ${MODE_NAME[file.mode]}`} onClick={() => app.play(sessionFromSave(file))} />}
+            {file && <Stop main title="Continuar" note={`${file.scenario.name}, turno ${Math.min(file.state.turn + 1, file.scenario.turns)} · ${GAME_MODE[file.mode]}`} onClick={() => app.play(sessionFromSave(file))} />}
             {fresh ? <Stop main={!file} title="Empezar servicio" note={`${first.scenario.name}. Primera misión, con tutorial`} onClick={start} />
               : <Stop main={!file} title="Campaña" note="Misiones, mejores marcas y dificultad" onClick={() => app.go({ at: 'campana' })} />}
             {fresh && <Stop title="Campaña" note="Todas las misiones" onClick={() => app.go({ at: 'campana' })} />}
@@ -58,7 +58,7 @@ export function Stop({ title, note, onClick, main }: { title: string; note: stri
 function Recovery({ mode, damaged, onClose, onDone }: { mode: GameMode; damaged: Damaged; onClose: () => void; onDone: () => void }) {
   return (
     <Dialog title="No se puede abrir la partida guardada" onClose={onClose}>
-      <p>La partida de {MODE_NAME[mode].toLowerCase()} que hay en este navegador está dañada. {damaged.message}</p>
+      <p>La partida de {GAME_MODE[mode].toLowerCase()} que hay en este navegador está dañada. {damaged.message}</p>
       <p>Las demás partidas, las marcas y el progreso de la campaña están aparte y siguen en su sitio.</p>
       <div className="fila">
         <Button kind="principal" icon="exportar" onClick={() => download(`partida-danada-${mode}`, damaged.raw)}>Descargar una copia</Button>

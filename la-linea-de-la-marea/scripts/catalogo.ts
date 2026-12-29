@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { compile, fingerprint, initialState, rescued, resolveTurn, type Order, type Scenario } from '../src/engine/index.ts'
 import { parseFile } from '../src/persistence/format.ts'
-import { CAMPAIGN } from '../src/scenarios/campaign.ts'
+import { CAMPAIGN, PUZZLES } from '../src/scenarios/campaign.ts'
 import { checkScenario } from '../src/scenarios/validate.ts'
 import { issueText } from '../src/text/es.ts'
 
@@ -40,7 +40,7 @@ function run(id: string, scenario: Scenario, name: string, game: { orders: Order
   console.log(`    bien   ${name}: ${game.people} a salvo de ${scenario.objective} en ${s.turn} turnos`)
 }
 
-for (const { scenario, games } of CAMPAIGN) {
+for (const { scenario, games } of [...CAMPAIGN, ...PUZZLES]) {
   console.log(`  ${scenario.name}`)
   if (!check(scenario)) continue
   run(scenario.id, scenario, 'ganadora', games.win, true)

@@ -63,7 +63,7 @@ export interface ParseOptions {
 }
 
 const MAX_TITLE = 120
-const MODES: Record<GameMode, 1> = { campana: 1, libre: 1, editor: 1, practica: 1 }
+const MODES: Record<GameMode, 1> = { campana: 1, reto: 1, libre: 1, editor: 1, practica: 1 }
 export const GAME_MODES = Object.keys(MODES) as GameMode[]
 const STOPS: Record<StopMode, 1> = { para: 1, pasa: 1, prioritario: 1, deja: 1 }
 const KINDS: Record<GameFile['kind'], string> = { 'marea-partida': 'partida', 'marea-repeticion': 'repetición', 'marea-escenario': 'escenario' }
@@ -186,7 +186,7 @@ export function parseFile(text: string, options: ParseOptions = {}): ParseResult
     if (typeof title !== 'string' || !title.trim() || title.length > MAX_TITLE) return fail('estructura', `El título tiene que ser un texto de 1 a ${MAX_TITLE} caracteres.`)
     if (!result) return fail('estructura', 'Falta el resultado de la repetición o no es válido.')
   }
-  if (mode === 'campana' && options.missions) {
+  if ((mode === 'campana' || mode === 'reto') && options.missions) {
     const mission = options.missions.find(m => m.id === scenario.id)
     if (!mission) return fail('mision-desconocida', `No hay ninguna misión «${scenario.id}» en la campaña.`)
     if (!sameScenario(mission, scenario)) issues.push({ level: 'aviso', code: 'mision-distinta', message: `La misión «${scenario.name}» de este fichero no es igual que la de la campaña.`, ref: { kind: 'general' } })

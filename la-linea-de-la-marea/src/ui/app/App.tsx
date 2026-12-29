@@ -3,7 +3,7 @@ import { Session } from '../../game/session.ts'
 import { makeReplay, type ReplayFile } from '../../persistence/format.ts'
 import { Library } from '../../persistence/library.ts'
 import { localStorageStore } from '../../persistence/storage.ts'
-import { MISSIONS } from '../../scenarios/campaign.ts'
+import { BUILT_IN } from '../../scenarios/campaign.ts'
 import { Desk } from '../desk/Desk.tsx'
 import { EditorScreen } from '../editor/EditorScreen.tsx'
 import { FreeScreen } from '../free/FreeScreen.tsx'
@@ -20,7 +20,7 @@ const query = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-mo
 const watchMotion = (fn: () => void) => { query?.addEventListener('change', fn); return () => query?.removeEventListener('change', fn) }
 
 export function App() {
-  const lib = useMemo(() => new Library(localStorageStore(), { missions: MISSIONS }), [])
+  const lib = useMemo(() => new Library(localStorageStore(), { missions: BUILT_IN }), [])
   const [prefs, setLocalPrefs] = useState(() => lib.preferences())
   const systemStill = useSyncExternalStore(watchMotion, () => query?.matches ?? false)
   const still = prefs.reducedMotion === 'si' || (prefs.reducedMotion === 'auto' && systemStill)
@@ -116,7 +116,7 @@ export function App() {
           onMenu={() => setDialog('menu')} onFinished={finish} onToggleSound={() => setPrefs({ sound: !prefs.sound })} />
       )
       case 'resultado': return finished && <Result finished={finished} />
-      case 'campana': return <Campaign mission={place.mission} />
+      case 'campana': return <Campaign key={String(place.puzzles)} mission={place.mission} puzzles={place.puzzles} />
       case 'libre': return <FreeScreen key={place.code} code={place.code} />
       case 'archivo': return <ArchiveScreen />
       case 'repeticion': return replay && <ReplayScreen key={replay.file.savedAt} file={replay.file} turn={replay.turn} />

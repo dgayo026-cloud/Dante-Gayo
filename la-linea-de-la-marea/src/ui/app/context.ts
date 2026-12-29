@@ -6,7 +6,7 @@ import type { Id, Scenario } from '../../engine/index.ts'
 
 export type Place =
   | { at: 'portada' }
-  | { at: 'campana'; mission?: Id }
+  | { at: 'campana'; mission?: Id; puzzles?: boolean }
   | { at: 'mesa' }
   | { at: 'resultado' }
   | { at: 'libre'; code?: string }

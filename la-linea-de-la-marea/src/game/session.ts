@@ -6,7 +6,7 @@ import {
 } from '../engine/index.ts'
 import { withDifficulty, type Difficulty } from '../scenarios/difficulty.ts'
 
-export type GameMode = 'campana' | 'libre' | 'editor' | 'practica'
+export type GameMode = 'campana' | 'reto' | 'libre' | 'editor' | 'practica'
 export type ResolvedTurn = Extract<TurnResult, { ok: true }>
 
 export interface SessionInit {

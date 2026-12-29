@@ -14,5 +14,10 @@ export const CAMPAIGN: readonly Mission[] = [
   { scenario: cambioDeAnden, games: cambioDeAndenGames },
   { scenario: hospitalNorte, games: hospitalNorteGames },
 ]
+/** Retos de cinco a ocho turnos, sueltos y abiertos desde el principio. */
+export const PUZZLES: readonly Mission[] = []
+
 export const MISSIONS: readonly Scenario[] = CAMPAIGN.map(m => m.scenario)
 export const MISSION_IDS: readonly string[] = MISSIONS.map(m => m.id)
+/** Todo lo que viene con el juego, para reconocerlo al abrir un fichero. */
+export const BUILT_IN: readonly Scenario[] = [...CAMPAIGN, ...PUZZLES].map(m => m.scenario)

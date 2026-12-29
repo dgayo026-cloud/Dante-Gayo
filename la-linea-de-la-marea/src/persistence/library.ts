@@ -109,12 +109,12 @@ export class Library {
   /** Apunta una partida terminada. Las del editor y las ramas de práctica no cuentan: devuelve null. */
   recordResult(session: Session): RecordOutcome | null {
     const { mode, state, board } = session
-    if (state.phase !== 'terminada' || (mode !== 'campana' && mode !== 'libre')) return null
+    if (state.phase !== 'terminada' || mode === 'editor' || mode === 'practica') return null
     const mission = session.source.id, previous = this.best(mission, session.difficulty, mode)
     const mine: Best = { ...resultOf(board, state), signals: score(board, state).signals, savedAt: this.now().toISOString() }
     const improved = !previous || isBetter(mine, previous)
     let stored = improved ? this.patchJson(KEYS.bests, { [`${mode}/${mission}/${session.difficulty}`]: mine }) : DONE
-    if (mode === 'campana' && mine.win) { const r = this.complete(mission); if (stored.ok) stored = r }
+    if ((mode === 'campana' || mode === 'reto') && mine.win) { const r = this.complete(mission); if (stored.ok) stored = r }
     return { best: improved ? mine : previous, previous, improved, stored }
   }
 

@@ -5,7 +5,7 @@ import {
 import { Session } from '../../game/session.ts'
 import { makeReplay } from '../../persistence/format.ts'
 import type { RecordOutcome } from '../../persistence/library.ts'
-import { MISSION_IDS, MISSIONS } from '../../scenarios/campaign.ts'
+import { MISSIONS, PUZZLES } from '../../scenarios/campaign.ts'
 import { DIFFICULTIES } from '../../scenarios/difficulty.ts'
 import { alternativeNote, alternativeText, clockAt, eventText, people, stationName, statusText } from '../../text/es.ts'
 import { Button, cx, Meter } from '../common.tsx'
@@ -27,7 +27,8 @@ export function Result({ finished }: { finished: Finished }) {
   const alternative = useMemo(() => bestAlternative(b, session.history), [b, session])
   const stalled = b.trains.filter(t => trainStatus(b, s, t.id).kind === 'varado')
   const left = all.total - all.sheltered
-  const at = MISSION_IDS.indexOf(session.source.id), next = session.mode === 'campana' && win ? MISSIONS[at + 1] : undefined
+  const puzzles = session.mode === 'reto', series = puzzles ? PUZZLES.map(x => x.scenario) : session.mode === 'campana' ? MISSIONS : []
+  const at = series.findIndex(x => x.id === session.source.id), next = win && at >= 0 ? series[at + 1] : undefined
   const again = () => app.play(new Session({ scenario: session.source, mode: session.mode, difficulty: session.difficulty }))
   const turns = useMemo(() => {
     const m = new Map<number, GameEvent[]>()
@@ -50,12 +51,12 @@ export function Result({ finished }: { finished: Finished }) {
         </header>
 
         <div className="fila acciones">
-          {next && <Button kind="principal" icon="flecha" onClick={() => app.go({ at: 'campana', mission: next.id })}>Siguiente: {next.name}</Button>}
+          {next && <Button kind="principal" icon="flecha" onClick={() => app.go({ at: 'campana', mission: next.id, puzzles })}>Siguiente: {next.name}</Button>}
           {draft !== undefined && <Button kind="principal" icon="atras" onClick={() => app.go({ at: 'editor', draft })}>Volver al editor</Button>}
           <Button kind={next || draft !== undefined ? 'normal' : 'principal'} icon="deshacer" onClick={again}>Repetir con la misma semilla</Button>
           <Button icon="rama" onClick={() => app.watch(makeReplay(session, sc.name))}>Probar otra decisión</Button>
           <Button kind="suave" icon="exportar" onClick={() => downloadFile(`${sc.name}-${safe}-a-salvo`, makeReplay(session, `${sc.name}, ${safe} a salvo`))}>Exportar repetición</Button>
-          <Button kind="suave" onClick={() => app.go(session.mode === 'libre' ? { at: 'libre' } : session.mode === 'campana' ? { at: 'campana', mission: session.source.id } : { at: 'portada' })}>Salir</Button>
+          <Button kind="suave" onClick={() => app.go(session.mode === 'libre' ? { at: 'libre' } : at >= 0 ? { at: 'campana', mission: session.source.id, puzzles } : { at: 'portada' })}>Salir</Button>
         </div>
 
         <section>
