@@ -158,7 +158,7 @@ select:disabled { opacity: .75; }
 .mapa canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .marcas { position: absolute; inset: 0; --s: 1; --tx: 0; --ty: 0; }
 .marca { position: absolute; left: 0; top: 0; transform: translate(calc((var(--x) * var(--s) + var(--tx) + var(--dx, 0)) * 1px), calc((var(--y) * var(--s) + var(--ty) + var(--dy, 0)) * 1px)) translate(-50%, -50%); border: 0; padding: 0; background: none; }
-.estacion { width: 46px; height: 46px; display: grid; place-items: center; z-index: 5; border-radius: 50%; } .estacion.refugio { border-radius: 4px; }
+.estacion { width: 46px; height: 46px; display: grid; place-content: center; place-items: center; z-index: 5; border-radius: 50%; } .estacion.refugio { border-radius: 4px; }
 .nodo { position: relative; display: grid; place-items: center; width: calc(27px + var(--n, 0) * 16px); height: calc(27px + var(--n, 0) * 16px); border-radius: 50%; background: var(--calido); color: #0a1d26; box-shadow: 0 0 0 3px #041017, 0 0 18px #fff4dc66; font: 700 14px/1 var(--mono); }
 .estacion.vacia .nodo { width: 17px; height: 17px; background: var(--noche); border: 4px solid var(--tenue); box-shadow: 0 0 0 2px #041017; }
 .estacion.transbordo .nodo { outline: 2.5px solid var(--calido); outline-offset: 4px; } .estacion.transbordo.vacia .nodo { outline-color: var(--tenue); }

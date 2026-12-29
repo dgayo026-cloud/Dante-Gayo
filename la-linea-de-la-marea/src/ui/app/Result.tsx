@@ -31,7 +31,7 @@ export function Result({ finished }: { finished: Finished }) {
   const puzzles = session.mode === 'reto', series = puzzles ? PUZZLES.map(x => x.scenario) : session.mode === 'campana' ? MISSIONS : []
   const at = series.findIndex(x => x.id === session.source.id), next = win && at >= 0 ? series[at + 1] : undefined
   const file = useMemo(() => makeReplay(session, `${sc.name}, ${safe} a salvo`), [session, sc, safe])
-  const again = () => app.play(new Session({ scenario: session.source, mode: session.mode, difficulty: session.difficulty }))
+  const again = () => draft !== undefined ? app.test(session.source, draft) : app.play(new Session({ scenario: session.source, mode: session.mode, difficulty: session.difficulty }))
   const turns = useMemo(() => {
     const m = new Map<number, GameEvent[]>()
     for (const e of worthTelling(s.log, true)) if (e.type !== 'llegada' && e.type !== 'fin' && e.type !== 'espera') m.set(e.turn, [...(m.get(e.turn) ?? []), e])

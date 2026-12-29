@@ -50,9 +50,9 @@ export function Help({ onClose }: { onClose: () => void }) {
   )
 }
 
-export function PauseMenu({ session, onClose, onTutorial }: { session: Session; onClose: () => void; onTutorial: (() => void) | null }) {
+export function PauseMenu({ session, draft, onClose, onTutorial }: { session: Session; draft?: string; onClose: () => void; onTutorial: (() => void) | null }) {
   const app = useApp(), [sure, setSure] = useState(false)
-  const restart = () => { onClose(); app.play(new Session({ scenario: session.source, mode: session.mode, difficulty: session.difficulty })) }
+  const restart = () => { onClose(); if (draft !== undefined) app.test(session.source, draft); else app.play(new Session({ scenario: session.source, mode: session.mode, difficulty: session.difficulty })) }
   return (
     <Dialog title={session.scenario.name} onClose={onClose}>
       <p>{session.scenario.briefing}</p>
@@ -64,6 +64,7 @@ export function PauseMenu({ session, onClose, onTutorial }: { session: Session; 
         {onTutorial && <Button icon="radio" onClick={() => { onClose(); onTutorial() }}>Ver el tutorial</Button>}
         <Button icon="ajustes" onClick={() => { onClose(); app.openSettings() }}>Ajustes</Button>
         <Button icon="exportar" onClick={() => downloadFile(`${session.scenario.name}-turno-${session.state.turn}`, makeSave(session))}>Exportar esta partida</Button>
+        {draft !== undefined && <Button icon="atras" onClick={() => { onClose(); app.go({ at: 'editor', draft }) }}>Volver al editor</Button>}
         <Button icon="atras" onClick={() => { onClose(); app.go({ at: 'portada' }) }}>Salir a la portada</Button>
       </div>
       <p className="menor">{session.mode === 'editor' ? 'Las pruebas del editor no se guardan.' : session.history.length ? `Guardada hasta el turno ${session.state.turn}. Las órdenes sin avanzar no se guardan.` : 'Se guarda sola al avanzar cada turno.'}</p>

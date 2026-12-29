@@ -131,7 +131,7 @@ export function App() {
   return (
     <AppContext value={api}>
       {screen()}
-      {dialog === 'menu' && session && <PauseMenu session={session} onClose={() => setDialog(null)} onTutorial={session.source.tutorial ? () => setTutorial(true) : null} />}
+      {dialog === 'menu' && session && <PauseMenu session={session} draft={draft.current} onClose={() => setDialog(null)} onTutorial={session.source.tutorial ? () => setTutorial(true) : null} />}
       {dialog === 'ajustes' && <Settings onClose={() => setDialog(null)} />}
       {dialog === 'ayuda' && <Help onClose={() => setDialog(null)} />}
       {place.at !== 'mesa' && <div className="tostada" role="status" aria-live="polite">{notice && <p>{notice}</p>}</div>}
