@@ -173,4 +173,41 @@ export default [
       assert.equal(await turn(page), 2)
     },
   },
+  {
+    name: 'reabrir el tutorial a mitad de partida sin perderla',
+    async run(page) {
+      await instant(page)
+      await openMission(page)
+      await skipTutorial(page)
+      await playSalinas(page, 0, 3)
+      await page.getByRole('button', { name: 'Menú' }).click()
+      await page.getByRole('button', { name: 'Ver el tutorial' }).click()
+      assert.equal(await turn(page), 4)
+      for (const title of ['Elige un tren', 'Dale un destino', 'Avanza el turno', 'Mira por dónde entra el agua', 'La compuerta tiene un precio']) {
+        await page.locator('.guia h2', { hasText: title }).waitFor()
+        await page.locator('.guia').getByRole('button', { name: 'Siguiente' }).click()
+      }
+      await page.locator('.guia').getByRole('button', { name: 'Entendido' }).click()
+      assert.equal(await page.locator('.guia').count(), 0)
+      assert.equal(await turn(page), 4)
+    },
+  },
+  {
+    name: 'sin almacenamiento: se avisa, se sigue jugando y la partida se puede exportar',
+    async run(page, { url }) {
+      await page.addInitScript(() => { Storage.prototype.setItem = () => { throw new DOMException('lleno', 'QuotaExceededError') } })
+      await page.goto(url)
+      await openMission(page)
+      await skipTutorial(page)
+      await send(page, 'Gaviota', 'mercado')
+      await advance(page)
+      await page.locator('.mesa').getByText(/No queda sitio en el almacenamiento|no deja guardar datos/).first().waitFor()
+      await advance(page)
+      assert.equal(await turn(page), 3)
+      await page.getByRole('button', { name: 'Menú' }).click()
+      const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Exportar esta partida' }).click()])
+      const save = JSON.parse(await (await import('node:fs/promises')).readFile(await file.path(), 'utf8'))
+      assert.equal(save.turns.length, 2)
+    },
+  },
 ]
