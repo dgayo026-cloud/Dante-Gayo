@@ -1,6 +1,6 @@
 // Política «reserva»: guarda plazas para la estación que antes se va a cortar, aunque haya gente más cerca.
 import {
-  canOpenDoors, CLASSES, compile, count, forecast, initialState, must, planRoutes, rescued, resolveTurn, routeOrigin, score, stationFlooded, toLegs,
+  canOpenDoors, CLASSES, compile, count, forecast, initialState, must, planRoutes, reachable, rescued, resolveTurn, routeOrigin, score, stationFlooded, toLegs,
   type Board, type Forecast, type GameState, type Id, type Order, type RouteOption, type Scenario, type StopMode,
 } from '../engine/index.ts'
 import type { PolicyRun } from './policies.ts'
@@ -26,14 +26,19 @@ export function decideReserve(b: Board, s: GameState): Order[] {
     const waiting = (id: Id) => Math.max(0, count(s.waiting[id] ?? []) - (promised[id] ?? 0))
     const homes = b.refuges.filter(r => canOpenDoors(r, d.cls) && !stationFlooded(b, s, r.id) && r.refuge!.capacity > count(s.sheltered[r.id]!))
       .flatMap(r => { const o = route(r.id); return o ? [o] : [] }).sort((p, q) => p.turns - q.turns)
+    // Nadie manda un tren adonde la previsión ya enseña que no habrá vuelta.
+    const returns = (id: Id, turns: number): boolean => {
+      const seen = f.steps[Math.max(0, Math.min(turns, f.horizon) - 1)]?.state ?? s, zone = reachable(b, seen, id, d.cls)
+      return b.refuges.some(r => zone.has(r.id) && canOpenDoors(r, d.cls) && !stationFlooded(b, seen, r.id))
+    }
     // Más amenazada primero, siempre que dé tiempo a llegar antes de que se corte.
     const targets = b.stations.filter(st => st.id !== from && waiting(st.id) > 0 && canOpenDoors(st, d.cls) && !stationFlooded(b, s, st.id))
-      .flatMap(st => { const o = route(st.id), m = margin(b, s, f, st.id); return o && o.turns <= m && o.turns * 2 <= left + 2 ? [{ st, o, m }] : [] })
+      .flatMap(st => { const o = route(st.id), m = margin(b, s, f, st.id); return o && o.turns <= m && o.turns * 2 <= left + 2 && returns(st.id, o.turns) ? [{ st, o, m }] : [] })
       .sort((p, q) => p.m - q.m || p.o.turns - q.o.turns || (p.st.id < q.st.id ? -1 : 1))
     const target = targets[0], home = homes[0]
     const threatened = !!target && Number.isFinite(target.m)
     const reserved = target ? Math.min(waiting(target.st.id), seats) : 0
-    const goHome = home && aboard > 0 && (!target || home.turns + 1 >= left - 1 || (threatened ? seats - aboard < Math.min(reserved, 12) : aboard >= seats * 0.6))
+    const goHome = home && aboard > 0 && (!target || home.turns + 1 >= left - 1 || aboard >= seats * 0.6 || seats - aboard < Math.min(reserved, 12))
     const option = goHome ? home : target?.o
     if (!option?.legs.length) continue
     // Lo que se puede recoger de paso sin tocar las plazas reservadas.
