@@ -1,0 +1,101 @@
+// Colocación de rótulos: se calcula una vez por escenario para que no salten al moverse la partida.
+import type { Board, Id, TrackDef } from '../../engine/index.ts'
+import { distanceToSegment, PLAN, trackEnds, trackPoint, trackPolyline, type Point } from '../../scenarios/geometry.ts'
+
+export type Side = 's' | 'n' | 'e' | 'o'
+export interface MapLayout {
+  side: Map<Id, Side>
+  /** Dónde aparcan los trenes respecto a la estación: 1 debajo, -1 encima. */
+  park: Map<Id, 1 | -1>
+  zone: Map<Id, Point>
+  gate: Map<Id, Point>
+  /** Ángulo de la vía en la compuerta, en radianes. */
+  gateAngle: Map<Id, number>
+  bounds: { x0: number; y0: number; x1: number; y1: number }
+}
+
+export const lineOf = (b: Board, t: TrackDef): Point[] => { const e = trackEnds(b.station, t); return e ? trackPolyline(e, t.bend) : [] }
+export const pointOn = (b: Board, t: TrackDef, p: number): Point => trackPoint(trackEnds(b.station, t)!, t.bend, p)
+
+export function buildLayout(b: Board): MapLayout {
+  const lines = b.tracks.map(t => ({ t, line: lineOf(b, t) }))
+  const nearLine = (p: Point) => { let d = Infinity; for (const { line } of lines) for (let i = 1; i < line.length; i++) d = Math.min(d, distanceToSegment(p, line[i - 1]!, line[i]!)); return d }
+
+  const side = new Map<Id, Side>(), park = new Map<Id, 1 | -1>()
+  for (const st of b.stations) {
+    const half = st.name.length * 4.6 + 6
+    const boxes: [Side, number, number][] = [['s', 0, 40], ['n', 0, -40], ['e', 32 + half, 0], ['o', -32 - half, 0]]
+    let best: Side = 's', cost = Infinity
+    boxes.forEach(([k, dx, dy], order) => {
+      let c = order * 0.6
+      for (let i = -4; i <= 4; i++) {
+        const p = { x: st.x + dx + (half * i) / 4, y: st.y + dy }
+        const d = nearLine(p)
+        if (d < 15) c += (15 - d) * 0.9
+        for (const o of b.stations) if (o.id !== st.id) { const g = Math.hypot(o.x - p.x, o.y - p.y); if (g < 46) c += (46 - g) * 0.8 }
+      }
+      if (st.x + dx - half < -40 || st.x + dx + half > PLAN.width + 40) c += 40
+      if (c < cost) { cost = c; best = k }
+    })
+    side.set(st.id, best)
+    const room = (d: number) => Math.min(...[-24, 0, 24].map(dx => nearLine({ x: st.x + dx, y: st.y + d })))
+    park.set(st.id, best === 's' ? -1 : best === 'n' ? 1 : room(-30) >= room(30) ? -1 : 1)
+  }
+
+  const taken: Point[] = [...b.stations]
+  for (const st of b.stations) {
+    const half = st.name.length * 4.6 + 6, s = side.get(st.id)!
+    const dx = s === 'e' ? 32 + half : s === 'o' ? -32 - half : 0, dy = s === 's' ? 40 : s === 'n' ? -40 : 0
+    taken.push({ x: st.x + dx - half * 0.6, y: st.y + dy }, { x: st.x + dx + half * 0.6, y: st.y + dy })
+  }
+  const zone = new Map<Id, Point>()
+  for (const z of b.zones) {
+    const own = b.stations.filter(s => s.zone === z.id), ownLines = lines.filter(l => l.t.zone === z.id)
+    if (!own.length && !ownLines.length) { zone.set(z.id, { x: 60, y: 60 }); continue }
+    let best: Point = { x: own[0]?.x ?? 100, y: own[0]?.y ?? 100 }, top = -Infinity
+    for (let y = 26; y <= PLAN.height - 10; y += 16) for (let x = 70; x <= PLAN.width - 70; x += 16) {
+      const p = { x, y }
+      let free = Infinity
+      for (const o of taken) free = Math.min(free, Math.hypot((o.x - x) * 0.55, o.y - y))
+      for (const dx of [-60, -30, 0, 30, 60]) free = Math.min(free, nearLine({ x: x + dx, y }) * 1.25)
+      let home = Infinity
+      for (const s of own) home = Math.min(home, Math.hypot(s.x - x, s.y - y))
+      for (const l of ownLines) for (let i = 1; i < l.line.length; i++) home = Math.min(home, distanceToSegment(p, l.line[i - 1]!, l.line[i]!))
+      let alien = Infinity
+      for (const s of b.stations) if (s.zone !== z.id) alien = Math.min(alien, Math.hypot(s.x - x, s.y - y))
+      const value = Math.min(free, 52) - Math.max(0, home - 60) * 0.55 - (alien < home ? 30 : 0)
+      if (value > top) { top = value; best = p }
+    }
+    zone.set(z.id, best)
+    taken.push(best, { x: best.x - 60, y: best.y }, { x: best.x + 60, y: best.y })
+  }
+
+  const gate = new Map<Id, Point>(), gateAngle = new Map<Id, number>()
+  for (const g of b.gates) {
+    const t = g.track ? b.track.get(g.track) : undefined
+    if (t) {
+      gate.set(g.id, pointOn(b, t, 0.5))
+      const p = pointOn(b, t, 0.46), q = pointOn(b, t, 0.54)
+      gateAngle.set(g.id, Math.atan2(q.y - p.y, q.x - p.x))
+      continue
+    }
+    // Compuerta sin vía: entre las dos estaciones más próximas de las zonas que separa.
+    const link = b.links.find(l => l.id === g.link)
+    let best: Point = { x: 100, y: 100 }, d = Infinity, angle = 0
+    for (const p of b.stations) for (const q of b.stations) {
+      if (!link || p.zone !== link.a || q.zone !== link.b) continue
+      const dist = Math.hypot(p.x - q.x, p.y - q.y)
+      if (dist < d) { d = dist; best = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }; angle = Math.atan2(q.y - p.y, q.x - p.x) }
+    }
+    if (nearLine(best) < 26) best = { x: best.x - Math.sin(angle) * 44, y: best.y + Math.cos(angle) * 44 }
+    gate.set(g.id, best)
+    gateAngle.set(g.id, angle)
+  }
+
+  const xs = [...taken, ...lines.flatMap(l => l.line)]
+  const bounds = {
+    x0: Math.min(...xs.map(p => p.x)) - 30, x1: Math.max(...xs.map(p => p.x)) + 30,
+    y0: Math.min(...xs.map(p => p.y)) - 34, y1: Math.max(...xs.map(p => p.y)) + 30,
+  }
+  return { side, park, zone, gate, gateAngle, bounds }
+}

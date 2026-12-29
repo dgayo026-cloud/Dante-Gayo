@@ -1,0 +1,58 @@
+import type { ReferenceGames } from './types.ts'
+
+export const salinasGames: ReferenceGames = {
+  win: {
+    people: 148,
+    note: 'Vacía el ramal por la compuerta abierta y la cierra en el turno 5, con los dos trenes ya fuera.',
+    orders: [
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'eje', to: 'mercado', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'canal', to: 'salinas', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'puente', to: 'parque', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'canal', to: 'mercado', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'ribera', to: 'inter', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'cuesta', to: 'refugio', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'alto', to: 'refugio', mode: 'para' }], here: 'para' }],
+      [{ type: 'compuerta', gate: 'compuerta', action: 'cerrar' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'alto', to: 'inter', mode: 'pasa' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'alto', to: 'inter', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'ribera', to: 'parque', mode: 'pasa' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'eje', to: 'mercado', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'puente', to: 'astilleros', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'muelles', to: 'muelle', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'puente', to: 'parque', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'muelles', to: 'mercado', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'ribera', to: 'inter', mode: 'deja' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'eje', to: 'inter', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'ribera', to: 'parque', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'norte', to: 'hospital', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'ribera', to: 'inter', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'sardina', legs: [{ track: 'alto', to: 'refugio', mode: 'para' }], here: 'para' }],
+    ],
+  },
+  loss: {
+    people: 90,
+    note: 'Sube a quien pilla más cerca y no toca la compuerta: el agua corta el ramal con gente dentro.',
+    orders: [
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'eje', to: 'mercado', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'ramal', to: 'salinas', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'muelles', to: 'muelle', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'canal', to: 'mercado', mode: 'pasa' }, { track: 'cuesta', to: 'refugio', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'muelles', to: 'mercado', mode: 'pasa' }, { track: 'cuesta', to: 'refugio', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'sardina', legs: [{ track: 'alto', to: 'inter', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'sardina', legs: [{ track: 'ribera', to: 'parque', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'sardina', legs: [{ track: 'ribera', to: 'inter', mode: 'pasa' }, { track: 'norte', to: 'hospital', mode: 'para' }], here: 'para' }],
+      [],
+      [{ type: 'ruta', train: 'sardina', legs: [{ track: 'norte', to: 'inter', mode: 'pasa' }, { track: 'ribera', to: 'parque', mode: 'pasa' }, { track: 'puente', to: 'astilleros', mode: 'para' }], here: 'para' }],
+      [],
+      [],
+      [{ type: 'ruta', train: 'sardina', legs: [{ track: 'puente', to: 'parque', mode: 'pasa' }, { track: 'ribera', to: 'inter', mode: 'pasa' }, { track: 'norte', to: 'hospital', mode: 'para' }], here: 'para' }],
+      [],
+    ],
+  },
+  other: {
+    people: 138,
+    note: 'Cierra en el primer turno. Pierde el túnel y saca a Astilleros por el puente, con los cruces contados.',
+    orders: [
+      [{ type: 'compuerta', gate: 'compuerta', action: 'cerrar' }, { type: 'ruta', train: 'gaviota', legs: [{ track: 'eje', to: 'mercado', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'muelles', to: 'muelle', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'puente', to: 'parque', mode: 'deja' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'muelles', to: 'mercado', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'puente', to: 'astilleros', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'eje', to: 'inter', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'alto', to: 'refugio', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'puente', to: 'parque', mode: 'deja' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'alto', to: 'inter', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'puente', to: 'astilleros', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'ribera', to: 'parque', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'puente', to: 'parque', mode: 'para' }], here: 'para' }],
+      [],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'ribera', to: 'inter', mode: 'para' }], here: 'para' }],
+      [],
+      [{ type: 'ruta', train: 'gaviota', legs: [{ track: 'norte', to: 'hospital', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'sardina', legs: [{ track: 'ribera', to: 'inter', mode: 'para' }], here: 'para' }],
+      [{ type: 'ruta', train: 'sardina', legs: [{ track: 'alto', to: 'refugio', mode: 'para' }], here: 'para' }],
+    ],
+  },
+}

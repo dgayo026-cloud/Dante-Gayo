@@ -1,0 +1,77 @@
+// Lecturas del estado que comparten varios paneles: riesgo principal, efectos de una compuerta y agrupación de la previsión.
+import {
+  count, forecast, orderKey, routeOrigin, stationFlooded, trackFlooded,
+  type Board, type Forecast, type GameEvent, type GameState, type Id, type Order,
+} from '../engine/index.ts'
+import { people, stationName, trackName, trainName, turns } from '../text/es.ts'
+import type { RouteOverlay, Selection } from './map/CityMap.tsx'
+
+export interface Risk { text: string; sev: 'aviso' | 'grave'; focus: Selection | null }
+
+/** Lo más urgente que sabe la previsión, en una frase. */
+export function mainRisk(b: Board, s: GameState, f: Forecast): Risk | null {
+  const near = f.steps.slice(0, f.horizon)
+  const find = (type: GameEvent['type']) => { for (const x of near) { const e = x.events.find(y => y.type === type && (y.n ?? 0) > 0); if (e) return { e, turn: x.turn } } return null }
+  const when = (turn: number) => (turn - s.turn <= 1 ? 'En este turno' : `En ${turns(turn - s.turn)}`)
+  const stuck = find('parado')
+  if (stuck) return { sev: 'grave', focus: { kind: 'tren', id: stuck.e.train! }, text: `${when(stuck.turn)} ${trainName(b, stuck.e.train)} se queda ${stuck.e.reason === 'agua' ? 'varado' : 'sin corriente'} con ${people(stuck.e.n!)} a bordo.` }
+  const lost = find('aislada')
+  if (lost) return { sev: 'grave', focus: { kind: 'estacion', id: lost.e.station! }, text: `${when(lost.turn)} ${stationName(b, lost.e.station)} queda aislada con ${people(lost.e.n!)}.` }
+  const cuts = Object.entries(f.cutAt).sort((p, q) => p[1] - q[1] || (p[0] < q[0] ? -1 : 1))
+  if (cuts[0]) {
+    const [id, turn] = cuts[0], left = turn - s.turn
+    return { sev: 'aviso', focus: { kind: 'tramo', id }, text: left <= 1 ? `En este turno se corta ${trackName(b, id)}.` : `Faltan ${turns(left)} para que se corte ${trackName(b, id)}.` }
+  }
+  return null
+}
+
+const QUIET = new Set<GameEvent['type']>(['agua-sube', 'agua-baja', 'salida', 'compuerta-orden', 'compuerta-cerrada', 'bomba-on', 'cesion-on', 'falsa-alarma', 'fin'])
+/** Sucesos que merece la pena contar. Una llegada sobra si en la misma parada sube o baja gente. */
+export function worthTelling(events: readonly GameEvent[], confirmed = false): GameEvent[] {
+  return events.filter(e => {
+    if (e.type === 'llegada') return !events.some(o => o.train === e.train && (o.type === 'sube' || o.type === 'baja' || o.type === 'transbordo'))
+    if (e.type === 'estacion-inundada') return !events.some(o => o.type === 'aislada' && o.station === e.station)
+    return confirmed ? e.type !== 'agua-sube' && e.type !== 'agua-baja' && e.type !== 'salida' : !QUIET.has(e.type)
+  })
+}
+
+export const focusOf = (e: GameEvent): Selection | null =>
+  e.station ? { kind: 'estacion', id: e.station } : e.gate ? { kind: 'compuerta', id: e.gate } : e.track ? { kind: 'tramo', id: e.track } : e.train ? { kind: 'tren', id: e.train } : e.zone ? { kind: 'zona', id: e.zone } : null
+
+/** Tramos que le quedan a cada tren, con la cola ya aplicada. */
+export function overlays(b: Board, s: GameState, queue: readonly Order[], f: Forecast, selected: Id | null): RouteOverlay[] {
+  return b.trains.flatMap(d => {
+    const t = s.trains[d.id]!, order = queue.find(o => o.type === 'ruta' && o.train === d.id)
+    const legs = order?.type === 'ruta' ? order.legs : t.route
+    if (!legs.length) return []
+    let from = routeOrigin(t)
+    const out = legs.map(l => { const x = { track: l.track, from }; from = l.to; return x })
+    const risk = f.steps.slice(0, f.horizon + 1).some(x => x.events.some(e => e.type === 'parado' && e.train === d.id))
+    return [{ train: d.id, legs: out, strong: d.id === selected, risk }]
+  })
+}
+
+export interface GateEffect { station?: Id; track?: Id; open: number | null; closed: number | null }
+/** Qué cambia si se cierra ahora: turno en que se inunda cada sitio con la compuerta abierta y cerrada. */
+export function gateEffects(b: Board, s: GameState, queue: readonly Order[], gate: Id, span: number): { effects: GateEffect[]; stranded: { stations: Id[]; trains: Id[]; people: number } } {
+  const order: Order = { type: 'compuerta', gate, action: 'cerrar' }
+  const rest = queue.filter(o => orderKey(o) !== orderKey(order))
+  const open = forecast(b, s, rest, span), closed = forecast(b, s, [order, ...rest], span)
+  const first = (f: Forecast, hit: (x: GameState) => boolean) => (hit(s) ? 0 : f.steps.find(x => hit(x.state))?.turn ?? null)
+  const effects: GateEffect[] = []
+  for (const st of b.stations) {
+    const o = first(open, x => stationFlooded(b, x, st.id)), c = first(closed, x => stationFlooded(b, x, st.id))
+    if (o !== c) effects.push({ station: st.id, open: o, closed: c })
+  }
+  for (const t of b.tracks) {
+    if (b.gate.get(gate)?.track === t.id) continue
+    const o = first(open, x => trackFlooded(b, x, t.id)), c = first(closed, x => trackFlooded(b, x, t.id))
+    if (o !== c) effects.push({ track: t.id, open: o, closed: c })
+  }
+  effects.sort((p, q) => Math.min(p.open ?? 99, p.closed ?? 99) - Math.min(q.open ?? 99, q.closed ?? 99))
+  // Lo que queda aislado de más si se cierra.
+  const lastOpen = open.steps[0]?.state ?? s, lastClosed = closed.steps[0]?.state ?? s
+  const stations = lastClosed.isolated.filter(id => !lastOpen.isolated.includes(id))
+  return { effects, stranded: { stations, trains: [], people: stations.reduce((n, id) => n + count(lastClosed.waiting[id] ?? []), 0) } }
+}
+
