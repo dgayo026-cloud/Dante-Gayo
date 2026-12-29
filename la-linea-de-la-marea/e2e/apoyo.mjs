@@ -71,7 +71,7 @@ export async function giveOrders(page, scenario, orders) {
       const t = train(page, name('trains', o.train))
       if (await t.getAttribute('aria-pressed') !== 'true') await t.click()
       const wanted = o.legs.map(l => name('stations', l.to)), shown = () => detail.locator('.tramos .enlace').allTextContents()
-      if (!wanted.length) { const stop = detail.getByRole('button', { name: /Detener en la próxima|Quitar ruta/ }); if (await stop.count()) await stop.click() }
+      if (!wanted.length) { const stop = detail.getByRole('button', { name: /Detener en la próxima|Quitar ruta|Quedarse aquí/ }); if (await stop.count()) await stop.click() }
       for (const [i, l] of o.legs.entries()) {
         if (i) await detail.getByRole('button', { name: 'Añadir parada' }).click()
         await station(page, l.to).click()
@@ -80,9 +80,12 @@ export async function giveOrders(page, scenario, orders) {
         for (let k = 0, n = await detail.locator('.opcion').count(); (await shown()).join() !== wanted.slice(0, i + 1).join() && k < n; k++) await detail.locator('.opcion').nth(k).click()
         assert.deepEqual(await shown(), wanted.slice(0, i + 1), `Ruta de ${o.train}`)
       }
-      const selects = detail.locator('select')
-      if (await selects.count()) await selects.first().selectOption(o.here)
-      for (const [i, l] of o.legs.entries()) await detail.locator('.tramos select').nth(i).selectOption(l.mode)
+      // Si el tren sale ya, lo que haría en el andén no se pregunta.
+      const here = detail.locator('.campo select')
+      if (await here.count()) await here.selectOption(o.here)
+      // Donde el tren no puede abrir puertas no hay nada que elegir.
+      const rows = detail.locator('.tramos > li')
+      for (const [i, l] of o.legs.entries()) { const mode = rows.nth(i).locator('select'); if (await mode.count()) await mode.selectOption(l.mode) }
       continue
     }
     const tab = page.getByRole('tab', { name: 'Detalle' })
@@ -90,7 +93,7 @@ export async function giveOrders(page, scenario, orders) {
     if (o.type === 'fin') { await page.getByRole('button', { name: 'Cerrar servicio' }).click(); continue }
     if (o.type === 'compuerta') await page.locator('.marcas').getByRole('button', { name: name('gates', o.gate) }).click()
     else if (await detail.getByRole('button', { name: 'Cerrar la ficha' }).count()) await detail.getByRole('button', { name: 'Cerrar la ficha' }).click()
-    if (o.type === 'compuerta') await detail.getByRole('button', { name: o.action === 'cerrar' ? 'Cerrar la compuerta' : 'Volver a abrir' }).click()
+    if (o.type === 'compuerta') await detail.getByRole('button', { name: o.action === 'cerrar' ? 'Cerrar la compuerta' : 'Abrir la compuerta' }).click()
     else await detail.locator('.orden-campo', { hasText: o.type === 'bomba' ? name('pumps', o.pump) : name('feeders', o.feeder) }).getByRole('button').click()
   }
 }

@@ -52,4 +52,5 @@ Ganas si salvas a las personas que pide la misión antes del último turno. En *
 - `src/scenarios/`: misiones, partidas de referencia, validación y generador.
 - `src/persistence/`: formato de los ficheros y guardado en el navegador.
 - `src/ui/`: pantallas. `src/text/es.ts` reúne los textos que salen del motor.
+- `docs/`: qué enseñan las simulaciones de Turno libre.
 - `PROGRESO.md`: por dónde seguir.

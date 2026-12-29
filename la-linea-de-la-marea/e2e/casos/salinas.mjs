@@ -10,7 +10,7 @@ export default [
       await train(page, 'Gaviota').click()
       await page.getByText('Dale un destino').waitFor()
       await station(page, 'mercado').click()
-      await page.locator('.cola li', { hasText: 'Mercado' }).waitFor()
+      await page.locator('.consola .cola li', { hasText: 'Mercado' }).waitFor()
       // El tutorial sigue la partida: no hace falta pulsar «siguiente».
       await page.getByRole('heading', { name: 'Avanza el turno' }).waitFor()
     },
@@ -37,9 +37,9 @@ export default [
       await skipTutorial(page)
       while (await page.locator('.avanzar').count()) await advance(page)
       await page.getByText('Han faltado 120 personas').waitFor()
-      assert.match(await page.locator('.clave').textContent(), /T8.*Mercado queda aislada con 26/)
+      assert.match(await page.locator('.clave').textContent(), /T10.*Astilleros queda aislada con 58/)
       await page.locator('.clave button').click()
-      await page.locator('[data-estacion="mercado"].elegida').waitFor()
+      await page.locator('[data-estacion="astilleros"].elegida').waitFor()
     },
   },
   {
@@ -113,11 +113,11 @@ export default [
       await send(page, 'Gaviota', 'mercado')
       await send(page, 'Sardina', 'salinas')
       await page.keyboard.press('Control+z')
-      assert.equal(await page.locator('.cola li:not(.vacia)').count(), 1)
-      await page.getByRole('button', { name: /^Quitar: Gaviota/ }).click()
-      await page.getByText('Sin órdenes nuevas este turno').waitFor()
+      assert.equal(await page.locator('.consola .cola li:not(.vacia)').count(), 1)
+      await page.locator('.consola').getByRole('button', { name: /^Quitar: Gaviota/ }).click()
+      await page.locator('.consola').getByText('Sin órdenes nuevas este turno').waitFor()
       await page.keyboard.press('Control+z')
-      await page.locator('.cola li', { hasText: 'Mercado' }).waitFor()
+      await page.locator('.consola .cola li', { hasText: 'Mercado' }).waitFor()
     },
   },
   {
@@ -136,7 +136,7 @@ export default [
       for (let i = 0; i < 4 && !/a Mercado/.test(await focused()); i++) await page.keyboard.press('ArrowLeft')
       assert.match(await focused(), /Enviar Gaviota a Mercado/)
       await page.keyboard.press('Enter')
-      await page.locator('.cola li', { hasText: 'Mercado' }).waitFor()
+      await page.locator('.consola .cola li', { hasText: 'Mercado' }).waitFor()
       await page.keyboard.press('a')
       await page.keyboard.press('a')
       await page.locator('.avanzar:not(.saltando)').waitFor()

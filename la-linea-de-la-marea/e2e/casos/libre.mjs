@@ -48,6 +48,22 @@ export default [
     },
   },
   {
+    name: 'mandar un tren adonde ya no podrá volver se avisa al elegir el destino',
+    async run(page) {
+      await instant(page)
+      await openFree(page)
+      await openCode(page, 'MAREA1-M-X-lote.7')
+      await button(page, 'Empezar').click()
+      await page.locator('.mesa').waitFor()
+      const mero = page.locator('.trenes').getByRole('button', { name: /Mero/ }), detail = page.locator('.panel.detalle')
+      await mero.click()
+      const row = detail.locator('.destinos button', { hasText: 'Almadraba' })
+      await row.getByText('sin tiempo para volver a un refugio').waitFor()
+      await row.click()
+      await detail.getByText('desde Almadraba ya no dará tiempo a volver a un refugio').waitFor()
+    },
+  },
+  {
     name: 'no genera un mapa por tecla, y avisa si falta la semilla',
     async run(page, { url }) {
       await countRequests(page)
