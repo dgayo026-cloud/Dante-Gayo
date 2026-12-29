@@ -5,6 +5,10 @@ import { Library } from '../../persistence/library.ts'
 import { localStorageStore } from '../../persistence/storage.ts'
 import { MISSIONS } from '../../scenarios/campaign.ts'
 import { Desk } from '../desk/Desk.tsx'
+import { EditorScreen } from '../editor/EditorScreen.tsx'
+import { FreeScreen } from '../free/FreeScreen.tsx'
+import { ArchiveScreen } from '../replay/ArchiveScreen.tsx'
+import { ReplayScreen } from '../replay/ReplayScreen.tsx'
 import { setSound } from '../sound.ts'
 import { Campaign } from './Campaign.tsx'
 import { AppContext, type App as Api, type Place } from './context.ts'
@@ -113,6 +117,10 @@ export function App() {
       )
       case 'resultado': return finished && <Result finished={finished} />
       case 'campana': return <Campaign mission={place.mission} />
+      case 'libre': return <FreeScreen key={place.code} code={place.code} />
+      case 'archivo': return <ArchiveScreen />
+      case 'repeticion': return replay && <ReplayScreen key={replay.file.savedAt} file={replay.file} turn={replay.turn} />
+      case 'editor': return <EditorScreen key={place.draft} draft={place.draft} />
       default: return <Portada />
     }
   }

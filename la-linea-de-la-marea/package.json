@@ -11,11 +11,11 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "node e2e/run.mjs"
+    "e2e": "node e2e/run.mjs",
+    "catalogo": "tsx scripts/catalogo.ts"
   },
   "dependencies": {
     "@fontsource/b612": "^6.0.0",
-    "@fontsource/b612-mono": "^6.0.0",
     "@fontsource/barlow-condensed": "^6.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

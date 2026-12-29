@@ -58,6 +58,9 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
 
   useEffect(() => { if (session.state.phase === 'terminada' && !session.resolving) onFinished() }, [session, session.state, session.resolving, onFinished])
   useEffect(() => { setAdding(false) }, [selection, session.state.turn])
+  // En el móvil la radio quita sitio a la ficha: al tocar algo se recoge. El mensaje sigue en el parte.
+  const spoken = radio.current?.id
+  useEffect(() => { if (selection && spoken && matchMedia('(max-width: 900px)').matches) radio.close(spoken) }, [selection])
 
   const order = useCallback((o: Order): boolean => {
     const issues = session.put(o)

@@ -247,7 +247,7 @@ function GatePanel({ session, state: s, id, onSelect, onOrder }: InspectorProps 
       <Head icon="compuerta" title={g.name} note={`${st === 'abierta' ? 'Abierta' : st === 'cerrada' ? 'Cerrada' : 'Cerrándose'}${g.reversible ? ' · se puede volver a abrir' : ' · el cierre es definitivo'}`} onClose={() => onSelect(null)} />
       <p>{[g.track && `Corta la vía ${trackName(b, g.track)}`, link && `frena el agua entre ${zoneName(b, link.a)} y ${zoneName(b, link.b)}`].filter(Boolean).join(' y ')}.</p>
       {g.delay === 1 && <p className="menor">Tarda un turno: este turno ya no deja entrar trenes y el agua se corta al siguiente.</p>}
-      {st === 'abierta' && <FieldButton session={session} order={{ type: 'compuerta', gate: id, action: 'cerrar' }} label="Cerrar este turno" onOrder={onOrder} />}
+      {st === 'abierta' && <FieldButton session={session} order={{ type: 'compuerta', gate: id, action: 'cerrar' }} label="Cerrar la compuerta" onOrder={onOrder} />}
       {st !== 'abierta' && g.reversible && <FieldButton session={session} order={{ type: 'compuerta', gate: id, action: 'abrir' }} label="Volver a abrir" onOrder={onOrder} />}
       {fx && <>
         {fx.stranded.people > 0 && <p className="alerta grave"><Icon name="candado" size={14} />Si cierras ahora, {fx.stranded.stations.map(x => stationName(b, x)).join(' y ')} {fx.stranded.stations.length === 1 ? 'queda aislada' : 'quedan aisladas'} con {people(fx.stranded.people)}.</p>}

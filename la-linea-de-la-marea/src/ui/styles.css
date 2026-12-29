@@ -157,7 +157,7 @@ select:disabled { opacity: .75; }
 .mapa canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .marcas { position: absolute; inset: 0; --s: 1; --tx: 0; --ty: 0; }
 .marca { position: absolute; left: 0; top: 0; transform: translate(calc((var(--x) * var(--s) + var(--tx) + var(--dx, 0)) * 1px), calc((var(--y) * var(--s) + var(--ty) + var(--dy, 0)) * 1px)) translate(-50%, -50%); border: 0; padding: 0; background: none; }
-.estacion { width: 46px; height: 46px; display: grid; place-items: center; z-index: 3; }
+.estacion { width: 46px; height: 46px; display: grid; place-items: center; z-index: 5; border-radius: 50%; } .estacion.refugio { border-radius: 4px; }
 .nodo { position: relative; display: grid; place-items: center; width: calc(27px + var(--n, 0) * 16px); height: calc(27px + var(--n, 0) * 16px); border-radius: 50%; background: var(--calido); color: #0a1d26; box-shadow: 0 0 0 3px #041017, 0 0 18px #fff4dc66; font: 700 14px/1 var(--mono); }
 .estacion.vacia .nodo { width: 17px; height: 17px; background: var(--noche); border: 4px solid var(--tenue); box-shadow: 0 0 0 2px #041017; }
 .estacion.transbordo .nodo { outline: 2.5px solid var(--calido); outline-offset: 4px; } .estacion.transbordo.vacia .nodo { outline-color: var(--tenue); }
@@ -178,11 +178,11 @@ select:disabled { opacity: .75; }
 .zona { display: grid; justify-items: center; padding: 4px 8px; border-radius: var(--r); z-index: 1; color: #8fc4cc; } .zona:hover, .zona.elegida { background: #0a1d26cc; }
 .zona-nombre { font: 500 15px/1 var(--rotulo); letter-spacing: .06em; } .zona-nivel { display: flex; align-items: center; gap: 4px; font: 700 14px/1.2 var(--mono); } .zona em { font: 700 12px var(--mono); color: var(--ambar); } .zona.sube { color: var(--ambar); } .zona.alta { color: var(--coral); }
 .notas { display: flex; gap: 3px; z-index: 2; pointer-events: none; } .nota { display: inline-flex; align-items: center; gap: 2px; padding: 1px 5px; border-radius: 9px; background: #041017; border: 1px solid var(--tenue); color: var(--calido); font: 700 11px/1.35 var(--mono); } .nota.riesgo { background: var(--ambar); border-color: var(--ambar); color: #2b1c00; } .nota.grave { background: var(--coral); border-color: var(--coral); color: #330b06; } .nota.apagada { color: var(--tenue); border-style: dashed; }
-.puerta { width: 44px; height: 44px; display: grid; place-items: center; z-index: 3; }
+.puerta { width: 44px; height: 44px; display: grid; place-items: center; z-index: 4; }
 .hoja { width: 34px; height: 13px; rotate: var(--giro); border: 2px solid var(--calido); border-radius: 2px; background: linear-gradient(90deg, var(--calido) 0 6px, #041017 6px calc(100% - 6px), var(--calido) calc(100% - 6px)); box-shadow: 0 0 0 3px #041017; transition: background .25s; } .puerta:hover .hoja, .puerta.elegida .hoja { box-shadow: 0 0 0 3px #041017, 0 0 0 5px var(--calido); }
 .puerta.cerrada .hoja { background: repeating-linear-gradient(115deg, var(--coral) 0 6px, #fff4dc 6px 11px); } .puerta.cerrando .hoja { background: repeating-linear-gradient(115deg, var(--ambar) 0 6px, #041017 6px 11px); }
 .rotulo-puerta { position: absolute; top: calc(50% + 17px); font: 500 13px/1 var(--rotulo); color: var(--calido); text-shadow: 0 0 4px #041017, 0 0 4px #041017; }
-.ficha.marca, .marca.ficha { display: flex; gap: 5px; align-items: center; margin-left: 0; padding: 14px 0 14px 64px; z-index: 4; font: 600 13px/1 var(--rotulo); color: var(--calido); }
+.ficha.marca, .marca.ficha { display: flex; gap: 5px; align-items: center; margin-left: 0; padding: 14px 0 14px 64px; z-index: 3; font: 600 13px/1 var(--rotulo); color: var(--calido); }
 .marca.ficha > span, .marca.ficha > b { background: #041017e6; padding: 2px 5px; } .marca.ficha > span { border-radius: 2px 0 0 2px; margin-right: -5px; } .marca.ficha > b { border-radius: 0 2px 2px 0; font: 700 12px var(--mono); color: var(--ambar); }
 .marca.ficha { transform: translate(calc((var(--x) * var(--s) + var(--tx)) * 1px), calc((var(--y) * var(--s) + var(--ty)) * 1px)) translate(-30px, -50%); } .marca.ficha.ligero { padding-left: 46px; } .marca.ficha.metropolitano { padding-left: 54px; }
 .marca.ficha.elegida > span { background: var(--calido); color: #10232b; } .marca.ficha.varado > span { background: var(--coral); color: #330b06; } .marca.ficha.senalada::after { inset: 2px 0; border-radius: 4px; }
@@ -192,7 +192,7 @@ select:disabled { opacity: .75; }
 .lejos .rotulo { font-size: 12.5px; } .lejos .estado { font-size: 10px; padding: 0 4px; } .lejos .nodo { width: calc(23px + var(--n, 0) * 10px); height: calc(23px + var(--n, 0) * 10px); font-size: 12px; } .lejos .estacion { width: 40px; height: 40px; }
 .lejos .refugio .nodo { width: 54px; height: 29px; padding-top: 7px; } .lejos .refugio::before { top: -4px; border-width: 0 29px 11px; }
 .lejos .rotulo-e:not(.refugio) .rotulo, .lejos .rotulo-o:not(.refugio) .rotulo, .lejos .rotulo-s .rotulo { left: auto; right: auto; top: calc(50% + 16px); justify-items: center; } .lejos .rotulo-n .rotulo { bottom: calc(50% + 17px); }
-.lejos .marca.ficha:not(.elegida) > span, .lejos.marcas .marca.ficha:not(.elegida) > span { display: none; } .lejos .marca.ficha > b { border-radius: 2px; } .lejos .hoja { width: 26px; height: 10px; }
+.lejos .marca.ficha:not(.elegida) > span, .lejos.marcas .marca.ficha:not(.elegida) > span { display: none; } .lejos .marca.ficha > b { border-radius: 2px; } .lejos .hoja { width: 26px; height: 10px; } .lejos .marca.ficha { padding-block: 9px; } .lejos .puerta { width: 36px; height: 36px; }
 .mapa-controles { position: absolute; right: 10px; bottom: 10px; display: grid; gap: 3px; z-index: 8; } .mapa-controles .icono { background: var(--noche); border-color: var(--linea); min-width: 36px; min-height: 36px; }
 .avisos { position: absolute; top: 10px; left: 50%; translate: -50% 0; display: grid; justify-items: center; gap: 6px; z-index: 7; width: max-content; max-width: calc(100% - 20px); pointer-events: none; } .avisos > * { pointer-events: auto; }
 .riesgo-principal { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border: 0; border-radius: var(--r); background: var(--ambar); color: #2b1c00; font-weight: 700; text-align: left; } .riesgo-principal.grave { background: var(--coral); color: #330b06; } .riesgo-principal svg { flex: none; }

@@ -33,7 +33,7 @@ export async function advance(page) {
 }
 export async function closeGate(page, id = /[Cc]ompuerta/) {
   await page.locator('.marcas').getByRole('button', { name: id }).first().click()
-  await page.locator('.panel.detalle').getByRole('button', { name: 'Cerrar este turno' }).click()
+  await page.locator('.panel.detalle').getByRole('button', { name: 'Cerrar la compuerta' }).click()
 }
 /** Partida ganadora de Salinas con las órdenes más sencillas: 126 personas. */
 export const SALINAS = [

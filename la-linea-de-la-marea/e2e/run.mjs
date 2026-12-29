@@ -1,10 +1,10 @@
-// Pruebas en navegador. Compila, sirve la carpeta dist en local y reparte los casos entre varias pestañas.
+// Pruebas en navegador. Compila en una carpeta temporal, la sirve en local y reparte los casos entre varias pestañas.
 //   npm run e2e            todos los casos
 //   npm run e2e -- salinas solo los que contengan ese texto en el nombre o el fichero
-//   npm run e2e -- --sin-compilar
+//   npm run e2e -- --dist  usa la carpeta dist ya compilada
 // Hace falta Playwright con Chromium (npm i -g playwright && npx playwright install chromium). El juego no lo necesita.
 import { createRequire } from 'node:module'
-import { mkdir, readdir } from 'node:fs/promises'
+import { mkdir, readdir, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build, preview } from 'vite'
 
@@ -13,8 +13,9 @@ let chromium
 try { ({ chromium } = createRequire(import.meta.url)('playwright')) } catch { console.error('No encuentro Playwright. Instálalo con: npm i -g playwright && npx playwright install chromium'); process.exit(2) }
 
 const args = process.argv.slice(2), filter = args.filter(a => !a.startsWith('--')).join(' ').toLowerCase()
-if (!args.includes('--sin-compilar')) await build({ root, logLevel: 'error' })
-const server = await preview({ root, logLevel: 'error', preview: { port: 0, strictPort: false } })
+const outDir = args.includes('--dist') ? 'dist' : `node_modules/.e2e/${process.pid}`
+if (outDir !== 'dist') await build({ root, logLevel: 'error', build: { outDir, emptyOutDir: true } })
+const server = await preview({ root, logLevel: 'error', build: { outDir }, preview: { port: 0, strictPort: false } })
 const url = server.resolvedUrls.local[0]
 await mkdir(shots, { recursive: true })
 
@@ -50,5 +51,6 @@ const worker = async () => {
 await Promise.all(Array.from({ length: Math.min(4, cases.length) }, worker))
 await browser.close()
 await server.close()
+if (outDir !== 'dist') await rm(new URL(`../${outDir}`, import.meta.url), { recursive: true, force: true })
 console.log(`${cases.length - failed.length} de ${cases.length} casos bien en ${((Date.now() - started) / 1000).toFixed(1)} s`)
 process.exit(failed.length || !cases.length ? 1 : 0)

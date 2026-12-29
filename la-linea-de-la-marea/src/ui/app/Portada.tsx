@@ -35,6 +35,9 @@ export function Portada() {
             {fresh ? <Stop main={!file} title="Empezar servicio" note={`${first.scenario.name}. Primera misión, con tutorial`} onClick={start} />
               : <Stop main={!file} title="Campaña" note="Misiones, mejores marcas y dificultad" onClick={() => app.go({ at: 'campana' })} />}
             {fresh && <Stop title="Campaña" note="Todas las misiones" onClick={() => app.go({ at: 'campana' })} />}
+            <Stop title="Turno libre" note="Una ciudad distinta por cada semilla" onClick={() => app.go({ at: 'libre' })} />
+            <Stop title="Repeticiones y archivos" note="Volver a ver una partida, importar" onClick={() => app.go({ at: 'archivo' })} />
+            <Stop title="Editor" note="Hacer un mapa propio y jugarlo" onClick={() => app.go({ at: 'editor' })} />
           </ul>
         </nav>
         {bad.length > 0 && <button className="alerta" onClick={() => setBroken(true)}><Icon name="aviso" />Hay una partida guardada que no se puede leer. Ver opciones</button>}
