@@ -124,10 +124,10 @@ select:disabled { opacity: .75; }
 .consejo { padding: 9px 11px; border: 1px dashed var(--linea); border-radius: var(--r); color: var(--tenue); font-size: .92em; }
 .motivo { display: block; color: var(--ambar); }
 .tramos { display: grid; gap: 1px; }
-.tramos li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--linea-suave); }
+.tramos li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto 28px; align-items: center; gap: 2px 6px; padding: 5px 0; border-bottom: 1px solid var(--linea-suave); }
 .tramos .turno { font-family: var(--mono); color: var(--calido); line-height: 1.15; } .tramos .turno small { display: block; }
 .tramos .dudoso .turno, .tramos .dudoso small { color: var(--coral); }
-.tramos select { font-size: .86em; max-width: 142px; }
+.tramos select { font-size: .86em; max-width: 136px; } .tramos .icono { min-width: 28px; min-height: 28px; } .tramos .condicion { grid-column: 2 / -1; } .tramos .condicion.aviso { color: var(--ambar); } .tramos .condicion.grave { color: var(--coral); }
 .opciones { border: 0; padding: 0; margin: 0; display: grid; gap: 5px; } .opciones legend { padding: 0 0 5px; color: var(--tenue); font-size: .87em; }
 .opcion { display: flex; gap: 8px; padding: 6px 8px; border: 1px solid var(--linea-suave); border-radius: var(--r); cursor: pointer; font-size: .92em; } .opcion:hover { border-color: var(--linea); } .opcion.elegida { border-color: var(--verde); background: var(--verde-oscuro); }
 .opcion small { display: block; } .opcion small.grave { color: var(--coral); } .opcion input { accent-color: var(--verde); margin-top: 4px; }

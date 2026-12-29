@@ -9,7 +9,7 @@ import { clockAt, failureText, HOLD, issueText, MODE, people, sectorName, statio
 import { Button, cx, Meter } from '../common.tsx'
 import { Icon } from '../icons.tsx'
 import type { Selection } from '../map/CityMap.tsx'
-import { gateEffects } from '../reading.ts'
+import { gateEffects, legConditions } from '../reading.ts'
 
 export interface InspectorProps {
   session: Session
@@ -97,6 +97,8 @@ function TrainPanel({ session, state: s, id, onSelect, onOrder, onDispatch, addi
                   <span className="turno">{bad ? '—' : `T${stop.turn}`}<small>{bad ? 'no llega' : clockAt(b.scenario.clock, stop.turn)}</small></span>
                   <button className="enlace" onClick={() => onSelect({ kind: 'estacion', id: l.to })}>{stationName(b, l.to)}</button>
                   <ModeSelect b={b} s={s} t={t} station={l.to} value={l.mode} disabled={!planning} onChange={m => setLegs(legs.map((x, k) => (k === i ? { ...x, mode: m } : x)))} />
+                  {planning && i > 0 ? <button className="icono" onClick={() => setLegs(legs.slice(0, i))} aria-label={`Quitar ${stationName(b, l.to)} y lo que sigue`} title="Quitar de aquí en adelante"><Icon name="cerrar" size={12} /></button> : <span />}
+                  {legConditions(b, s, f, l.track, bad ? null : stop.turn).map(c => <small key={c.text} className={`condicion ${c.sev}`}>{c.text}</small>)}
                 </li>
               )
             })}

@@ -3,7 +3,7 @@ import {
   count, forecast, orderKey, routeOrigin, stationFlooded, trackFlooded,
   type Board, type Forecast, type GameEvent, type GameState, type Id, type Order,
 } from '../engine/index.ts'
-import { people, stationName, trackName, trainName, turns } from '../text/es.ts'
+import { people, sectorName, stationName, trackName, trainName, turns } from '../text/es.ts'
 import type { RouteOverlay, Selection } from './map/CityMap.tsx'
 
 export interface Risk { text: string; sev: 'aviso' | 'grave'; focus: Selection | null }
@@ -49,6 +49,22 @@ export function overlays(b: Board, s: GameState, queue: readonly Order[], f: For
     const risk = f.steps.slice(0, f.horizon + 1).some(x => x.events.some(e => e.type === 'parado' && e.train === d.id))
     return [{ train: d.id, legs: out, strong: d.id === selected, risk }]
   })
+}
+
+/** De qué depende un paso de la ruta. Es grave si la previsión ya cuenta con que el tren no pasa. */
+export function legConditions(b: Board, s: GameState, f: Forecast, track: Id, arrive: number | null): { text: string; sev: 'info' | 'aviso' | 'grave' }[] {
+  const out: { text: string; sev: 'info' | 'aviso' | 'grave' }[] = [], t = b.track.get(track)!
+  const missed = (turn: number) => (arrive === null || arrive > turn ? 'grave' : 'aviso')
+  const cut = f.cutAt[track]
+  if (trackFlooded(b, s, track)) out.push({ text: 'La vía está bajo el agua.', sev: 'grave' })
+  else if (cut !== undefined) out.push({ text: `La vía se inunda al acabar el turno ${cut}.`, sev: missed(cut) })
+  for (const g of b.gatesOfTrack.get(track) ?? []) if (s.gates[g.id] === 'abierta') out.push({ text: b.gates.length === 1 ? 'Solo si la compuerta sigue abierta.' : `Solo si sigue abierta ${g.name}.`, sev: 'info' })
+  const left = s.tracks[track]!.crossings
+  if (left !== null && left <= 2) out.push({ text: left === 1 ? 'Al puente le queda un cruce.' : left ? 'Al puente le quedan dos cruces.' : 'El puente no aguanta más cruces.', sev: left ? 'aviso' : 'grave' })
+  const dark = f.darkAt[t.sector]
+  if (dark !== undefined) out.push({ text: `${sectorName(b, t.sector)} se queda sin corriente al acabar el turno ${dark}.`, sev: missed(dark) })
+  for (const e of f.known) if (e.type === 'obstaculo' && e.track === track && e.turn > s.turn) out.push({ text: `Habrá un obstáculo entre los turnos ${e.turn + 1} y ${e.turn + e.turns}.`, sev: 'aviso' })
+  return out
 }
 
 export interface GateEffect { station?: Id; track?: Id; open: number | null; closed: number | null }

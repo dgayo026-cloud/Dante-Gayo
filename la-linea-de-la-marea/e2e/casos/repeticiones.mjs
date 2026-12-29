@@ -87,7 +87,15 @@ export default [
       assert.match(await dialog(page).innerText(), /Ya tienes una partida de campaña a medias[^.]*turno 5 de 12/)
       await page.getByRole('button', { name: 'Cancelar' }).click()
       assert.deepEqual(await stored(page, '/partida/'), [[key, good]])
+      // Si no hay sitio para guardarla, tampoco se pierde.
+      await page.evaluate(() => {
+        const real = Storage.prototype.setItem
+        Storage.prototype.setItem = () => { Storage.prototype.setItem = real; throw new DOMException('', 'QuotaExceededError') }
+      })
       await upload(page, 'otra.json', earlier)
+      await page.getByRole('button', { name: 'Sustituir y continuar' }).click()
+      await dialog(page).getByText('no queda sitio en el navegador').waitFor()
+      assert.deepEqual(await stored(page, '/partida/'), [[key, good]])
       await page.getByRole('button', { name: 'Sustituir y continuar' }).click()
       await page.locator('.mesa').waitFor()
       assert.match(await page.locator('.avanzar small').textContent(), /\b4\b/)
@@ -181,6 +189,16 @@ export default [
       const broken = page.locator('.ilegible'), good = page.locator('.archivo-lista li:not(.ilegible)')
       assert.match(await broken.innerText(), /cortado/)
       assert.equal(await saved(page, broken.getByRole('button', { name: 'Descargar' })), '{"kind":"marea-repeticion","sch')
+      // Con la cabecera sana y el contenido cambiado, se descubre al abrirla: la fila lo dice y ofrece la copia.
+      await page.evaluate(() => { const f = JSON.parse(localStorage['marea/v1/repeticion/1']); f.check = '00000000'; localStorage['marea/v1/repeticion/100'] = JSON.stringify(f) })
+      await home(page, url)
+      await archive(page)
+      await rows(page).first().getByRole('button', { name: /^Ver / }).click()
+      const changed = broken.filter({ hasText: 'resultado distinto del guardado' })
+      await changed.getByRole('button', { name: /^Borrar/ }).click()
+      await dialog(page).getByRole('button', { name: 'Borrar' }).click()
+      await changed.waitFor({ state: 'detached' })
+
       const text = await saved(page, good.getByRole('button', { name: /^Exportar/ }))
       await good.getByRole('button', { name: /^Borrar/ }).click()
       await page.getByRole('button', { name: 'Cancelar' }).click()

@@ -210,4 +210,23 @@ export default [
       assert.equal(save.turns.length, 2)
     },
   },
+  {
+    name: 'encadenar salidas, ver de qué dependen y quitar las que sobran',
+    async run(page) {
+      await instant(page)
+      await openMission(page)
+      await skipTutorial(page)
+      await send(page, 'Gaviota', 'mercado')
+      await advance(page)
+      await send(page, 'Gaviota', 'salinas')
+      for (const id of ['mercado', 'refugio']) { await page.getByRole('button', { name: 'Añadir parada' }).click(); await station(page, id).click() }
+      const legs = page.locator('.tramos li')
+      assert.equal(await legs.count(), 3)
+      assert.equal(await legs.filter({ hasText: 'Solo si la compuerta sigue abierta' }).count(), 2)
+      await page.getByRole('button', { name: /^Quitar Refugio Alto/ }).click()
+      assert.equal(await legs.count(), 2)
+      await page.keyboard.press('Control+z')
+      assert.equal(await legs.count(), 3)
+    },
+  },
 ]
