@@ -81,8 +81,8 @@ select:disabled { opacity: .75; }
 }
 
 .consola { grid-area: consola; display: grid; grid-template-columns: minmax(0, 1fr) 250px auto; gap: 12px; padding: 9px 12px; background: var(--noche); border-top: 1px solid var(--linea-suave); align-items: stretch; }
-.trenes { display: flex; gap: 8px; min-width: 0; }
-.tren { flex: 1; max-width: 270px; min-width: 0; display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; align-items: center; padding: 7px 10px; border: 1px solid var(--linea); border-left: 4px solid var(--linea); border-radius: var(--r); background: var(--panel); text-align: left; }
+.trenes { display: flex; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.tren { flex: 1 0 0; max-width: 270px; min-width: 132px; display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; align-items: center; padding: 7px 10px; border: 1px solid var(--linea); border-left: 4px solid var(--linea); border-radius: var(--r); background: var(--panel); text-align: left; }
 .tren:hover { border-color: var(--verde); }
 .tren.elegido { border-color: var(--calido); background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--calido); }
 .tren.varado { border-left-color: var(--coral); } .tren.espera { border-left-color: var(--ambar); } .tren.en-marcha { border-left-color: var(--verde); }
@@ -194,7 +194,7 @@ select:disabled { opacity: .75; }
 .lejos .rotulo { font-size: 12.5px; } .lejos .estado { font-size: 10px; padding: 0 4px; } .lejos .nodo { width: calc(23px + var(--n, 0) * 10px); height: calc(23px + var(--n, 0) * 10px); font-size: 12px; } .lejos .estacion { width: 40px; height: 40px; }
 .lejos .refugio .nodo { width: 54px; height: 29px; padding-top: 7px; } .lejos .refugio::before { top: -4px; border-width: 0 29px 11px; }
 .lejos .rotulo-e:not(.refugio) .rotulo, .lejos .rotulo-o:not(.refugio) .rotulo, .lejos .rotulo-s .rotulo { left: auto; right: auto; top: calc(50% + 16px); justify-items: center; } .lejos .rotulo-n .rotulo { bottom: calc(50% + 17px); }
-.lejos .marca.ficha:not(.elegida) > span, .lejos.marcas .marca.ficha:not(.elegida) > span { display: none; } .lejos .marca.ficha > b { border-radius: 2px; } .lejos .hoja { width: 26px; height: 10px; } .lejos .marca.ficha { padding-block: 9px; } .lejos .puerta { width: 36px; height: 36px; }
+.lejos .marca.ficha:not(.elegida) > span, .lejos.marcas .marca.ficha:not(.elegida) > span { display: none; } .lejos .marca.ficha > b { border-radius: 2px; } .lejos .marca.ficha.apilada:not(.elegida) > b { display: none; } .lejos .marca.ficha.monton:not(.elegida) > b { font-size: 0; } .lejos .marca.ficha.monton:not(.elegida) > b::after { content: attr(data-monton); font-size: 12px; color: var(--calido); } .lejos .hoja { width: 26px; height: 10px; } .lejos .marca.ficha { padding-block: 9px; } .lejos .puerta { width: 36px; height: 36px; }
 .mapa-controles { position: absolute; right: 10px; bottom: 10px; display: grid; gap: 3px; z-index: 8; } .mapa-controles .icono { background: var(--noche); border-color: var(--linea); min-width: 36px; min-height: 36px; }
 .avisos { position: absolute; top: 10px; left: 50%; translate: -50% 0; display: grid; justify-items: center; gap: 6px; z-index: 7; width: max-content; max-width: calc(100% - 20px); pointer-events: none; } .avisos > * { pointer-events: auto; }
 .riesgo-principal { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border: 0; border-radius: var(--r); background: var(--ambar); color: #2b1c00; font-weight: 700; text-align: left; } .riesgo-principal.grave { background: var(--coral); color: #330b06; } .riesgo-principal svg { flex: none; }

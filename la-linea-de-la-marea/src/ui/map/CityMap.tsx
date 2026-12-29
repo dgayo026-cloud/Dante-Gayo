@@ -67,7 +67,7 @@ function dodge(marks: HTMLElement) {
 
 export function CityMap(props: CityMapProps) {
   const { board: b, state: s, forecast: f = null, playback = null, selection = null, dispatching = null, etas = {}, highlight = null, onSelect, backdrop } = props
-  const layout = layoutOf(b)
+  const layout = layoutOf(b), groups = piles(b, s)
   const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), marks = useRef<HTMLDivElement>(null)
   const view = useRef<View>({ scale: 1, x: 0, y: 0, width: 0, height: 0, dpr: 1 })
   const touched = useRef(false)
@@ -80,7 +80,7 @@ export function CityMap(props: CityMapProps) {
 
   const apply = useCallback(() => {
     const v = view.current, m = marks.current
-    if (m) { m.style.setProperty('--s', String(v.scale)); m.style.setProperty('--tx', String(v.x)); m.style.setProperty('--ty', String(v.y)); m.classList.toggle('lejos', v.scale < 0.62) }
+    if (m) { m.style.setProperty('--s', String(v.scale)); m.style.setProperty('--tx', String(v.x)); m.style.setProperty('--ty', String(v.y)); m.classList.toggle('lejos', v.scale < FAR) }
     box.current?.toggleAttribute('data-movido', touched.current)
     dirty.current = true
   }, [])
@@ -310,12 +310,13 @@ export function CityMap(props: CityMapProps) {
           )
         })}
         {b.trains.map(d => {
-          const n = count(s.trains[d.id]!.onboard), x = trainStatus(b, s, d.id)
+          const n = count(s.trains[d.id]!.onboard), x = trainStatus(b, s, d.id), place = s.trains[d.id]!.place
+          const pile = place.kind === 'station' ? groups.get(place.station)! : [], piled = pile.length > 2 && (pile.at(-1) === d.id ? 'monton' : 'apilada')
           return (
-            <button key={d.id} data-tren={d.id} style={at(0, 0)} className={cx('marca ficha', d.cls, isSel('tren', d.id) && 'elegida', highlight === d.id && 'senalada', x.kind === 'varado' && 'varado')}
+            <button key={d.id} data-tren={d.id} style={at(0, 0)} className={cx('marca ficha', d.cls, piled, isSel('tren', d.id) && 'elegida', highlight === d.id && 'senalada', x.kind === 'varado' && 'varado')}
               tabIndex={tab(`tren:${d.id}`)} onClick={pick({ kind: 'tren', id: d.id })}
               aria-label={`${d.name}, ${CLASSES[d.cls].label.toLowerCase()}: ${n} de ${CLASSES[d.cls].capacity} plazas. ${statusText(b, x)}`}>
-              <span>{d.name}</span><b>{n}</b>
+              <span>{d.name}</span><b data-monton={piled === 'monton' ? `×${pile.length}` : undefined}>{n}</b>
             </button>
           )
         })}
@@ -339,11 +340,19 @@ export function CityMap(props: CityMapProps) {
 
 const LENGTH: Record<TrainClass, number> = { ligero: 17, metropolitano: 36, evacuacion: 55 }
 
+/** Por debajo de esta escala el plano esconde rótulos y recoge en un montón los trenes de una misma estación. */
+const FAR = 0.62
+const piles = (b: Board, s: GameState): Map<Id, Id[]> => {
+  const out = new Map<Id, Id[]>()
+  for (const d of b.trains) { const at = s.trains[d.id]!.place; if (at.kind === 'station') out.set(at.station, [...(out.get(at.station) ?? []), d.id]) }
+  return out
+}
+
 /** Posición de cada tren en el plano, también a mitad de una animación. */
 function trainSprites(b: Board, p: CityMapProps, scale: number): Map<Id, TrainSprite> {
   const out = new Map<Id, TrainSprite>(), u = 1 / scale, layout = layoutOf(b)
   const pb = p.playback, running = !!pb && pb.stage !== 'fin'
-  const parked: Record<Id, number> = {}
+  const parked: Record<Id, number> = {}, far = scale < FAR, pile = piles(b, running ? pb.turn!.result.state : p.state)
   for (const d of b.trains) {
     const t = p.state.trains[d.id]!
     const base = { cls: d.cls, fill: count(t.onboard) / CLASSES[d.cls].capacity, stalled: trainStatus(b, p.state, d.id).kind === 'varado', selected: p.selection?.kind === 'tren' && p.selection.id === d.id }
@@ -360,7 +369,7 @@ function trainSprites(b: Board, p: CityMapProps, scale: number): Map<Id, TrainSp
     if (place.kind === 'track') { along(place.track, place.from, place.progress / place.total, true); continue }
     const st = b.station.get(place.station)!, k = parked[st.id] ?? 0, dir = layout.park.get(st.id)!
     parked[st.id] = k + 1
-    out.set(d.id, { ...base, x: st.x, y: st.y + dir * (st.refuge ? 33 : 30) * u + dir * k * 19 * u, angle: 0, moving: false })
+    out.set(d.id, { ...base, x: st.x, y: st.y + dir * (st.refuge ? 33 : 30) * u + dir * k * (far && pile.get(st.id)!.length > 2 ? 6 : 19) * u, angle: 0, moving: false })
   }
   return out
 }

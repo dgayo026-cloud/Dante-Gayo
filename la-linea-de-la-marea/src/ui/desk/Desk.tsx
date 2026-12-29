@@ -122,6 +122,8 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
   }, [session, b, selection, adding, advance, onMenu])
 
   const picked = selection?.kind === 'tren' ? selection.id : null
+  // Con muchos trenes la tira se desplaza: el elegido por teclado o en el plano tiene que quedar a la vista.
+  useEffect(() => { if (picked) document.querySelector('.tren.elegido')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [picked])
   const routes = useMemo(() => (planning ? overlays(b, s, session.queue, f, picked) : []), [planning, b, s, session, f, picked])
   const etas = useMemo(() => {
     const out: Record<Id, string> = {}
