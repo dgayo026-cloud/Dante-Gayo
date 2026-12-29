@@ -69,7 +69,10 @@ export function validateOrders(b: Board, s: GameState, orders: readonly Order[])
         if (!p || !st) return add('no-existe', { pump: o.pump })
         if (st.left > 0) return add('ya-activa', { pump: p.id })
         if (st.uses <= 0) return add('sin-usos', { pump: p.id })
-        if (p.sector && !sectorPowered(b, s, p.sector)) return add('sin-corriente', { pump: p.id, sector: p.sector })
+        // Las cesiones de esta misma cola se aplican antes de que la bomba trabaje: cuentan, para bien y para mal.
+        const lent = orders.flatMap(x => (x.type === 'cesion' ? [b.feeder.get(x.feeder)] : []))
+        const fed = lent.some(f => f?.to === p.sector), drained = lent.some(f => f?.from === p.sector)
+        if (p.sector && (drained || (!fed && !sectorPowered(b, s, p.sector)))) return add('sin-corriente', { pump: p.id, sector: p.sector })
         return
       }
       case 'cesion': {

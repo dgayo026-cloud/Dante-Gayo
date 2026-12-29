@@ -32,6 +32,8 @@ export interface CityMapProps {
   etas?: Record<Id, string>
   /** Elemento señalado por el tutorial o por un aviso. */
   highlight?: Id | null
+  /** Compuertas con una orden en cola: se rotula lo que van a hacer. */
+  pending?: ReadonlySet<Id>
   onSelect?: (s: Selection | null, extend: boolean) => void
   /** Sin movimiento: ni lluvia ni flechas en marcha. */
   still: boolean
@@ -44,7 +46,11 @@ export interface CityMapProps {
 const at = (x: number, y: number, extra?: Record<string, string | number>) => ({ '--x': x, '--y': y, ...extra }) as CSSProperties
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
-/** Pasa a la izquierda el nombre de los trenes que, a la derecha, taparía el de una estación u otro tren. */
+/** Hacia dónde se aparta el nivel de una zona, de más cerca a más lejos. */
+const ASIDE = [16, 28, 40, 54, 68].flatMap(r => [[0, r], [0, -r], [r, 0], [-r, 0], [r * 0.8, r * 0.8], [-r * 0.8, r * 0.8], [r * 0.8, -r * 0.8], [-r * 0.8, -r * 0.8]] as const)
+
+/** Pasa a la izquierda el nombre de los trenes que, a la derecha, taparía el de una estación u otro tren. Con el plano lejos los
+ *  símbolos se juntan: el nivel de cada zona, que es lo que menos ocupa, busca al lado un sitio donde se lea. */
 function dodge(marks: HTMLElement) {
   const trains = [...marks.querySelectorAll<HTMLElement>('[data-tren]')]
   for (const el of trains) el.classList.remove('a-la-izquierda')
@@ -62,11 +68,25 @@ function dodge(marks: HTMLElement) {
     }
     taken.push(box)
   }
+  // Las estaciones llevan reborde y los trenes se dibujan en el lienzo, dentro de la parte vacía de su botón.
+  const pad = (el: Element, x: number, y: number) => { const r = el.getBoundingClientRect(); taken.push(new DOMRect(r.x - x, r.y - y, r.width + x * 2, r.height + y * 2)) }
+  for (const el of marks.querySelectorAll('.nota')) pad(el, 1, 1)
+  for (const el of marks.querySelectorAll('.estacion .nodo')) pad(el, 5, 5)
+  for (const el of trains) pad(el, 0, -12)
+  const far = marks.classList.contains('lejos')
+  for (const el of marks.querySelectorAll<HTMLElement>('.zona')) {
+    el.style.translate = ''
+    if (!far) continue
+    const r = el.querySelector('.zona-nivel')!.getBoundingClientRect()
+    let best = covered(r), spot: readonly [number, number] = [0, 0]
+    for (const [dx, dy] of ASIDE) { if (best < 4) break; const c = covered(new DOMRect(r.x + dx, r.y + dy, r.width, r.height)); if (c < best - 4) { best = c; spot = [dx, dy] } }
+    if (spot[0] || spot[1]) el.style.translate = `${spot[0]}px ${spot[1]}px`
+    taken.push(new DOMRect(r.x + spot[0], r.y + spot[1], r.width, r.height))
+  }
 }
 
-
 export function CityMap(props: CityMapProps) {
-  const { board: b, state: s, forecast: f = null, playback = null, selection = null, dispatching = null, etas = {}, highlight = null, onSelect, backdrop } = props
+  const { board: b, state: s, forecast: f = null, playback = null, selection = null, dispatching = null, etas = {}, highlight = null, pending, onSelect, backdrop } = props
   const layout = layoutOf(b), groups = piles(b, s)
   const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), marks = useRef<HTMLDivElement>(null)
   const view = useRef<View>({ scale: 1, x: 0, y: 0, width: 0, height: 0, dpr: 1 })
@@ -230,7 +250,15 @@ export function CityMap(props: CityMapProps) {
       const c = along + side * 2.2
       if (c < cost) { cost = c; best = el }
     }
-    best?.focus()
+    best?.focus({ preventScroll: true })
+  }
+  /** Con el plano acercado, lo que recibe el foco del teclado se trae a la vista. */
+  const reveal = (el: HTMLElement) => {
+    if (!el.matches(':focus-visible')) return
+    const r = el.getBoundingClientRect(), o = box.current!.getBoundingClientRect(), v = view.current, edge = Math.min(70, o.width / 4, o.height / 4)
+    const x = r.left + r.width / 2 - o.left, y = r.top + r.height / 2 - o.top
+    const dx = x < edge ? edge - x : x > o.width - edge ? o.width - edge - x : 0, dy = y < edge ? edge - y : y > o.height - edge ? o.height - edge - y : 0
+    if (dx || dy) { v.x += dx; v.y += dy; touched.current = true; apply() }
   }
 
   const pick = (sel: Selection) => (e: { shiftKey: boolean }) => onSelect?.(sel, e.shiftKey)
@@ -256,7 +284,7 @@ export function CityMap(props: CityMapProps) {
   return (
     <div className={cx('mapa', dragging && 'arrastrando', backdrop && 'de-fondo', goes && 'eligiendo')} ref={box} onKeyDown={backdrop ? undefined : onKey}>
       <canvas ref={canvas} aria-hidden="true" />
-      <div className="marcas" ref={marks} inert={backdrop} role="group" aria-label="Plano de la red. Usa las flechas para moverte entre estaciones, trenes y compuertas.">
+      <div className="marcas" ref={marks} inert={backdrop} role="group" onFocus={backdrop ? undefined : e => reveal(e.target)} aria-label="Plano de la red. Usa las flechas para moverte entre estaciones, trenes y compuertas.">
         {!backdrop && b.zones.map(z => {
           const p = layout.zone.get(z.id)!, lv = s.levels[z.id] ?? 0, next = f?.steps[0]?.state.levels[z.id] ?? lv, up = next - lv
           const cotas = [...b.stations.filter(x => x.zone === z.id).map(x => x.cota), ...b.tracks.filter(x => x.zone === z.id).map(x => x.cota)]
@@ -272,12 +300,12 @@ export function CityMap(props: CityMapProps) {
         })}
         {b.tracks.map(t => {
           const cut = f?.cutAt[t.id], st = s.tracks[t.id]!, sees = trackDanger(b, s, f, t.id)
-          const powered = sectorPowered(b, s, t.sector)
+          const powered = sectorPowered(b, f?.during[0] ?? s, t.sector)
           const notes: ReactNode[] = []
           if (sees === 'riesgo' && cut !== undefined) notes.push(<span key="c" className="nota riesgo"><Icon name="ola" size={12} />{cut - s.turn}</span>)
           if (st.crossings !== null) notes.push(<span key="x" className={cx('nota', st.crossings <= 1 && 'grave')}>×{st.crossings}</span>)
           if (st.blocked > 0) notes.push(<span key="o" className="nota grave"><Icon name="aviso" size={12} />{st.blocked}</span>)
-          if (!powered && sees !== 'cortada') notes.push(<span key="p" className="nota apagada"><Icon name="rayo" size={11} />sin luz</span>)
+          if (!powered && sees !== 'cortada') notes.push(<span key="p" className="nota apagada"><Icon name="rayo" size={11} />sin corriente</span>)
           if (!notes.length) return null
           const gate = (b.gatesOfTrack.get(t.id)?.length ?? 0) > 0
           const p = pointOn(b, t, gate ? 0.26 : 0.5), a = pointOn(b, t, 0.45), c = pointOn(b, t, 0.55), l = Math.hypot(c.x - a.x, c.y - a.y) || 1
@@ -301,11 +329,11 @@ export function CityMap(props: CityMapProps) {
           </button>
         ))}
         {b.gates.map(g => {
-          const p = layout.gate.get(g.id)!, gs = s.gates[g.id]!
+          const p = layout.gate.get(g.id)!, gs = s.gates[g.id]!, next = gs === 'abierta' ? 'se cierra' : 'se abre'
           return (
-            <button key={g.id} className={cx('marca puerta', gs, isSel('compuerta', g.id) && 'elegida', highlight === g.id && 'senalada')} style={at(p.x, p.y, { '--giro': `${layout.gateAngle.get(g.id)! + Math.PI / 2}rad` })}
-              tabIndex={tab(`compuerta:${g.id}`)} onClick={pick({ kind: 'compuerta', id: g.id })} aria-label={`${g.name}: ${gs}`}>
-              <span className="hoja" /><span className="rotulo-puerta">{gs === 'abierta' ? 'compuerta' : gs}</span>
+            <button key={g.id} className={cx('marca puerta', gs, pending?.has(g.id) && 'pendiente', isSel('compuerta', g.id) && 'elegida', highlight === g.id && 'senalada')} style={at(p.x, p.y, { '--giro': `${layout.gateAngle.get(g.id)! + Math.PI / 2}rad` })}
+              tabIndex={tab(`compuerta:${g.id}`)} onClick={pick({ kind: 'compuerta', id: g.id })} aria-label={`${g.name}: ${gs}${pending?.has(g.id) ? `, ${next}` : ''}`}>
+              <span className="hoja" /><span className="rotulo-puerta">{pending?.has(g.id) ? next : gs === 'abierta' ? 'compuerta' : gs}</span>
             </button>
           )
         })}
@@ -391,7 +419,8 @@ function paint(ctx: CanvasRenderingContext2D, b: Board, terrain: Terrain, p: Cit
     levels = Object.fromEntries(Object.keys(c).map(z => [z, (a[z] ?? 0) + ((c[z] ?? 0) - (a[z] ?? 0)) * k]))
   }
   const next = !playing && f?.steps[0] ? f.steps[0].state.levels : null
-  const dark = b.sectors.filter(x => !sectorPowered(b, s, x.id)).map(x => x.id)
+  // Con las órdenes en cola ya aplicadas: una cesión enseña lo que apaga antes de avanzar.
+  const live = f?.during[0] ?? s, dark = b.sectors.filter(x => !sectorPowered(b, live, x.id)).map(x => x.id)
   const key = [v.scale, v.x, v.y, v.width, v.height, v.dpr, dark.join(), Object.values(levels).map(n => n.toFixed(3)).join(), next ? Object.values(next).join() : ''].join('|')
 
   if (cache.current?.key !== key) {
@@ -413,7 +442,7 @@ function paint(ctx: CanvasRenderingContext2D, b: Board, terrain: Terrain, p: Cit
   const picked = p.selection?.kind === 'tren' ? p.selection.id : null
   const cls = picked ? b.train.get(picked)!.cls : null
   for (const t of b.tracks) {
-    const look = trackLook(b, s, t.id, trackDanger(b, s, f, t.id), sectorPowered(b, s, t.sector))
+    const look = trackLook(b, s, t.id, trackDanger(b, s, f, t.id), sectorPowered(b, live, t.sector))
     drawTrack(ctx, b, t, { ...look, faded: !!cls && !!t.classes && !t.classes.includes(cls), selected: (p.selection?.kind === 'tramo' && p.selection.id === t.id) || p.highlight === t.id }, cls, u)
   }
   const list = [...(p.routes ?? [])].sort((x, y) => Number(x.strong) - Number(y.strong))

@@ -23,7 +23,7 @@ export function keyMoments(end: GameState): Moment[] {
   }
   const alone = (e: GameEvent | null | undefined, name: string): Moment | null => (e ? { turn: e.turn, name, events: [e] } : null)
   const saved = peak(e => e.type === 'baja', n => `${n} a salvo`)
-  const other = peak(e => e.type === 'aislada' || e.type === 'parado', n => `${n} sin salida`)
+  const other = peak(e => e.type === 'aislada' || e.type === 'atrapado' || e.type === 'parado', n => `${n} sin salida`)
     ?? alone(end.log.find(e => e.type === 'compuerta-cerrada'), 'La compuerta') ?? alone(turningPoint(end), 'El primer corte')
   if (saved && other?.turn === saved.turn) return [{ ...saved, events: [...saved.events, ...other.events] }]
   return [saved, other].filter(m => m !== null).sort((p, q) => p.turn - q.turn)

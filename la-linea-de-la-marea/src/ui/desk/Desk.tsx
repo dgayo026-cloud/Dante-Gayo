@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  CLASSES, count, fieldCount, forecast, isField, orderKey, planRoutes, planVia, rescued, routeOrigin, toLegs, trainStatus,
+  CLASSES, count, fieldCount, isField, orderKey, rescued, routeOrigin, trainStatus,
   type GameEvent, type Id, type Order,
 } from '../../engine/index.ts'
 import type { Session } from '../../game/session.ts'
@@ -8,8 +8,9 @@ import { clockAt, eventText, failureText, issueText, orderText, scheduledText, s
 import { Button, cx, Meter } from '../common.tsx'
 import { Icon } from '../icons.tsx'
 import { CityMap, type Selection } from '../map/CityMap.tsx'
+import { choices, keepModes, stopsBefore } from '../planning.ts'
 import { usePlayback, type Turn } from '../playback.ts'
-import { focusOf, mainRisk, overlays, worthTelling } from '../reading.ts'
+import { focusOf, mainRisk, missed, overlays, worthTelling } from '../reading.ts'
 import { sound } from '../sound.ts'
 import { Inspector } from './Inspector.tsx'
 import { RadioBox, useRadio } from './Radio.tsx'
@@ -28,10 +29,13 @@ export interface DeskProps {
   notice?: string | null
 }
 
-type Tab = 'detalle' | 'prevision' | 'parte'
+type Tab = 'detalle' | 'prevision' | 'ordenes' | 'parte'
+const TABS: Record<Tab, string> = { detalle: 'Detalle', prevision: 'Previsión', ordenes: 'Órdenes', parte: 'Parte' }
 
 /** Milisegundos tras un turno en los que avanzar no hace nada. Menos de lo que se tarda en decidir algo. */
 const REST = 400
+/** Pantallas donde el panel lateral solo enseña una pestaña a la vez. Igual que en styles.css. */
+const SMALL = '(max-width: 900px), (max-height: 560px)'
 
 export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinished, onToggleSound, notice }: DeskProps) {
   useSyncExternalStore(session.subscribe, session.getVersion)
@@ -39,6 +43,8 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
   const [selection, setSelection] = useState<Selection | null>(null)
   const [adding, setAdding] = useState(false)
   const [tab, setTab] = useState<Tab>('prevision')
+  // En pantallas grandes la ficha está siempre a la vista y elegir algo no cierra el parte.
+  const showSheet = useCallback(() => { if (matchMedia(SMALL).matches) setTab('detalle') }, [])
   const [legend, setLegend] = useState(false)
   const [toast, setToast] = useState<{ text: string; id: number } | null>(null)
   const say = useCallback((text: string) => setToast({ text, id: Date.now() }), [])
@@ -52,8 +58,10 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
   useEffect(() => { if (!resting) return; const t = setTimeout(() => setResting(false), REST); return () => clearTimeout(t) }, [resting, session.state])
   const playback = usePlayback(turn, session.state, { instant: prefs.instant, speed: 1, onDone: settle })
   const s = playback.shown, planning = session.planning, f = session.forecast
-  const radio = useRadio(session)
   const guide = useTutorial(session, tutorial, selection, onTutorialEnd)
+  const radio = useRadio(session, !!guide.step)
+  // Paradas pedidas por el jugador para cada tren: las alternativas de ruta tienen que respetarlas.
+  const [asked, setAsked] = useState<Readonly<Record<Id, readonly Id[]>>>({})
 
   // Sonido de cada fase.
   useEffect(() => {
@@ -62,14 +70,16 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
     if (playback.stage === 'ordenes' && has('compuerta-cerrada', 'compuerta-abierta')) sound.gate()
     if (playback.stage === 'marcha' && turn.result.moves.some(m => m.p1 > m.p0)) sound.rails()
     if (playback.stage === 'gente') { if (has('baja')) sound.safe(); else if (has('sube', 'transbordo')) sound.board() }
-    if (playback.stage === 'agua') { sound.tide(); if (has('aislada', 'parado', 'estacion-inundada')) sound.alarm() }
+    if (playback.stage === 'agua') { sound.tide(); if (has('aislada', 'atrapado', 'parado', 'estacion-inundada')) sound.alarm() }
   }, [playback.stage, turn])
 
   useEffect(() => { if (session.state.phase === 'terminada' && !session.resolving) onFinished() }, [session, session.state, session.resolving, onFinished])
   useEffect(() => { setAdding(false) }, [selection, session.state.turn])
   // En el móvil la radio quita sitio a la ficha: al tocar algo se recoge. El mensaje sigue en el parte.
-  const spoken = radio.current?.id
-  useEffect(() => { if (selection && spoken && matchMedia('(max-width: 900px)').matches) radio.close(spoken) }, [selection])
+  useEffect(() => { if (selection && radio.current && matchMedia(SMALL).matches) radio.fold() }, [selection])
+  // Una ficha nueva empieza por arriba: en el móvil, si no, se abre a media altura y tapa su propio aviso.
+  const sheet = useRef<HTMLDivElement>(null), picks = `${selection?.kind}:${selection?.id}`
+  useLayoutEffect(() => { if (sheet.current) sheet.current.scrollTop = 0 }, [picks])
 
   const order = useCallback((o: Order): boolean => {
     const issues = session.put(o)
@@ -81,19 +91,18 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
   const dispatch = useCallback((train: Id, station: Id, extend = false) => {
     if (!session.planning) return
     const t = session.state.trains[train]!, queued = session.queue.find((o): o is Extract<Order, { type: 'ruta' }> => o.type === 'ruta' && o.train === train)
-    const base = forecast(b, session.state, session.queue.filter(o => orderKey(o) !== `ruta:${train}`))
-    const before = queued?.legs ?? t.route, here = queued?.here ?? t.mode
-    const chained = extend && before.length > 0
-    const plan = chained ? planVia(b, session.state, base, train, [...before.map(l => l.to), station]) : planRoutes(b, session.state, base, train, station)
+    const before = extend ? queued?.legs ?? t.route : [], mode = queued?.here ?? t.mode
+    const here = mode === 'deja' && !b.station.get(routeOrigin(t))?.transfer ? 'para' : mode
+    const plan = choices(session, train, station, before.map(l => l.to), here)
     if (!plan.ok) { sound.refuse(); say(failureText(b, train, plan.failure)); return }
-    const legs = toLegs(b, session.state, plan.options[0]!.legs)
-    if (chained) before.forEach((l, i) => { if (legs[i]?.track === l.track) legs[i] = l })
-    if (order({ type: 'ruta', train, legs, here: here === 'deja' && !b.station.get(routeOrigin(t))?.transfer ? 'para' : here })) {
+    if (order({ type: 'ruta', train, legs: keepModes(plan.options[0]!, before), here })) {
+      const stops = before.length ? [...stopsBefore(session, before, asked[train]), before.at(-1)!.to] : []
+      setAsked(a => ({ ...a, [train]: [...stops, station] }))
       setSelection({ kind: 'tren', id: train })
-      setTab(x => (x === 'parte' ? 'detalle' : x))
+      showSheet()
       setAdding(false)
     }
-  }, [session, b, order, say])
+  }, [session, b, order, say, asked])
 
   const select = useCallback((sel: Selection | null, extend = false) => {
     const train = selection?.kind === 'tren' ? selection.id : null
@@ -101,7 +110,7 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
       const t = session.state.trains[train]!
       if (routeOrigin(t) !== sel.id || extend || adding) { dispatch(train, sel.id, extend || adding); return }
     }
-    if (sel) { sound.select(); setTab('detalle') }
+    if (sel) { sound.select(); showSheet() }
     setSelection(sel)
   }, [selection, session, dispatch, adding])
 
@@ -115,15 +124,16 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
-      if (document.querySelector('dialog[open]') || el.closest('input,textarea,select')) return
+      // En una opción marcada no se escribe: los atajos siguen valiendo. Las letras de una lista son suyas.
+      if (document.querySelector('dialog[open]') || el.closest('textarea,input:not([type=radio],[type=checkbox],[type=range])')) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); if (session.undo()) sound.undo(); return }
-      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'Escape' && el.closest('select'))) return
       // Sin preventDefault, el mismo Escape que abre el menú se lo cierra el navegador.
       if (e.key === 'Escape') { e.preventDefault(); if (adding) setAdding(false); else if (selection) setSelection(null); else onMenu(); return }
       if (e.repeat) return
       if (e.key.toLowerCase() === 'a') { e.preventDefault(); advance(); return }
       const n = Number(e.key)
-      if (n >= 1 && n <= b.trains.length) { sound.select(); setSelection({ kind: 'tren', id: b.trains[n - 1]!.id }); setTab('detalle') }
+      if (n >= 1 && n <= b.trains.length) { sound.select(); setSelection({ kind: 'tren', id: b.trains[n - 1]!.id }); showSheet() }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
@@ -147,9 +157,39 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
   const saved = rescued(s), aboard = b.trains.reduce((n, d) => n + count(s.trains[d.id]!.onboard), 0)
   const used = fieldCount(session.queue), canEnd = planning && saved >= sc.objective
   const ending = session.queue.some(o => o.type === 'fin')
+  // Para quien no ve el plano: qué ha pasado al acabar el turno y qué es lo más urgente. Solo cambia con el turno.
+  const gates = useMemo(() => new Set(session.queue.flatMap(o => (o.type === 'compuerta' ? [o.gate] : []))), [session, session.version])
+  const [told, setTold] = useState('')
+  useEffect(() => {
+    if (!planning || !session.history.length) return
+    const events = worthTelling(session.state.log.filter(e => e.turn === session.state.turn), true).map(e => eventText(b, e))
+    setTold([`Turno ${session.state.turn} resuelto, ${clockAt(sc.clock, session.state.turn)}. ${saved} de ${sc.objective} a salvo.`, ...events, risk ? `Atención: ${risk.text}` : ''].filter(Boolean).join(' '))
+  }, [planning, session.state])
+  // Lo que se pulsa puede desaparecer al pulsarlo: si el teclado se queda sin sitio, sigue en la ficha.
+  useEffect(() => {
+    if (selection && document.activeElement === document.body) sheet.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
+  }, [picks, session.version])
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => { root.current?.focus({ preventScroll: true }) }, [])
+
+  const cola = (
+    <div className="cola">
+      <div className="cola-cabeza">
+        {sc.interventions === 0 ? <span className="fichas-campo">Órdenes de este turno</span> : <span className="fichas-campo" title="Intervenciones de campo por turno: compuertas, bombas y cesiones. Mover trenes no gasta.">
+          Intervenciones {Array.from({ length: sc.interventions }, (_, i) => <i key={i} className={cx(i < used && 'gastada')} />)}<span className="vh">{used} de {sc.interventions} usadas</span>
+        </span>}
+      </div>
+      <ul>
+        {session.queue.map(o => (
+          <li key={orderKey(o)} className={cx(isField(o) && 'campo')}><span>{orderText(b, o)}</span><button className="icono" disabled={!planning} onClick={() => { session.remove(orderKey(o)); sound.undo() }} aria-label={`Quitar: ${orderText(b, o)}`}><Icon name="cerrar" size={12} /></button></li>
+        ))}
+        {!session.queue.length && <li className="vacia">{planning ? 'Sin órdenes nuevas este turno' : ' '}</li>}
+      </ul>
+    </div>
+  )
 
   return (
-    <div className="mesa">
+    <div className="mesa" ref={root} tabIndex={-1} aria-label={`${sc.name}, mesa de control`} role="group">
       <header className="banda">
         <button className="icono" onClick={onMenu} aria-label="Menú" title="Menú (Esc)"><Icon name="menu" size={20} /></button>
         <div className="reloj"><b>{clockAt(sc.clock, s.turn)}</b><span>{sc.name}{session.mode === 'practica' ? ' · Práctica' : ''}</span></div>
@@ -163,31 +203,33 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
 
       <main className="plano">
         <CityMap board={b} state={s} forecast={planning ? f : null} playback={playback} selection={selection} dispatching={planning ? picked : null} routes={routes} etas={etas}
-          highlight={guide.step?.point ?? null} onSelect={select} still={prefs.still} rain={prefs.rain}>
+          highlight={guide.step?.point ?? null} pending={gates} onSelect={select} still={prefs.still} rain={prefs.rain}>
           <div className="avisos">
-            {risk && <button className={cx('riesgo-principal', risk.sev)} onClick={() => { if (risk.focus) { setSelection(risk.focus); setTab('detalle') } }}><Icon name="aviso" size={15} />{risk.text}</button>}
+            {risk && <button className={cx('riesgo-principal', risk.sev)} onClick={() => { if (risk.focus) { setSelection(risk.focus); showSheet() } }}><Icon name="aviso" size={15} />{risk.text}</button>}
             {planning && picked && !routes.some(r => r.train === picked) && !adding && s.trains[picked]!.place.kind === 'station' && <p className="indicacion"><Icon name="bandera" size={14} />Elige el destino de {b.train.get(picked)!.name}</p>}
             {adding && <p className="indicacion"><Icon name="mas" size={14} />Elige la siguiente parada</p>}
           </div>
-          <Leyenda open={legend} onToggle={() => setLegend(!legend)} />
+          <Leyenda open={legend} power={b.sectors.length > 1} onToggle={() => setLegend(!legend)} />
         </CityMap>
       </main>
       <div className="comunicados">
         <TutorialBox guide={guide} />
         {!guide.step && <RadioBox radio={radio} />}
+        <p className="vh" role="status">{told}</p>
       </div>
 
       <aside className="lateral" data-tab={tab}>
         <div className="fichas-tab" role="tablist" aria-label="Panel">
-          {(['detalle', 'prevision', 'parte'] as Tab[]).map(k => (
-            <button key={k} role="tab" id={`tab-${k}`} aria-selected={tab === k} aria-controls={`panel-${k}`} className={k} onClick={() => setTab(k)}>{k === 'detalle' ? 'Detalle' : k === 'prevision' ? 'Previsión' : 'Parte'}</button>
+          {(Object.keys(TABS) as Tab[]).map(k => (
+            <button key={k} role="tab" id={`tab-${k}`} aria-selected={tab === k} aria-controls={`panel-${k}`} className={k} onClick={() => setTab(k)}>{TABS[k]}{k === 'ordenes' && session.queue.length > 0 && <i className={cx('cuenta', used > 0 && 'campo')}>{session.queue.length}</i>}</button>
           ))}
           <button className="icono solo-movil" aria-expanded={legend} aria-label="Leyenda" title="Leyenda" onClick={() => setLegend(!legend)}><Icon name="ayuda" /></button>
         </div>
-        <div className="panel detalle" id="panel-detalle" role="tabpanel" aria-labelledby="tab-detalle">
-          <Inspector session={session} state={s} selection={selection} onSelect={x => { setSelection(x); if (x) setTab('detalle') }} onOrder={order} onDispatch={dispatch} adding={adding} onAdding={setAdding} />
+        <div className="panel detalle" id="panel-detalle" role="tabpanel" aria-labelledby="tab-detalle" ref={sheet}>
+          <Inspector session={session} state={s} selection={selection} onSelect={x => { setSelection(x); if (x) showSheet() }} onOrder={order} onDispatch={dispatch} adding={adding} onAdding={setAdding} asked={asked} />
         </div>
         <div className="panel prevision" id="panel-prevision" role="tabpanel" aria-labelledby="tab-prevision"><ForecastPanel session={session} onSelect={select} /></div>
+        <div className="panel ordenes" id="panel-ordenes" role="tabpanel" aria-labelledby="tab-ordenes">{cola}</div>
         <div className="panel parte" id="panel-parte" role="tabpanel" aria-labelledby="tab-parte"><LogPanel session={session} upTo={s.turn} radio={radio.heard} onSelect={select} /></div>
       </aside>
 
@@ -200,7 +242,7 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
             const eta = goal && planning ? f.steps.flatMap(y => y.moves.filter(m => m.train === d.id && m.arrived).map(m => ({ to: m.to, turn: y.turn }))).at(-1) : null
             return (
               <button key={d.id} className={cx('tren', picked === d.id && 'elegido', x.kind)} aria-pressed={picked === d.id} title={`Seleccionar ${d.name} (${i + 1})`}
-                onClick={() => { sound.select(); setSelection(picked === d.id ? null : { kind: 'tren', id: d.id }); setTab('detalle') }}>
+                onClick={() => { sound.select(); setSelection(picked === d.id ? null : { kind: 'tren', id: d.id }); showSheet() }}>
                 <span className="tren-nombre"><Icon name={d.cls} size={20} />{d.name}<kbd>{i + 1}</kbd></span>
                 <Meter value={n} max={cap} label={`${n} de ${cap} plazas`} /><span className="cifra">{n}/{cap}</span>
                 <span className="tren-estado">{goal ? <><Icon name="flecha" size={12} />{stationName(b, goal)}{eta?.to === goal && <em>T{eta.turn}</em>}{x.kind === 'espera' && <em className="ambar">espera</em>}{x.kind === 'varado' && <em className="grave">{x.reason === 'agua' ? 'varado' : 'sin corriente'}</em>}</>
@@ -209,24 +251,12 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
             )
           })}
         </div>
-        <div className="cola">
-          <div className="cola-cabeza">
-            {sc.interventions === 0 ? <span className="fichas-campo">Órdenes de este turno</span> : <span className="fichas-campo" title="Intervenciones de campo por turno: compuertas, bombas y cesiones. Mover trenes no gasta.">
-              Intervenciones {Array.from({ length: sc.interventions }, (_, i) => <i key={i} className={cx(i < used && 'gastada')} />)}<span className="vh">{used} de {sc.interventions} usadas</span>
-            </span>}
-          </div>
-          <ul>
-            {session.queue.map(o => (
-              <li key={orderKey(o)} className={cx(isField(o) && 'campo')}><span>{orderText(b, o)}</span><button className="icono" disabled={!planning} onClick={() => { session.remove(orderKey(o)); sound.undo() }} aria-label={`Quitar: ${orderText(b, o)}`}><Icon name="cerrar" size={12} /></button></li>
-            ))}
-            {!session.queue.length && <li className="vacia">{planning ? 'Sin órdenes nuevas este turno' : ' '}</li>}
-          </ul>
-        </div>
+        {cola}
         <div className="mandos">
-          {risk && <button className={cx('riesgo-movil', risk.sev)} onClick={() => { if (risk.focus) { setSelection(risk.focus); setTab('detalle') } }}>{risk.text}</button>}
+          {risk && <button className={cx('riesgo-movil', risk.sev)} onClick={() => { if (risk.focus) { setSelection(risk.focus); showSheet() } }}>{risk.text}</button>}
           {canEnd && <Button kind="suave" icon="hecho" aria-pressed={ending} className={cx(ending && 'activo')} onClick={() => (ending ? session.remove('fin') : order({ type: 'fin' }))}>{ending ? 'Acaba este turno' : 'Cerrar servicio'}</Button>}
           <Button icon="deshacer" disabled={!session.canUndo} onClick={() => { if (session.undo()) sound.undo() }} title="Deshacer la última orden (Ctrl+Z)" aria-label="Deshacer la última orden"><span className="solo-ancho">Deshacer</span></Button>
-          <button type="button" className={cx('avanzar', !planning && 'saltando')} onClick={advance} aria-disabled={(planning && resting) || undefined} disabled={s.phase === 'terminada' && !session.resolving} title={planning ? 'Avanzar turno (A)' : 'Saltar la animación (A)'}>
+          <button type="button" className={cx('avanzar', !planning && 'saltando')} onClick={advance} onKeyDown={e => { if (e.repeat) e.preventDefault() }} aria-disabled={(planning && resting) || undefined} disabled={s.phase === 'terminada' && !session.resolving} title={planning ? 'Avanzar turno (A)' : 'Saltar la animación (A)'}>
             <Icon name={planning ? 'avanzar' : 'saltar'} size={20} /><span>{planning ? 'Avanzar turno' : 'Saltar'}<small>{planning ? `${s.turn + 1} de ${sc.turns}` : 'animación'}</small></span>
           </button>
         </div>
@@ -271,11 +301,13 @@ function ForecastPanel({ session, onSelect }: { session: Session; onSelect: (s: 
     <div className="sucesos">
       <p className="aclaracion">Con las órdenes en cola y si nada más cambia.</p>
       {steps.map((x, i) => {
-        const list = worthTelling(x.events)
+        const list = worthTelling(x.events), left = missed(b, f, i)
         return (
           <section key={x.turn}>
             <h3>{i === 0 ? 'Este turno' : `Turno ${x.turn}`}<span>{clockAt(clock, x.turn)}</span></h3>
-            <ul className="previstos">{list.map((e, k) => <EventLine key={k} e={e} text={eventText(b, e, true)} onSelect={onSelect} />)}{!list.length && <li className="nada">Sin novedades.</li>}</ul>
+            <ul className="previstos">{list.map((e, k) => <EventLine key={k} e={e} text={eventText(b, e, true)} onSelect={onSelect} />)}
+              {left.map(m => <li key={`${m.train}${m.station}`} className={m.sev}><button onClick={() => onSelect({ kind: 'estacion', id: m.station })}>{m.text}</button></li>)}
+              {!list.length && !left.length && <li className="nada">Sin novedades.</li>}</ul>
           </section>
         )
       })}
@@ -310,7 +342,7 @@ function LogPanel({ session, upTo, radio, onSelect }: { session: Session; upTo: 
   )
 }
 
-function Leyenda({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+function Leyenda({ open, power, onToggle }: { open: boolean; power: boolean; onToggle: () => void }) {
   return (
     <div className={cx('leyenda', open && 'abierta')}>
       <button className="boton suave" aria-expanded={open} aria-label="Leyenda" onClick={onToggle}><Icon name="ayuda" /><span className="solo-escritorio">Leyenda</span></button>
@@ -323,6 +355,7 @@ function Leyenda({ open, onToggle }: { open: boolean; onToggle: () => void }) {
           <li><i className="l corte" />Cortada por el agua</li>
           <li><i className="l puente" />Puente: cruza el mar. ×3 son los cruces que aguanta</li>
           <li><i className="l tunel" />Túnel</li>
+          {power && <li><i className="l apagada" />Sin corriente: ningún tren entra ni sigue</li>}
           <li><i className="l ruta" />Ruta del tren elegido</li>
         </ul>
       )}

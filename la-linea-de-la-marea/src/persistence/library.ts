@@ -7,10 +7,10 @@ import type { GameMode, Session } from '../game/session.ts'
 import type { Difficulty } from '../scenarios/difficulty.ts'
 import { isId, isObj, own, readDraft, type Obj, type ValidationIssue } from '../scenarios/validate.ts'
 import {
-  GAME_MODES, fileText, isDifficulty, isMode, makeSave, makeScenarioFile, parseFile, readHeader, readResult, resultOf,
+  GAME_MODES, fileText, isDifficulty, isMode, makeReplay, makeSave, makeScenarioFile, parseFile, readHeader, readResult, resultOf, sessionFromSave,
   type FileError, type ReplayFile, type ReplayResult, type SaveFile,
 } from './format.ts'
-import type { KeyValueStore, StoreResult } from './storage.ts'
+import { ELSEWHERE, type KeyValueStore, type StoreResult } from './storage.ts'
 
 export interface Preferences {
   sound: boolean
@@ -36,6 +36,8 @@ export interface RecordOutcome {
   /** Si no se pudo guardar, por qué. */
   stored: StoreResult
 }
+/** Cómo ha quedado apuntada una partida terminada. */
+export interface Settled { record: RecordOutcome | null; replay: SavedReplay | null }
 export interface CampaignProgress { completed: Id[]; unlocked: Id[]; next: Id | null }
 
 export const MAX_REPLAYS = 20
@@ -60,6 +62,10 @@ export interface LibraryOptions {
 export class Library {
   /** Partidas cuyo contenido ya se sabe que está bien, para no volver a comprobarlo en cada guardado. */
   private sound = new Set<GameMode>()
+  /** Lo que esta pestaña sabe que hay en cada hueco. Si al ir a escribir hay otra cosa, la ha puesto otra pestaña. */
+  private known = new Map<GameMode, string | null>()
+  /** Marcas, progreso y preferencias que no se han podido escribir: valen mientras la página siga abierta. */
+  private unwritten = new Map<string, Obj>()
   private readonly store: KeyValueStore
   private readonly options: LibraryOptions
   constructor(store: KeyValueStore, options: LibraryOptions = {}) { this.store = store; this.options = options }
@@ -68,16 +74,25 @@ export class Library {
   // ── Partida activa, una por modo ──────────────────────────────────────────
 
   /** Guarda la partida en el hueco de su modo. Se llama al terminar de resolver cada turno. */
-  saveGame(session: Session): StoreResult { return this.putGame(makeSave(session, this.now())) }
-  /** Igual, con un fichero ya leído por `parseFile`: para importar. */
+  saveGame(session: Session): StoreResult { return this.taken(session.mode) ? ELSEWHERE : this.putGame(makeSave(session, this.now())) }
+  /** Da por visto lo que hay ahora en el hueco: a partir de aquí, guardar lo sustituye. Dice si es esta misma partida. */
+  claim(session: Session): boolean {
+    const raw = this.store.get(KEYS.games + session.mode)
+    this.known.set(session.mode, raw)
+    if (raw === null) return false
+    const head = readHeader(raw), mine = makeSave(session)
+    return head.ok && own(head.data, 'check') === mine.check && JSON.stringify(own(head.data, 'turns')) === JSON.stringify(mine.turns)
+  }
+  private taken(mode: GameMode): boolean { return this.known.has(mode) && this.store.get(KEYS.games + mode) !== this.known.get(mode) }
+  /** Igual que `saveGame`, con un fichero ya leído por `parseFile`: para importar. Sustituye lo que haya. */
   putGame(file: SaveFile): StoreResult {
     const key = KEYS.games + file.mode
     if (!this.sound.has(file.mode)) {
       const old = this.loadGame(file.mode)
       if (old.status === 'danada') { const kept = this.setAside(key, old.raw); if (!kept.ok) return kept }
     }
-    const r = this.store.set(key, fileText(file))
-    if (r.ok) this.sound.add(file.mode)
+    const text = fileText(file), r = this.store.set(key, text)
+    if (r.ok) { this.sound.add(file.mode); this.known.set(file.mode, text) }
     return r
   }
   loadGame(mode: GameMode): LoadedGame {
@@ -99,7 +114,31 @@ export class Library {
     return GAME_MODES.flatMap(mode => { const game = this.loadGame(mode); return game.status === 'vacia' ? [] : [{ mode, game }] })
       .sort((p, q) => when(q.game) - when(p.game) || 0)
   }
-  clearGame(mode: GameMode): void { this.store.remove(KEYS.games + mode); this.sound.add(mode) }
+  clearGame(mode: GameMode): void { this.store.remove(KEYS.games + mode); this.sound.add(mode); this.known.set(mode, null) }
+
+  /** Cierra una partida terminada: marca, progreso y repetición, y deja libre su hueco. Si no cabe todo, el hueco se vacía antes
+   *  para hacer sitio; y si ni así, la partida terminada se queda guardada para volver a intentarlo otro día. */
+  settle(session: Session): Settled {
+    if (session.mode === 'editor') return { record: null, replay: null }
+    const mine = !this.taken(session.mode), keep = () => this.saveReplay(makeReplay(session, session.scenario.name, this.now()))
+    const record = this.recordResult(session)
+    let replay = keep()
+    if ((!replay.ok || record?.stored.ok === false) && mine) {
+      this.clearGame(session.mode)
+      if (record) record.stored = this.flush()
+      if (!replay.ok) replay = keep()
+    }
+    if (mine) { if (replay.ok && record?.stored.ok !== false) this.clearGame(session.mode); else this.saveGame(session) }
+    return { record, replay }
+  }
+  /** Al abrir el juego: apunta las partidas que terminaron y no llegaron a cerrarse. */
+  settlePending(): void {
+    for (const { game } of this.savedGames()) if (game.status === 'ok' && game.file.state.phase === 'terminada') {
+      const session = sessionFromSave(game.file)
+      this.claim(session)
+      this.settle(session)
+    }
+  }
 
   // ── Marcas y progreso ─────────────────────────────────────────────────────
 
@@ -219,15 +258,26 @@ export class Library {
     return this.store.keys().filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length)).filter(id => /^[1-9]\d{0,8}$/.test(id))
   }
   private readJson(key: string): { value: Obj; broken: string | null } {
-    const raw = this.store.get(key)
-    if (raw === null) return { value: {}, broken: null }
-    try { const value: unknown = JSON.parse(raw); if (isObj(value)) return { value, broken: null } } catch { /* se trata como dañado */ }
-    return { value: {}, broken: raw }
+    const raw = this.store.get(key), mine = this.unwritten.get(key)
+    if (raw === null) return { value: { ...mine }, broken: null }
+    try { const value: unknown = JSON.parse(raw); if (isObj(value)) return { value: { ...value, ...mine }, broken: null } } catch { /* se trata como dañado */ }
+    return { value: { ...mine }, broken: raw }
   }
   private patchJson(key: string, change: object): StoreResult {
     const { value, broken } = this.readJson(key)
     if (broken !== null) { const kept = this.setAside(key, broken); if (!kept.ok) return kept }
-    return this.store.set(key, JSON.stringify({ ...value, ...change }))
+    return this.write(key, { ...value, ...change }, change)
+  }
+  private write(key: string, value: object, change: object): StoreResult {
+    const r = this.store.set(key, JSON.stringify(value))
+    if (r.ok) this.unwritten.delete(key); else this.unwritten.set(key, { ...this.unwritten.get(key), ...change })
+    return r
+  }
+  /** Vuelve a intentar lo que no se pudo escribir. */
+  private flush(): StoreResult {
+    let last = DONE
+    for (const [key, change] of [...this.unwritten]) { const r = this.write(key, this.readJson(key).value, change); if (!r.ok) last = r }
+    return last
   }
 }
 

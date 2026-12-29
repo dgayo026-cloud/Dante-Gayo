@@ -486,9 +486,10 @@ function draftScenario(rng: Rng, config: FreeConfig, id: Id): Draft {
     events.push({ id: 'corte', type: 'corte', sector: 'costa', turn, notice }, { id: 'restablece', type: 'restablece', sector: 'costa', turn: turn + rng.int(2, 3), notice: 9 })
     feeders.push({ id: 'cesion', name: 'Ciudad a Costa', from: 'ciudad', to: 'costa', duration: 3 })
   }
-  if (!calm && rng.chance(wild ? 60 : 40)) {
+  // En Temible hay siempre al menos un suceso que puede no cumplirse.
+  if (!calm && (rng.chance(wild ? 60 : 40) || (wild && !events.some(e => e.chance !== undefined)))) {
     const options = tracks.filter((_, i) => edges[i]!.use === 'vecina' || edges[i]!.use === 'rampa' || edges[i]!.use === 'paso')
-    if (options.length) events.push({ id: 'obstaculo', type: 'obstaculo', track: rng.pick(options).id, turns: rng.int(1, 2), turn: at(20, 60), notice: 2, ...(wild ? { chance: 10 * rng.int(4, 7) } : {}) })
+    events.push({ id: 'obstaculo', type: 'obstaculo', track: rng.pick(options).id, turns: rng.int(1, 2), turn: at(20, 60), notice: 2, ...(wild ? { chance: 10 * rng.int(4, 7) } : {}) })
   }
   const pumps: PumpDef[] = []
   if (rng.chance(size === 'pequeno' ? 45 : 70)) {
@@ -593,7 +594,11 @@ export interface GuidedRun { plan: GatePlan; orders: Order[][]; state: GameState
 interface Path { arrive: number; via: TrackDef | null; from: Id }
 type Paths = Map<Id, Path>
 /** Lo que se sabe del mapa en cada turno con un plan de compuertas, sin contar trenes. */
-interface Timeline { b: Board; plan: GatePlan; during: GameState[]; memo: Map<string, Paths>; limited: Id[] }
+interface Timeline {
+  b: Board; plan: GatePlan; during: GameState[]; memo: Map<string, Paths>; limited: Id[]
+  /** Por turno: si no se puede entrar en la vía, si un tren se queda parado dentro y si el andén está bajo el agua. */
+  shut: Map<Id, boolean[]>; stall: Map<Id, boolean[]>; wet: Map<Id, boolean[]>
+}
 
 function closings(b: Board, s: GameState, plan: GatePlan): Order[] {
   const out: Order[] = []
@@ -617,14 +622,18 @@ function timeline(b: Board, plan: GatePlan): Timeline {
     if (!r.ok) break
     s = r.state
   }
-  return { b, plan, during, memo: new Map(), limited: b.tracks.filter(t => t.crossings !== undefined).map(t => t.id) }
+  const table = (ids: readonly { id: Id }[], test: (s: GameState, id: Id) => boolean) => new Map(ids.map(x => [x.id, during.map(s => test(s, x.id))]))
+  return {
+    b, plan, during, memo: new Map(), limited: b.tracks.filter(t => t.crossings !== undefined).map(t => t.id),
+    shut: table(b.tracks, (s, id) => !!trackBlock(b, s, id)), stall: table(b.tracks, (s, id) => !!trackStall(b, s, id)), wet: table(b.stations, (s, id) => stationFlooded(b, s, id)),
+  }
 }
 
 /** Primera llegada posible a cada estación saliendo después de `turn`. `spent` marca los puentes ya agotados. */
 function pathsFrom(tl: Timeline, from: Id, turn: number, cls: TrainClass, spent: string): Paths {
   const key = `${from}|${turn}|${cls}|${spent}`, known = tl.memo.get(key)
   if (known) return known
-  const { b, during } = tl
+  const { b, during: { length: last } } = tl
   const best: Paths = new Map([[from, { arrive: turn, via: null, from }]]), done = new Set<Id>()
   for (;;) {
     let here: Id | null = null
@@ -635,12 +644,11 @@ function pathsFrom(tl: Timeline, from: Id, turn: number, cls: TrainClass, spent:
     for (const t of b.at.get(here)!) {
       const to = otherEnd(t, here)
       if (done.has(to) || !classAllowed(t, cls) || spent.includes(t.id)) continue
-      const d = travelTime(t, cls)
-      for (let enter = at + 1; enter + d - 1 <= during.length; enter++) {
-        if (enter + d - 1 >= (best.get(to)?.arrive ?? Infinity)) break
-        if (trackBlock(b, during[enter - 1]!, t.id)) continue
+      const d = travelTime(t, cls), shut = tl.shut.get(t.id)!, stall = tl.stall.get(t.id)!, known = best.get(to)?.arrive ?? Infinity
+      for (let enter = at + 1; enter + d - 1 <= last && enter + d - 1 < known; enter++) {
+        if (shut[enter - 1]) continue
         let clear = true
-        for (let k = enter + 1; k < enter + d && clear; k++) clear = !trackStall(b, during[k - 1]!, t.id)
+        for (let k = enter + 1; k < enter + d && clear; k++) clear = !stall[k - 1]
         if (clear) { best.set(to, { arrive: enter + d - 1, via: t, from: here }); break }
       }
     }
@@ -657,7 +665,7 @@ function legsTo(paths: Paths, goal: Id): Leg[] {
 
 const spentBridges = (tl: Timeline, s: GameState): string => tl.limited.filter(id => s.tracks[id]!.crossings === 0).join(',')
 const opensAt = (tl: Timeline, station: Id, turn: number, cls: TrainClass): boolean =>
-  canOpenDoors(must(tl.b.station, station), cls) && !stationFlooded(tl.b, tl.during[Math.max(0, Math.min(turn, tl.during.length) - 1)]!, station)
+  canOpenDoors(tl.b.station.get(station)!, cls) && !tl.wet.get(station)![Math.max(0, Math.min(turn, tl.during.length) - 1)]
 
 /** Primera llegada a un refugio con sitio. */
 function homeward(tl: Timeline, s: GameState, paths: Paths, cls: TrainClass, room: Record<Id, number>): { refuge: Id; arrive: number } | null {
@@ -840,13 +848,13 @@ const MIN_GAIN = 1.04
 const MAX_CANDIDATES = 80
 /** Partidas simuladas a partir de las cuales no se prueba otro candidato. En los mapas grandes cada una cuesta más.
  *  Los candidatos que fallan por el trazado se descartan antes de jugar y apenas cuestan. */
-const MAX_GAMES: Record<FreeSize, number> = { pequeno: 150, mediano: 90, grande: 65 }
+const MAX_GAMES: Record<FreeSize, number> = { pequeno: 150, mediano: 110, grande: 70 }
 
 /** Toda la gente que hay o habrá en la misión. */
 export const everyone = (b: Board): number => initialPeople(b) + b.events.reduce((n, e) => n + (e.type === 'personas' && e.turn <= b.scenario.turns ? e.n : 0), 0)
 
 /** Comprobaciones que no necesitan jugar: dibujo, zonas de una pieza, accesos y aforo. Devuelve el primer defecto. */
-export function structuralFlaw(s: Scenario): string | null {
+function structuralFlaw(s: Scenario): string | null {
   const b = compile(s)
   if (planProblems(s).length) return 'el plano se presta a confusión'
   for (const z of s.zones) if (!zoneIsWhole(s.stations, s.tracks, z.id)) return `la zona ${z.name} queda en varios trozos`
@@ -880,7 +888,7 @@ function zoneIsWhole(all: readonly { id: Id; zone: Id }[], lines: readonly { a: 
 }
 
 /** Techo de gente que cabe mover: plazas por viajes, con el viaje de ida y vuelta más corto de cada tren. */
-export function transportBound(s: Scenario): number {
+function transportBound(s: Scenario): number {
   const b = compile(s), tl = timeline(b, {}), room = freeRoom(b, initialState(b))
   let n = 0
   for (const d of b.trains) {
@@ -923,10 +931,15 @@ interface Assessment {
 type Verdict = { ok: true; a: Assessment } | { ok: false; why: string; tune?: (t: Tuning) => Tuning }
 
 /** Juega un candidato de lo más barato a lo más caro y se detiene en cuanto deja de servir. */
-function examine(s: Scenario, difficulty: FreeDifficulty, spent: { games: number }): Verdict {
+function examine(s: Scenario, { size, difficulty }: FreeConfig, spent: { games: number }): Verdict {
   const b = compile(s), T = s.turns, all = everyone(b)
   // Una partida con el haz ancho cuesta como tres de tanteo, y las tres políticas, como seis.
-  const scan = (plan: GatePlan) => { spent.games += 1; return guidedRun(b, plan, WIDTH.scan) }
+  const played = new Map<string, GuidedRun>()
+  const scan = (plan: GatePlan): GuidedRun => {
+    const key = b.gates.map(g => plan[g.id] ?? 0).join()
+    if (!played.has(key)) { spent.games += 1; played.set(key, guidedRun(b, plan, WIDTH.scan)) }
+    return played.get(key)!
+  }
   const settleOn = (plan: GatePlan) => { spent.games += 3; return guidedRun(b, plan, WIDTH.final) }
   const no = (why: string, tune?: (t: Tuning) => Tuning): Verdict => ({ ok: false, why, ...(tune ? { tune } : {}) })
 
@@ -943,7 +956,7 @@ function examine(s: Scenario, difficulty: FreeDifficulty, spent: { games: number
   const alone = b.gates.map(g => top([0.38, 0.52, 0.66].map(x => scan({ ...none, [g.id]: Math.round(T * x) }))))
   const both = b.gates.length > 1 ? [scan(Object.fromEntries(b.gates.map((g, i) => [g.id, alone[i]!.plan[g.id] ?? null])))] : []
   let best = top([open, half, ...alone, ...both])
-  if (best.people <= open.people) return no('cerrar una compuerta nunca mejora la partida', t => ({ ...t, centre: t.centre - 2 }))
+  if (best.people <= open.people) return no('cerrar una compuerta nunca mejora la partida')
   // Una compuerta se queda si hace falta en la mejor partida o si sirve como otra manera de aguantar. Las que no
   // aportan nada se quitan: nadie las cierra, así que la partida es la misma y dejan de ser una trampa.
   const useless: Id[] = []
@@ -955,7 +968,7 @@ function examine(s: Scenario, difficulty: FreeDifficulty, spent: { games: number
   })
   // Con dos costas puede compensar dar una por perdida desde el principio; cerrarlo todo sin esperar, no.
   const atOnce = Object.fromEntries(b.gates.map(g => [g.id, best.plan[g.id] === null ? null : 1])), hasty = 'lo mejor es cerrar en el primer turno'
-  if (scan(atOnce).people * MIN_GAIN > best.people) return no(hasty, t => ({ ...t, coast: t.coast + 1 }))
+  if (scan(atOnce).people * MIN_GAIN > best.people) return no(hasty)
 
   // 3. Referencia definitiva, con más estados.
   const wide = settleOn(best.plan), wideOpen = settleOn(none)
@@ -966,6 +979,7 @@ function examine(s: Scenario, difficulty: FreeDifficulty, spent: { games: number
   const waits = b.trains.reduce((n, d) => n + best.state.trains[d.id]!.waited, 0) / (b.trains.length * T)
   if (waits > 0.2) return no('los trenes pasan demasiado tiempo esperando vía')
   if (best.people < all * 0.55) return no('no hay tiempo de salvar ni a la mitad')
+  if (best.people < PEOPLE[size][0] * 0.6) return no('queda muy poca gente para un mapa de este tamaño')
 
   // 4. Políticas y objetivo: por debajo de la referencia y por encima de lo que se consigue sin pensar.
   spent.games += 6
@@ -993,7 +1007,7 @@ function pickSecondary(rng: Rng, s: Scenario, a: Assessment): SecondaryDef[] {
     options.push({ id: `grupo-${r.id}`, type: 'grupo-en-refugio', text: `Llevar al menos ${n} ${group.g.label ?? 'personas del grupo prioritario'} a ${r.name}`, refuge: r.id, n })
   }
   for (const x of rng.shuffle(b.stations.filter(x => !x.refuge && x.waiting.length))) options.push({ id: `todos-${x.id}`, type: 'evacuar-origen', text: `Sacar a todos de ${x.name}`, station: x.id })
-  options.push({ id: 'flota', type: 'flota-a-salvo', text: 'Acabar sin ningún tren parado en la vía ni bajo el agua' })
+  options.push({ id: 'flota', type: 'flota-a-salvo', text: 'Que ningún tren acabe parado en la vía ni en una estación inundada' })
   options.push({ id: 'esperas', type: 'espera-maxima', text: 'Que ningún tren pierda tres turnos esperando vía o andén', turns: 3 })
   const met = (o: SecondaryDef) => a.finals.map(f => secondaryStatus(b, f, o) === 'cumplido')
   const fair = options.filter(o => { const m = met(o); return m.some(Boolean) && !m.every(Boolean) })
@@ -1040,6 +1054,8 @@ function describe(rng: Rng, draft: Draft, s: Scenario): Pick<Scenario, 'name' | 
 // ── Generación ──────────────────────────────────────────────────────────────
 
 /** Reajustes de un mismo candidato antes de pasar al siguiente. Medido: insistir más no acierta mejor que sortear otro. */
+/** Solo se reajusta cuando sobra o falta tiempo, que se ve con una o dos partidas. Si fallan las compuertas se pasa al
+ *  siguiente: mover las cotas lo arreglaba en 23 de 141 casos, y un candidato nuevo se acepta en la mitad. */
 const MAX_TUNES = 1
 
 export function generate(config: FreeConfig): Generated {
@@ -1054,7 +1070,7 @@ export function generate(config: FreeConfig): Generated {
       for (let k = 0; k <= MAX_TUNES && !enough(); k++) {
         const s = settle(draft, tuning), flaw = structuralFlaw(s)
         if (flaw) throw new Discard(flaw)
-        const verdict = examine(s, config.difficulty, spent)
+        const verdict = examine(s, config, spent)
         if (verdict.ok) {
           const { best, objective, useless } = verdict.a
           const map: Scenario = { ...s, objective, gates: s.gates.filter(g => !useless.includes(g.id)) }
@@ -1082,12 +1098,12 @@ export function fallbackMap(config: FreeConfig, id: Id = 'libre-respaldo'): Pick
   const scenario: Scenario = {
     schema: 1, id: `${id}-respaldo`, name: 'Mapa de respaldo, 02:10',
     tagline: 'Si cierras pronto dejas gente en Playa Honda; si esperas, el agua llega al Ensanche.',
-    briefing: 'Con esta semilla no ha salido ningún mapa equilibrado, así que este es el de respaldo: siempre el mismo. El agua entra por Playa Honda y la Compuerta de Varadero la frena antes del Ensanche, pero también corta la vía.',
-    clock: '02:10', turns: 12, interventions: 2, seed: `respaldo/${seedKey(config)}`, objective: { tranquila: 100, dura: 115, temible: 130 }[config.difficulty],
+    briefing: 'Con esta semilla no ha salido ningún mapa equilibrado, así que este es el de respaldo: siempre el mismo. Con otra semilla saldrá uno nuevo. El agua entra por Playa Honda y la Compuerta de Varadero la frena antes del Ensanche, pero también corta la vía.',
+    clock: '02:10', turns: 12, interventions: 2, seed: `respaldo/${seedKey(config)}`, objective: { tranquila: 140, dura: 155, temible: 170 }[config.difficulty],
     horizon: { tranquila: 4, dura: 3, temible: 2 }[config.difficulty],
     secondary: [
       { id: 'seca', type: 'estacion-seca', text: 'Que el agua no llegue a Soportales', station: 'soportales' },
-      { id: 'flota', type: 'flota-a-salvo', text: 'Acabar sin ningún tren parado en la vía ni bajo el agua' },
+      { id: 'flota', type: 'flota-a-salvo', text: 'Que ningún tren acabe parado en la vía ni en una estación inundada' },
     ],
     zones: [
       { id: 'costa', name: 'Playa Honda', level: 2, exposure: 1 }, { id: 'ensanche', name: 'El Ensanche', level: 0, exposure: 0 }, { id: 'loma', name: 'La Loma', level: 0, exposure: 0 },
@@ -1111,8 +1127,7 @@ export function fallbackMap(config: FreeConfig, id: Id = 'libre-respaldo'): Pick
     trains: [{ id: 'garza', name: 'Garza', cls: 'metropolitano', at: 'reloj', priority: 1 }, { id: 'lubina', name: 'Lubina', cls: 'ligero', at: 'varadero', priority: 2 }],
     events: [{ id: 'pleamar-1', type: 'caudal', source: 'mar', flow: 2, turn: 4, notice: 4 }], radio: [],
   }
-  const b = compile(scenario), runs = [null, 5, 6, 7, 8].map(t => guidedRun(b, { 'compuerta-1': t }, 16))
+  const b = compile(scenario), runs = [null, 2, 3, 4, 5, 6].map(t => guidedRun(b, { 'compuerta-1': t }, 32))
   const best = runs.reduce((p, q) => (q.people > p.people ? q : p))
   return { scenario, reference: { orders: best.orders, people: best.people } }
 }
-export const _dev = { draftScenario, settle, examine, UNTUNED }

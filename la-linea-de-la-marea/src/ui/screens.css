@@ -1,6 +1,6 @@
 /* Pantallas fuera de la mesa de control. */
 .portada, .campana { position: relative; min-height: 100dvh; background: var(--mar); overflow: hidden; }
-.portada .mapa { --libre-izquierda: 470; } .campana .mapa { --libre-izquierda: 400; --libre-abajo: 40; }
+.portada .mapa { isolation: isolate; --libre-izquierda: 470; } .campana .mapa { --libre-izquierda: 400; --libre-abajo: 40; }
 .marcas[inert] .estacion:not(.elegida) .rotulo { opacity: .85; }
 .portada-texto { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: center; gap: 20px; min-height: 100dvh; width: min(560px, 100%); padding: 40px 48px 32px; }
 .portada::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 640px; z-index: 1; background: linear-gradient(90deg, var(--mar) 55%, transparent); pointer-events: none; }
@@ -13,7 +13,7 @@
 .parada b { font: 600 1.6em/1.1 var(--rotulo); color: var(--calido); } .parada small { font-size: .92em; }
 .parada:hover:not(:disabled) { background: #14334099; } .parada:hover:not(:disabled)::before { background: var(--verde); border-color: var(--calido); }
 .parada.principal b { font-size: 2.05em; color: var(--verde); } .parada.principal::before { background: var(--verde); top: 16px; }
-.pie { margin-top: 4px; } .portada .alerta { cursor: pointer; text-align: left; }
+.pie { margin-top: 4px; } .tambien { font-size: .92em; color: var(--tenue); } .tambien .enlace { margin-right: 12px; } .portada .alerta { cursor: pointer; text-align: left; }
 
 .recorrido { position: relative; z-index: 2; width: 400px; min-height: 100dvh; padding: 20px 20px 20px 24px; display: flex; flex-direction: column; gap: 12px; background: var(--noche); border-right: 1px solid var(--linea-suave); }
 .recorrido h1 { font-size: 2.6em; } .recorrido .linea-menu { gap: 6px; }
@@ -46,7 +46,10 @@
 
 @media (max-width: 900px) {
   .portada .mapa { --libre-izquierda: 0; --libre-abajo: 56; } .portada::before { inset: 34% 0 0; width: auto; background: linear-gradient(transparent, var(--mar) 22%); }
-  .portada-texto { justify-content: flex-end; padding: 24px 20px calc(16px + env(safe-area-inset-bottom)); gap: 13px; } .portada h1 { font-size: clamp(3rem, 15vw, 4.6rem); } .lema { font-size: 1em; }
+  .portada-texto { justify-content: flex-end; padding: 24px 20px calc(16px + env(safe-area-inset-bottom)); gap: 13px; } .portada h1 { position: relative; font-size: clamp(3rem, 15vw, 4.6rem); }
+  /* El plano se apaga justo encima del título, esté donde esté, y ahí arriba se queda en dibujo, sin nombres. */
+  .portada h1::before { content: ''; position: absolute; z-index: -1; inset: -56px -20px -40px; background: linear-gradient(transparent, var(--mar) 62px); }
+  .portada .mapa .rotulo, .portada .mapa .tren-nombre { display: none; } .lema { font-size: 1em; }
   .campana { overflow: visible; } .campana > .mapa { display: none; } .recorrido { width: 100%; min-height: 0; border: 0; padding: 12px 14px; } .encargo { position: static; border-width: 1px 0 0; border-radius: 0; padding: 16px 16px 28px; }
   .resultado { display: block; height: auto; } .resultado .plano { height: 42dvh; position: sticky; top: 0; z-index: 9; border-bottom: 1px solid var(--linea); } .informe { padding: 18px 16px 32px; border: 0; overflow: visible; } .ayuda { columns: 1; }
 }

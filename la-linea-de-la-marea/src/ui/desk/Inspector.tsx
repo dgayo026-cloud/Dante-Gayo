@@ -1,15 +1,16 @@
 import { useMemo } from 'react'
 import {
-  announced, canOpenDoors, CLASSES, classAllowed, comparePriority, count, countKind, forecast, linkOpen, orderKey, otherEnd, planRoutes, pumpRunning, routeOrigin, sectorAlive,
-  sectorPowered, secondaryStatus, sourceInflow, substationFlooded, toLegs, trackBlock, trainsOn, trainStatus, travelTime,
-  type Board, type GameState, type Id, type Leg, type Order, type RouteOption, type StopMode, type TrainState,
+  announced, canOpenDoors, CLASSES, classAllowed, comparePriority, count, countKind, lastWayBack, linkOpen, orderKey, otherEnd, pumpRunning, routeOrigin, sectorAlive,
+  sectorPowered, secondaryStatus, sourceInflow, stationFlooded, substationFlooded, trackBlock, trainsOn, trainStatus, travelTime, tripTrouble,
+  type Board, type GameEvent, type GameState, type Id, type Leg, type Order, type StopMode, type TrainState,
 } from '../../engine/index.ts'
 import type { Session } from '../../game/session.ts'
-import { clockAt, failureText, HOLD, issueText, MODE, people, sectorName, stationName, statusText, trackName, TRACK_KIND, trainName, turns, zoneName } from '../../text/es.ts'
+import { clockAt, eventText, failureText, HOLD, issueText, MODE, people, progressText, sectorName, stationName, statusText, trackName, TRACK_KIND, trainName, troubleText, turns, zoneName } from '../../text/es.ts'
 import { Button, cx, Meter } from '../common.tsx'
 import { Icon } from '../icons.tsx'
 import type { Selection } from '../map/CityMap.tsx'
-import { gateEffects, legConditions } from '../reading.ts'
+import { choices, headOf, keepModes, routeKey, stopsBefore, type Choice } from '../planning.ts'
+import { gateEffects, legConditions, missed } from '../reading.ts'
 
 export interface InspectorProps {
   session: Session
@@ -21,6 +22,8 @@ export interface InspectorProps {
   onDispatch: (train: Id, station: Id, extend?: boolean) => void
   adding: boolean
   onAdding: (on: boolean) => void
+  /** Paradas que ha pedido el jugador para cada tren, en orden. */
+  asked: Readonly<Record<Id, readonly Id[]>>
 }
 
 export function Inspector(p: InspectorProps) {
@@ -36,7 +39,7 @@ export function Inspector(p: InspectorProps) {
 }
 
 function Head({ icon, title, note, onClose }: { icon: string; title: string; note: string; onClose: () => void }) {
-  return <header className="ficha-cabeza"><Icon name={icon} size={20} /><div><h2>{title}</h2><p>{note}</p></div><button className="icono" onClick={onClose} aria-label="Cerrar la ficha" title="Cerrar (Esc)"><Icon name="cerrar" /></button></header>
+  return <header className="ficha-cabeza"><Icon name={icon} size={20} /><div><h2 tabIndex={-1}>{title}</h2><p>{note}</p></div><button className="icono" onClick={onClose} aria-label="Cerrar la ficha" title="Cerrar (Esc)"><Icon name="cerrar" /></button></header>
 }
 
 /** Nivel del agua frente a la cota, en casillas. */
@@ -52,25 +55,36 @@ export function Gauge({ level, cota, next }: { level: number; cota: number; next
 
 const queuedRoute = (s: Session, train: Id) => s.queue.find((o): o is Extract<Order, { type: 'ruta' }> => o.type === 'ruta' && o.train === train)
 
-function TrainPanel({ session, state: s, id, onSelect, onOrder, onDispatch, adding, onAdding }: InspectorProps & { id: Id }) {
+function TrainPanel({ session, state: s, id, onSelect, onOrder, onDispatch, adding, onAdding, asked }: InspectorProps & { id: Id }) {
   const b = session.board, def = b.train.get(id)!, t = s.trains[id]!, spec = CLASSES[def.cls]
   const order = queuedRoute(session, id), planning = session.planning
   const legs = order ? order.legs : t.route, here = order ? order.here : t.mode
   const origin = routeOrigin(t), n = count(t.onboard), first = countKind(t.onboard, 'prioritario')
-  const f = session.forecast
-  const base = useMemo(() => forecast(b, session.state, session.queue.filter(o => orderKey(o) !== `ruta:${id}`)), [b, session, session.version, id])
-  const dest = legs.at(-1)?.to
+  const f = session.forecast, dest = legs.at(-1)?.to, key = routeKey(legs)
+  // Las alternativas cambian solo el último trecho: lo que ya se ha pedido antes se respeta.
+  const head = headOf(legs, stopsBefore(session, legs, asked[id]))
   const options = useMemo(() => {
     if (!planning || !dest) return []
-    const r = planRoutes(b, session.state, base, id, dest)
+    const r = choices(session, id, dest, head, here)
     return r.ok ? r.options : []
-  }, [planning, dest, base, b, session, id])
-  const key = legs.map(l => l.track).join('/')
+  }, [planning, session, session.version, id])
   const stops = f.steps.flatMap(x => x.moves.filter(m => m.train === id && m.arrived).map(m => ({ station: m.to, turn: x.turn })))
   const offset = t.place.kind === 'track' ? 1 : 0
   const setLegs = (next: Leg[]) => onOrder({ type: 'ruta', train: id, legs: next, here })
   const setHere = (mode: StopMode) => onOrder({ type: 'ruta', train: id, legs, here: mode })
+  /** Primera espera en cada tramo, según la previsión: el turno de llegada solo no explica por qué tarda. */
+  const waits = new Map<number, GameEvent>()
+  if (planning) for (const e of f.steps.slice(0, f.horizon).flatMap(x => x.events)) if (e.type === 'espera' && e.train === id) {
+    const leg = stops.filter(x => x.turn < e.turn).length - offset
+    if (!waits.has(leg)) waits.set(leg, e)
+  }
   const stuck = f.steps.slice(0, f.horizon + 1).flatMap(x => x.events).find(e => e.type === 'parado' && e.train === id)
+  const trouble = planning && legs.length > 0 && !stuck ? tripTrouble(f, id) : null, fails = Math.max(0, trouble?.leg ?? 0)
+  // Llegar a tiempo no basta: hay que poder volver con la gente.
+  const end = stops.at(-1), goes = planning && !!dest && end?.station === dest && !stuck && !trouble && !b.station.get(dest)!.refuge && n + count(s.waiting[dest] ?? []) > 0
+  const back = useMemo(() => (goes ? lastWayBack(b, f, def.cls, dest, end!.turn) : undefined), [f, goes, dest])
+  const leaving = planning && t.place.kind === 'station' && legs.length > 0 && !!f.steps[0]?.moves.some(m => m.train === id && m.p0 === 0 && m.p1 > 0)
+  const behind = leaving ? missed(b, f, 0).find(x => x.train === id && x.station === origin) : undefined
 
   return (
     <section className="ficha">
@@ -78,10 +92,12 @@ function TrainPanel({ session, state: s, id, onSelect, onOrder, onDispatch, addi
       <div className="linea"><Meter value={n} max={spec.capacity} label={`${n} de ${spec.capacity} plazas`} /><b className="cifra">{n}/{spec.capacity}</b></div>
       {first > 0 && <p className="menor"><Icon name="prioritario" size={11} /> {first} del grupo prioritario</p>}
       <p className={cx('estado-tren', trainStatus(b, s, id).kind)}>
-        {t.place.kind === 'station' ? `En ${stationName(b, origin)}` : `Entre ${stationName(b, t.place.from)} y ${stationName(b, t.place.to)}, ${t.place.progress} de ${turns(t.place.total)}`} · {statusText(b, trainStatus(b, s, id))}
+        {t.place.kind === 'station' ? `En ${stationName(b, origin)}` : `Entre ${stationName(b, t.place.from)} y ${stationName(b, t.place.to)}, ${t.place.progress} de ${turns(t.place.total)}`}{!(order && t.place.kind === 'station' && trainStatus(b, s, id).kind === 'libre') && ` · ${statusText(b, trainStatus(b, s, id))}`}
       </p>
 
-      {planning && (
+      {behind && <div className="alerta ambar"><Icon name="persona" size={14} /><div>Sale ya y deja a {people(behind.n)} en {stationName(b, origin)}. Para recoger hay que pasar un turno en el andén.
+        <Button onClick={() => { if (onOrder({ type: 'ruta', train: id, legs: [], here: 'para' })) onAdding(false) }}>Quedarse este turno y recoger</Button></div></div>}
+      {planning && !leaving && (
         <label className="campo"><span>{t.place.kind === 'station' ? `Mientras está en ${stationName(b, origin)}` : `Al llegar a ${stationName(b, origin)}`}</span>
           <ModeSelect b={b} s={s} t={t} station={origin} value={here} onChange={setHere} /></label>
       )}
@@ -98,56 +114,66 @@ function TrainPanel({ session, state: s, id, onSelect, onOrder, onDispatch, addi
                   <button className="enlace" onClick={() => onSelect({ kind: 'estacion', id: l.to })}>{stationName(b, l.to)}</button>
                   <ModeSelect b={b} s={s} t={t} station={l.to} value={l.mode} disabled={!planning} onChange={m => setLegs(legs.map((x, k) => (k === i ? { ...x, mode: m } : x)))} />
                   {planning && i > 0 ? <button className="icono" onClick={() => setLegs(legs.slice(0, i))} aria-label={`Quitar ${stationName(b, l.to)} y lo que sigue`} title="Quitar de aquí en adelante"><Icon name="cerrar" size={12} /></button> : <span />}
-                  {legConditions(b, s, f, l.track, bad ? null : stop.turn).map(c => <small key={c.text} className={`condicion ${c.sev}`}>{c.text}</small>)}
+                  {waits.has(i) && !(trouble && i === fails) && <small className="condicion info">{eventText(b, waits.get(i)!, true)}</small>}
+                  {trouble && i === fails && <small className="condicion grave">{troubleText(b, trouble, i ? legs[i - 1]!.to : origin, s.turn + f.horizon)}</small>}
+                  {legConditions(b, s, f, l.track, l.to, bad ? null : stop.turn).map(c => <small key={c.text} className={`condicion ${c.sev}`}>{c.text}</small>)}
                 </li>
               )
             })}
           </ol>
           {stuck && <p className="alerta grave"><Icon name="aviso" size={14} />Con esta ruta se queda {stuck.reason === 'agua' ? 'varado en el agua' : 'parado sin corriente'} entre {trackName(b, stuck.track).replace('–', ' y ')} en el turno {stuck.turn}.</p>}
+          {back === null ? <p className="alerta ambar"><Icon name="aviso" size={14} />Al ritmo de ahora, desde {stationName(b, dest)} ya no dará tiempo a volver a un refugio.</p>
+            : back !== undefined && back <= end!.turn + 2 && <p className="menor vuelta"><Icon name="reloj" size={12} />Para volver a un refugio tiene que salir de {stationName(b, dest)} como muy tarde en el turno {back}.</p>}
           {planning && options.length > 1 && (
             <fieldset className="opciones"><legend>Otras formas de llegar</legend>
-              {options.map(o => <RouteChoice key={o.legs.map(l => l.track).join()} b={b} s={s} option={o} chosen={o.legs.map(l => l.track).join('/') === key} name={`ruta-${id}`} onPick={() => setLegs(toLegs(b, s, o.legs))} />)}
+              {options.map(o => <RouteChoice key={o.key} b={b} option={o} skip={head.length} chosen={o.key === key} name={`ruta-${id}`} onPick={() => setLegs(keepModes(o, legs))} />)}
             </fieldset>
           )}
           {planning && (
             <div className="fila">
               <Button icon="mas" aria-pressed={adding} className={cx(adding && 'activo')} onClick={() => onAdding(!adding)}>{adding ? 'Elige la siguiente estación' : 'Añadir parada'}</Button>
-              <Button icon="cerrar" kind="suave" onClick={() => onOrder({ type: 'ruta', train: id, legs: [], here: 'para' })}>{order && !t.route.length ? 'Quitar ruta' : 'Detener en la próxima'}</Button>
+              <Button icon="cerrar" kind="suave" onClick={() => onOrder({ type: 'ruta', train: id, legs: [], here: 'para' })}>{order && !t.route.length ? 'Quitar ruta' : t.place.kind === 'station' ? 'Quedarse aquí' : 'Detener en la próxima'}</Button>
             </div>
           )}
         </>
-      ) : planning && <p className="consejo">Elige un destino en el plano o en esta lista.</p>}
+      ) : planning && <p className="consejo">{order && t.place.kind === 'station' ? 'Este turno se queda aquí. Si le das un destino, saldrá ya.' : 'Elige un destino en el plano o en esta lista.'}</p>}
 
-      {planning && (legs.length === 0 || adding) && <Destinations {...{ b, s, id, base, session, from: adding ? legs.at(-1)?.to ?? origin : origin, onPick: st => onDispatch(id, st, adding) }} />}
+      {planning && (legs.length === 0 || adding) && <Destinations {...{ b, s, id, session, here, via: adding ? legs.map(l => l.to) : [], from: adding ? dest ?? origin : origin, onPick: st => onDispatch(id, st, adding) }} />}
     </section>
   )
 }
 
-function RouteChoice({ b, s, option: o, chosen, name, onPick }: { b: Board; s: GameState; option: RouteOption; chosen: boolean; name: string; onPick: () => void }) {
-  const wait = o.legs.reduce((n, l) => n + l.wait, 0), risk = o.legs.find(l => l.risk)
+/** Una forma de llegar. `skip` son los tramos comunes a todas, que no hace falta repetir. */
+function RouteChoice({ b, option: o, skip, chosen, name, onPick }: { b: Board; option: Choice; skip: number; chosen: boolean; name: string; onPick: () => void }) {
+  const wait = o.legs.reduce((n, l) => n + l.wait, 0), through = o.legs.slice(skip, -1).map(l => stationName(b, l.to))
   return (
     <label className={cx('opcion', chosen && 'elegida')}>
       <input type="radio" name={name} checked={chosen} onChange={onPick} />
-      <span><b>{turns(o.turns)}</b> por {o.legs.slice(0, -1).map(l => stationName(b, l.to)).join(', ') || 'vía directa'}
-        <small className={cx(!o.safe && 'grave')}>{risk ? `${trackName(b, risk.track)} se corta antes de que pase` : !o.safe ? 'Hay un andén lleno en el camino y no se despeja a tiempo' : wait ? `Espera ${turns(wait)} a tener paso` : `Llega en T${o.arrive} · ${clockAt(b.scenario.clock, o.arrive)}`}{o.arrive > b.scenario.turns ? ' · fuera de plazo' : ''}</small></span>
-      <span className="vh">{s.turn}</span>
+      <span><b>{turns(o.turns)}</b> por {through.join(', ') || 'vía directa'}
+        <small className={cx(!o.fine && 'grave')}>{o.note ? <><Icon name="aviso" size={11} /> {o.note}</> : `${wait ? `Espera ${turns(wait)} a tener paso. ` : ''}Llega en T${o.arrive} · ${clockAt(b.scenario.clock, o.arrive)}`}</small></span>
     </label>
   )
 }
 
-function Destinations({ b, s, id, base, session, from, onPick }: { b: Board; s: GameState; id: Id; base: ReturnType<typeof forecast>; session: Session; from: Id; onPick: (station: Id) => void }) {
-  const rows = useMemo(() => b.stations.filter(st => st.id !== from).map(st => ({ st, plan: planRoutes(b, session.state, base, id, st.id) }))
-    .sort((p, q) => (p.plan.ok ? p.plan.options[0]!.turns : 99) - (q.plan.ok ? q.plan.options[0]!.turns : 99)), [b, session, base, id, from])
+/** Lo que tarda un destino y, si no va a salir bien, por qué: nunca solo con el color. */
+function Eta({ o, late }: { o: Choice; late: boolean }) {
+  return <b className={cx(!o.fine && 'grave')}>{!o.fine && <Icon name="aviso" size={12} />}{late ? `T${o.arrive}` : turns(o.turns)}</b>
+}
+
+function Destinations({ b, s, id, session, here, via, from, onPick }: { b: Board; s: GameState; id: Id; session: Session; here: StopMode; via: readonly Id[]; from: Id; onPick: (station: Id) => void }) {
+  const rows = useMemo(() => b.stations.filter(st => st.id !== from).map(st => ({ st, plan: choices(session, id, st.id, via, here) }))
+    .sort((p, q) => (p.plan.ok ? p.plan.options[0]!.turns : 99) - (q.plan.ok ? q.plan.options[0]!.turns : 99)), [b, session, session.version, id, from])
   return (
-    <ul className="destinos" aria-label="Destinos">
+    <ul className="destinos" aria-label={via.length ? 'Siguiente parada, con el turno de llegada' : 'Destinos'}>
       {rows.map(({ st, plan }) => {
         const o = plan.ok ? plan.options[0]! : null, n = count(s.waiting[st.id] ?? [])
         const doors = canOpenDoors(st, b.train.get(id)!.cls)
         return (
           <li key={st.id}>
             <button disabled={!o} onClick={() => onPick(st.id)} title={plan.ok ? undefined : failureText(b, id, plan.failure)}>
-              <span>{st.name}<small>{!plan.ok ? failureText(b, id, plan.failure) : st.refuge ? `Refugio, ${st.refuge.capacity - count(s.sheltered[st.id]!)} plazas libres` : n ? `Esperan ${n}` : 'Nadie esperando'}{!doors && ' · andén corto'}</small></span>
-              {o && <b className={cx(!o.safe && 'grave')}>{turns(o.turns)}</b>}
+              <span>{st.name}<small>{!plan.ok ? failureText(b, id, plan.failure) : st.refuge ? `Refugio, ${st.refuge.capacity - count(s.sheltered[st.id]!)} plazas libres` : n ? `Esperan ${n}` : 'Nadie esperando'}{!doors ? ' · andén corto' : stationFlooded(b, s, st.id) && ' · andén inundado'}</small>
+                {o?.note ? <small className="grave">{o.note}</small> : o?.oneWay && <small className="ambar">Al ritmo de ahora, sin tiempo para volver a un refugio</small>}</span>
+              {o && <Eta o={o} late={via.length > 0} />}
             </button>
           </li>
         )
@@ -173,10 +199,8 @@ function StationPanel({ session, state: s, id, onSelect, onDispatch }: Inspector
   const f = session.forecast, flood = f.floodAt[id], level = s.levels[st.zone] ?? 0, inside = count(s.sheltered[id] ?? [])
   const coming = announced(b, s).filter(e => e.type === 'personas' && e.station === id)
   const here = b.trains.filter(d => { const p = s.trains[d.id]!.place; return p.kind === 'station' && p.station === id })
-  const rows = useMemo(() => !session.planning ? [] : b.trains.map(d => {
-    const base = forecast(b, session.state, session.queue.filter(o => orderKey(o) !== `ruta:${d.id}`))
-    return { d, at: routeOrigin(session.state.trains[d.id]!) === id, plan: planRoutes(b, session.state, base, d.id, id) }
-  }), [b, session, session.version, session.planning, id])
+  const rows = useMemo(() => !session.planning ? [] : b.trains.map(d => ({ d, at: routeOrigin(session.state.trains[d.id]!) === id, plan: choices(session, d.id, id) })),
+    [b, session, session.version, session.planning, id])
   return (
     <section className="ficha">
       <Head icon={st.refuge ? 'refugio' : 'persona'} title={st.name} note={[st.refuge ? 'Refugio' : 'Estación', zoneName(b, st.zone), st.long ? 'andén largo' : 'andén corto', st.transfer && 'transbordo'].filter(Boolean).join(' · ')} onClose={() => onSelect(null)} />
@@ -195,8 +219,8 @@ function StationPanel({ session, state: s, id, onSelect, onDispatch }: Inspector
           {rows.map(({ d, at, plan }) => {
             const o = plan.ok ? plan.options[0]! : null, room = CLASSES[d.cls].capacity - count(s.trains[d.id]!.onboard)
             return <li key={d.id}><button disabled={at || !o} onClick={() => onDispatch(d.id, id)}>
-              <span>{d.name}<small>{at ? 'Ya está aquí o llegando' : !plan.ok ? failureText(b, d.id, plan.failure) : st.refuge ? `Lleva ${count(s.trains[d.id]!.onboard)}` : `${room} plazas libres`}{!canOpenDoors(st, d.cls) && ' · andén corto'}</small></span>
-              {o && !at && <b className={cx(!o.safe && 'grave')}>{turns(o.turns)}</b>}</button></li>
+              <span>{d.name}<small>{at ? 'Ya está aquí o llegando' : !plan.ok ? failureText(b, d.id, plan.failure) : st.refuge ? `Lleva ${count(s.trains[d.id]!.onboard)}` : `${room} plazas libres`}{!canOpenDoors(st, d.cls) && ' · andén corto'}</small>{o?.note && !at && <small className="grave">{o.note}</small>}</span>
+              {o && !at && <Eta o={o} late={false} />}</button></li>
           })}
         </ul></>}
       <h3>Vías</h3>
@@ -242,22 +266,25 @@ function FieldButton({ session, order, label, onOrder }: { session: Session; ord
 function GatePanel({ session, state: s, id, onSelect, onOrder }: InspectorProps & { id: Id }) {
   const b = session.board, g = b.gate.get(id)!, st = s.gates[id]!, span = b.scenario.horizon + 3
   const link = b.links.find(l => l.id === g.link)
-  const fx = useMemo(() => (st === 'abierta' && session.planning ? gateEffects(b, session.state, session.queue, id, span) : null), [b, session, session.version, st, id, span, session.planning])
+  const movable = st === 'abierta' || (st === 'cerrada' && g.reversible)
+  const fx = useMemo(() => (movable && session.planning ? gateEffects(b, session.state, session.queue, id, span) : null), [b, session, session.version, movable, id, span, session.planning])
   const say = (n: number | null) => (n === null ? 'aguanta' : n === 0 ? 'ya inundado' : `T${n}`)
+  const does = [g.track && `corta la vía ${trackName(b, g.track)}`, link && `frena el agua entre ${zoneName(b, link.a)} y ${zoneName(b, link.b)}`].filter(Boolean).join(' y ')
+  const names = [...(fx?.stranded.stations ?? []).map(x => stationName(b, x)), ...(fx?.stranded.trains ?? []).map(x => trainName(b, x))]
   return (
     <section className="ficha">
-      <Head icon="compuerta" title={g.name} note={`${st === 'abierta' ? 'Abierta' : st === 'cerrada' ? 'Cerrada' : 'Cerrándose'}${g.reversible ? ' · se puede volver a abrir' : ' · el cierre es definitivo'}`} onClose={() => onSelect(null)} />
-      <p>{[g.track && `Corta la vía ${trackName(b, g.track)}`, link && `frena el agua entre ${zoneName(b, link.a)} y ${zoneName(b, link.b)}`].filter(Boolean).join(' y ')}.</p>
+      <Head icon="compuerta" title={g.name} note={`${st === 'abierta' ? 'Abierta' : st === 'cerrada' ? 'Cerrada' : 'Cerrándose'}${g.reversible ? ' · sube y baja' : ' · el cierre es definitivo'}`} onClose={() => onSelect(null)} />
+      <p>Cerrada, {does}.{link && ` Abierta, pasan hasta ${link.rate} ${link.rate === 1 ? 'nivel' : 'niveles'} por turno.`}</p>
       {g.delay === 1 && <p className="menor">Tarda un turno: este turno ya no deja entrar trenes y el agua se corta al siguiente.</p>}
+      {names.length > 0 && <p className="alerta grave"><Icon name="candado" size={14} />Si {st === 'abierta' ? 'cierras' : 'abres'} ahora, {names.join(' y ')} {names.length === 1 ? 'se queda' : 'se quedan'} sin salida con {people(fx!.stranded.people)}.</p>}
       {st === 'abierta' && <FieldButton session={session} order={{ type: 'compuerta', gate: id, action: 'cerrar' }} label="Cerrar la compuerta" onOrder={onOrder} />}
-      {st !== 'abierta' && g.reversible && <FieldButton session={session} order={{ type: 'compuerta', gate: id, action: 'abrir' }} label="Volver a abrir" onOrder={onOrder} />}
-      {fx && <>
-        {fx.stranded.people > 0 && <p className="alerta grave"><Icon name="candado" size={14} />Si cierras ahora, {fx.stranded.stations.map(x => stationName(b, x)).join(' y ')} {fx.stranded.stations.length === 1 ? 'queda aislada' : 'quedan aisladas'} con {people(fx.stranded.people)}.</p>}
+      {st !== 'abierta' && g.reversible && <FieldButton session={session} order={{ type: 'compuerta', gate: id, action: 'abrir' }} label="Abrir la compuerta" onOrder={onOrder} />}
+      {fx && (
         <table className="tabla compara"><caption>Próximos {turns(span)} si no cambia nada más</caption>
           <thead><tr><th>Se inunda</th><th>Abierta</th><th>Cerrada</th></tr></thead>
           <tbody>{fx.effects.slice(0, 8).map(e => <tr key={e.station ?? e.track}><td>{e.station ? stationName(b, e.station) : trackName(b, e.track)}</td><td className={cx(e.open !== null && 'grave')}>{say(e.open)}</td><td className={cx(e.closed !== null && 'grave')}>{say(e.closed)}</td></tr>)}
             {!fx.effects.length && <tr><td colSpan={3}>En ese plazo no cambia ninguna estación ni vía.</td></tr>}</tbody></table>
-      </>}
+      )}
     </section>
   )
 }
@@ -265,13 +292,13 @@ function GatePanel({ session, state: s, id, onSelect, onOrder }: InspectorProps 
 function PumpRow({ session, state: s, id, onOrder }: { session: Session; state: GameState; id: Id; onOrder: (o: Order) => boolean }) {
   const b = session.board, p = b.pump.get(id)!, st = s.pumps[id]!
   return <div className="orden-campo"><Icon name="bomba" size={18} /><div><b>{p.name}</b>
-    <small>{zoneName(b, p.zone)}: saca {p.rate} por turno durante {turns(p.duration)}. {st.left > 0 ? (pumpRunning(b, s, id) ? `En marcha, quedan ${turns(st.left)}.` : 'Parada: sin corriente.') : st.uses ? `${st.uses === 1 ? 'Queda un arranque' : `Quedan ${st.uses} arranques`}.` : 'Ya no se puede volver a arrancar.'}</small></div>
+    <small>{zoneName(b, p.zone)}: saca {p.rate} por turno durante {turns(p.duration)}. {st.left > 0 ? (pumpRunning(b, s, id) ? `En marcha, ${st.left === 1 ? 'queda' : 'quedan'} ${turns(st.left)}.` : 'Parada: sin corriente.') : st.uses ? `${st.uses === 1 ? 'Queda un arranque' : `Quedan ${st.uses} arranques`}.` : 'Ya no se puede volver a arrancar.'}</small></div>
     {st.left === 0 && st.uses > 0 && <FieldButton session={session} order={{ type: 'bomba', pump: id }} label="Arrancar" onOrder={onOrder} />}</div>
 }
 function FeederRow({ session, state: s, id, onOrder }: { session: Session; state: GameState; id: Id; onOrder: (o: Order) => boolean }) {
   const b = session.board, x = b.feeder.get(id)!, left = s.feeders[id]!.left
   return <div className="orden-campo"><Icon name="rayo" size={18} /><div><b>{x.name}</b>
-    <small>{left > 0 ? `Activa, quedan ${turns(left)}. Después, ${sectorName(b, x.to)} ${sectorAlive(b, s, x.to) ? 'vuelve a su suministro' : 'se queda a oscuras'}.` : `${sectorName(b, x.to)} tendrá corriente ${turns(x.duration)}. Mientras, ${sectorName(b, x.from)} se queda a oscuras y sus trenes se paran.`}</small></div>
+    <small>{left > 0 ? `Activa, ${left === 1 ? 'queda' : 'quedan'} ${turns(left)}. Después, ${sectorName(b, x.to)} ${sectorAlive(b, s, x.to) ? 'vuelve a su suministro' : 'se queda sin corriente'}.` : `${sectorName(b, x.to)} tendrá corriente ${turns(x.duration)}. Mientras, ${sectorName(b, x.from)} se queda sin corriente y sus trenes se paran.`}</small></div>
     {left === 0 && <FieldButton session={session} order={{ type: 'cesion', feeder: id }} label="Ceder" onOrder={onOrder} />}</div>
 }
 
@@ -283,7 +310,7 @@ function ZonePanel({ session, state: s, id, onSelect, onOrder }: InspectorProps 
     <section className="ficha">
       <Head icon="ola" title={z.name} note={`Nivel ${level}${next !== level ? ` · próximo turno, ${next}` : ''}`} onClose={() => onSelect(null)} />
       {b.sources.filter(x => x.zone === id).map(x => <p key={x.id} className="menor">{x.name}: entran {s.flows[x.id]} {x.every > 1 ? `cada ${turns(x.every)}` : 'por turno'}{sourceInflow(b, s, x.id, s.turn + 1) === 0 && x.every > 1 ? ' (este turno no)' : ''}.</p>)}
-      {b.links.filter(l => l.a === id || l.b === id).map(l => { const o = l.a === id ? l.b : l.a; return <p key={l.id} className="menor">{linkOpen(b, s, l.id) ? `Comunica con ${zoneName(b, o)}: pasan hasta ${l.rate} por turno si una zona supera a la otra en 2 y pasa del nivel ${l.sill}.` : `Cerrada hacia ${zoneName(b, o)}.`}</p> })}
+      {b.links.filter(l => l.a === id || l.b === id).map(l => { const o = l.a === id ? l.b : l.a; return <p key={l.id} className="menor">{linkOpen(b, s, l.id) ? `Comunica con ${zoneName(b, o)}: pasan hasta ${l.rate} por turno si una zona supera a la otra en 2 y pasa del nivel ${l.sill}.` : `Cerrada hacia ${zoneName(b, o)}. Abierta pasarían hasta ${l.rate} por turno.`}</p> })}
       {z.exposure > 0 && <p className="menor">Exposición {z.exposure}: una oleada sube aquí {z.exposure} por cada punto de fuerza.</p>}
       {b.pumps.filter(p => p.zone === id).map(p => <PumpRow key={p.id} {...{ session, state: s, id: p.id, onOrder }} />)}
       <h3>Lo que se inunda antes</h3>
@@ -300,14 +327,14 @@ function Mission({ session, state: s, onSelect, onOrder }: InspectorProps) {
       <header className="ficha-cabeza"><Icon name="objetivo" size={20} /><div><h2>{b.scenario.name}</h2>{s.turn === 0 && <p>{b.scenario.tagline}</p>}</div></header>
       <ul className="objetivos">
         <li><Icon name="objetivo" size={14} />Pon a salvo a {b.scenario.objective} personas antes de que acabe el turno {b.scenario.turns}.</li>
-        {b.scenario.secondary.map(o => { const st = secondaryStatus(b, s, o); return <li key={o.id} className={st}><Icon name={st === 'cumplido' ? 'hecho' : st === 'perdido' ? 'cerrar' : 'mas'} size={14} />{o.text}<small>{st === 'cumplido' ? 'cumplido' : st === 'perdido' ? 'ya no es posible' : 'extra'}</small></li> })}
+        {b.scenario.secondary.map(o => { const st = secondaryStatus(b, s, o); return <li key={o.id} className={st}><Icon name={st === 'cumplido' ? 'hecho' : st === 'perdido' ? 'cerrar' : 'mas'} size={14} />{o.text}<small>{st === 'cumplido' ? 'cumplido' : st === 'perdido' ? 'ya no es posible' : progressText(b, s, o)}</small></li> })}
       </ul>
       {fields > 0 && <>
         <h3>Órdenes de campo</h3>
         {b.gates.map(g => <div key={g.id} className="orden-campo"><Icon name="compuerta" size={18} /><div><b>{g.name}</b><small>{s.gates[g.id] === 'abierta' ? 'Abierta' : s.gates[g.id] === 'cerrada' ? 'Cerrada' : 'Cerrándose'}</small></div><Button onClick={() => onSelect({ kind: 'compuerta', id: g.id })}>Ver efecto</Button></div>)}
         {b.pumps.map(p => <PumpRow key={p.id} {...{ session, state: s, id: p.id, onOrder }} />)}
         {b.feeders.map(x => <FeederRow key={x.id} {...{ session, state: s, id: x.id, onOrder }} />)}
-        {b.sectors.length > 1 && b.feeders.length > 0 && <ul className="sectores">{b.sectors.map(x => <li key={x.id} className={cx(!sectorPowered(b, s, x.id) && 'apagado')}><Icon name="rayo" size={12} />{x.name}<small>{sectorPowered(b, s, x.id) ? (sectorAlive(b, s, x.id) ? 'suministro propio' : 'cedido') : substationFlooded(b, s, x.id) ? 'subestación inundada' : 'a oscuras'}</small></li>)}</ul>}
+        {b.sectors.length > 1 && b.feeders.length > 0 && <ul className="sectores">{b.sectors.map(x => <li key={x.id} className={cx(!sectorPowered(b, s, x.id) && 'apagado')}><Icon name="rayo" size={12} />{x.name}<small>{sectorPowered(b, s, x.id) ? (sectorAlive(b, s, x.id) ? 'suministro propio' : 'cedido') : substationFlooded(b, s, x.id) ? 'subestación inundada' : 'sin corriente'}</small></li>)}</ul>}
       </>}
       <p className="consejo">Elige un tren abajo y luego su destino en el plano.</p>
     </section>

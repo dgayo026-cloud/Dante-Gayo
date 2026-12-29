@@ -55,12 +55,13 @@ export function Campaign({ mission, puzzles = false }: { mission?: string; puzzl
           <div><dt>Objetivo</dt><dd>{sc.objective} de {people} a salvo</dd></div>
           <div><dt>Plazo</dt><dd>{sc.turns} turnos, desde las {sc.clock}</dd></div>
           <div><dt>Previsión</dt><dd>{sc.horizon} turnos</dd></div>
+          {(m.gates.length > 0 || m.pumps.length > 0 || m.feeders.length > 0) && <div><dt>Órdenes de campo</dt><dd>{sc.interventions} por turno</dd></div>}
           <div><dt>Mejor marca</dt><dd>{best ? <>{best.people} a salvo · {best.score} puntos <Signals n={best.signals} /></> : 'Sin jugar'}</dd></div>
         </dl>
         {m.hard && <fieldset className="segmento"><legend className="vh">Dificultad</legend>
           {(Object.keys(DIFFICULTIES) as Difficulty[]).map(d => <label key={d} className={cx(d === difficulty && 'elegida')}><input type="radio" name="dificultad" className="vh" checked={d === difficulty} onChange={() => setDifficulty(d)} />{DIFFICULTIES[d].name}</label>)}
         </fieldset>}
-        {m.hard && <p className="menor">{DIFFICULTIES[difficulty].text}</p>}
+        {m.hard && <p className="menor">{DIFFICULTIES[difficulty].text}{sc.interventions < m.interventions && ` Además, solo ${sc.interventions === 1 ? 'una orden' : `${sc.interventions} órdenes`} de campo por turno en vez de ${m.interventions}.`}</p>}
         <div className="fila">
           {resumes && <Button kind="principal" icon="jugar" onClick={() => play(sessionFromSave(resumes))}>Continuar en el turno {Math.min(resumes.state.turn + 1, sc.turns)}</Button>}
           <Button kind={resumes ? 'normal' : 'principal'} icon={resumes ? 'deshacer' : 'jugar'} onClick={() => play(new Session({ scenario: m, mode, difficulty }))}>{resumes ? 'Empezar de nuevo' : 'Empezar'}</Button>

@@ -89,6 +89,17 @@ describe('agua', () => {
     expect(() => p.turn({ type: 'bomba', pump: 'p' })).toThrow('sin-usos')
   })
 
+  it('varios pasos hacia la misma zona se asientan en vez de pasarse el agua sin parar', () => {
+    const twice = new Play(basin({ zones: [zone('a', 6), zone('b')], links: [link('1', 'a', 'b', 0, 2), link('2', 'a', 'b', 0, 2)] }))
+    twice.pass(3)
+    expect(twice.state.levels).toMatchObject({ a: 3, b: 3 })
+    const three = new Play(basin({ zones: [zone('a', 4), zone('b', 4), zone('c', 4), zone('n')], links: [link('1', 'a', 'n', 0, 2), link('2', 'b', 'n', 0, 2), link('3', 'c', 'n', 0, 2)] }))
+    three.pass(6)
+    const still = { ...three.state.levels }
+    expect(three.pass().state.levels).toEqual(still)
+    expect(Object.values(still).reduce((p, q) => p + q, 0)).toBe(12)
+  })
+
   it('dos bombas en un ciclo con entrada: el nivel queda igual con cualquier orden de los datos', () => {
     const source = basin({
       zones: [zone('a', 6, 1), zone('b', 2), zone('c', 4)], links: [link('1', 'a', 'b', 1, 2), link('2', 'b', 'c', 1, 2), link('3', 'c', 'a', 1, 2)],
@@ -104,8 +115,8 @@ describe('agua', () => {
     }
     const base = run(source)
     for (const seed of ['1', '2', '3', '4', '5']) expect(run(shuffled(source, seed))).toEqual(base)
-    // Turno 1 a mano: a→b min(2, 2), c→b min(2, 1), a→c min(2, 1), fuente +2 en b, bombas −3 en a y −1 en c.
-    expect(base[0]).toMatchObject({ a: 0, b: 7, c: 3 })
+    // Turno 1 a mano: a→b min(2, 2), c→b nada porque b ya ha recibido 2, a→c min(2, 1), fuente +2 en b, bombas −3 en a y −1 en c.
+    expect(base[0]).toMatchObject({ a: 0, b: 6, c: 4 })
   })
 
   it('las cotas cortan justo al alcanzarse, y los avisos salen una vez', () => {

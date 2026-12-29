@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { fingerprint, resolveTurn, validateOrders, type GateDef } from '../../src/engine/index.ts'
-import { close, open, Play, scenario, st, tk, tn, zone } from './fixtures.ts'
+import { fingerprint, resolveTurn, validateOrders, type GateDef, type Scenario } from '../../src/engine/index.ts'
+import { close, open, Play, refuge, scenario, st, tk, tn, zone } from './fixtures.ts'
 
 /** Un paso de agua y una vía cruzan la misma compuerta. Sin cerrarla, el agua pasa un nivel por turno. */
 const setup = (gate: Partial<GateDef> = {}) => new Play(scenario({
@@ -114,5 +114,31 @@ describe('compuertas', () => {
     expect(codes(p, close('g'), close('g'))).toEqual(['presupuesto', 'repetida'])
     expect(codes(p, close('zz'))).toEqual(['no-existe'])
     expect(codes(p, { type: 'fin' })).toEqual(['objetivo-pendiente'])
+  })
+})
+
+describe('trenes sin salida', () => {
+  // Dos orillas unidas por un túnel con compuerta. El refugio está en la de arriba.
+  const net = (parts: Partial<Scenario> = {}): Scenario => scenario({
+    stations: [st('A', { waiting: [{ n: 10 }] }), st('B'), refuge('R', 100)], tracks: [tk('ab', 'A', 'B'), tk('br', 'B', 'R')],
+    gates: [{ id: 'g', name: 'g', track: 'ab', reversible: false, delay: 0 }], trains: [tn('T', 'A'), tn('U', 'B')], ...parts,
+  })
+  it('cerrar con gente a bordo al otro lado se avisa una vez, y queda dicho cuántos son', () => {
+    const p = new Play(net())
+    p.pass()
+    expect(p.state.trapped).toEqual([])
+    p.turn(close('g'))
+    expect(p.events('atrapado')).toMatchObject([{ train: 'T', station: 'A', n: 10, sev: 'grave' }])
+    expect(p.state.trapped).toEqual(['T'])
+    p.pass()
+    expect(p.events('atrapado')).toHaveLength(0)
+  })
+  it('vacío no cuenta, y con la compuerta reversible tampoco: se puede volver a abrir', () => {
+    const empty = new Play(net({ stations: [st('A'), st('B', { waiting: [{ n: 1 }] }), refuge('R', 100)] }))
+    empty.turn(close('g'))
+    expect(empty.state.trapped).toEqual([])
+    const back = new Play(net({ gates: [{ id: 'g', name: 'g', track: 'ab', reversible: true, delay: 0 }] }))
+    back.pass().turn(close('g'))
+    expect(back.state.trapped).toEqual([])
   })
 })

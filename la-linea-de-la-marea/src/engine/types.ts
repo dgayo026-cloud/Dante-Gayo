@@ -291,6 +291,8 @@ export interface GameState {
   entered: number
   /** Estaciones con gente a las que ningún tren puede ya llegar y volver a un refugio. */
   isolated: Id[]
+  /** Trenes con gente a bordo que ya no pueden llegar a ningún refugio. */
+  trapped: Id[]
   stats: { fieldOrders: number; bestCessionDelivery: number; everFlooded: Id[] }
   log: GameEvent[]
   outcome: Outcome | null
@@ -306,7 +308,7 @@ export type GameEventType =
   | 'sube' | 'baja' | 'transbordo' | 'sin-puertas' | 'refugio-lleno'
   | 'agua-sube' | 'agua-baja' | 'via-cortada' | 'via-libre' | 'estacion-inundada' | 'estacion-seca'
   | 'subestacion-inundada' | 'subestacion-seca'
-  | 'aislada' | 'reconectada'
+  | 'aislada' | 'reconectada' | 'atrapado'
   | 'corte' | 'restablece' | 'obstaculo' | 'obstaculo-fin' | 'oleada' | 'caudal' | 'personas' | 'falsa-alarma'
   | 'objetivo' | 'fin'
 

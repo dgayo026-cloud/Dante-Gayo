@@ -6,7 +6,7 @@ import { applyOrders, validateOrders } from './orders.ts'
 import { cloneState } from './state.ts'
 import { sectorPowered, stationFlooded, trackFlooded } from './network.ts'
 import { resolveTurn } from './turn.ts'
-import type { EventDef, GameEvent, GameState, Id, Order, OrderIssue, Scenario, TrainMove } from './types.ts'
+import type { EventDef, GameEvent, GameState, HoldReason, Id, Order, OrderIssue, Scenario, TrainMove } from './types.ts'
 
 export interface ForecastStep { turn: number; state: GameState; events: GameEvent[]; moves: TrainMove[] }
 
@@ -42,7 +42,7 @@ export function forecast(source: Scenario | Board, state: GameState, orders: rea
   const known = heard.filter(e => e.chance === undefined || e.chance >= 100)
   const uncertain = heard.filter(e => e.chance !== undefined && e.chance < 100)
   const issues = validateOrders(b, state, orders)
-  const queue = issues.length ? [] : orders.filter(o => o.type !== 'fin')
+  const queue = issues.length ? [] : orders
   const horizon = Math.min(b.scenario.horizon, b.scenario.turns - state.turn)
   const n = Math.max(1, Math.min(span ?? b.scenario.turns - state.turn, b.scenario.turns - state.turn))
 
@@ -91,4 +91,22 @@ export interface Arrival { station: Id; turn: number }
 /** Paradas que hará un tren según la previsión, con el turno de llegada de cada una. */
 export function arrivals(f: Forecast, train: Id): Arrival[] {
   return f.steps.flatMap(x => x.moves.filter(m => m.train === train && m.arrived).map(m => ({ station: m.to, turn: x.turn })))
+}
+
+/** Por qué no se cumple una ruta: hasta qué tramo llega el tren y qué lo detiene desde entonces. */
+export interface Trouble { leg: number; turn: number; reason: HoldReason | 'plazo'; by?: Id }
+/** Null si, según la previsión, el tren recorre todos los tramos que le quedan. */
+export function tripTrouble(f: Forecast, train: Id): Trouble | null {
+  const last = f.steps.at(-1)?.state.trains[train]
+  if (!last || (last.place.kind === 'station' && !last.route.length)) return null
+  // Cuenta el motivo con el que empezó la espera que ya no se acaba: el agua que llega después no es la causa.
+  let turn = f.steps.at(-1)!.turn, hold = last.hold
+  for (const x of [...f.steps].reverse()) {
+    const h = x.state.trains[train]!.hold
+    if (!h) break
+    turn = x.turn
+    hold = h
+  }
+  const leg = arrivals(f, train).length - (f.during[0]?.trains[train]?.place.kind === 'track' ? 1 : 0)
+  return hold ? { leg, turn, reason: hold.reason, ...(hold.by ? { by: hold.by } : {}) } : { leg, turn: f.steps.at(-1)!.turn, reason: 'plazo' }
 }

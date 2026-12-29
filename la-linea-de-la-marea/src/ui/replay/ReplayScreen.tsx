@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { balance, resolveTurn, type Balance, type GameState } from '../../engine/index.ts'
 import { playback, resultOf, type ReplayFile } from '../../persistence/format.ts'
-import { DIFFICULTIES } from '../../scenarios/difficulty.ts'
 import { clockAt, dateText, eventText, GAME_MODE, orderText, people, zoneName } from '../../text/es.ts'
 import { useApp } from '../app/context.ts'
 import { Button, cx } from '../common.tsx'
@@ -9,6 +8,7 @@ import { Icon } from '../icons.tsx'
 import { CityMap, type Selection } from '../map/CityMap.tsx'
 import { usePlayback, type Turn } from '../playback.ts'
 import { focusOf, worthTelling } from '../reading.ts'
+import { levelText } from '../free/maps.ts'
 import { BranchDialog } from './BranchDialog.tsx'
 import { Look } from './Look.tsx'
 import './replay.css'
@@ -85,7 +85,7 @@ export function ReplayScreen({ file, turn: first, onTurn }: { file: ReplayFile; 
         <Button kind="suave" icon="atras" onClick={() => history.back()}>Volver</Button>
         <div>
           <h1>{file.title}</h1>
-          <p className="menor">{[!file.title.startsWith(sc.name) && sc.name, GAME_MODE[file.mode], DIFFICULTIES[file.difficulty].name, dateText(file.savedAt)].filter(Boolean).join(' · ')}</p>
+          <p className="menor">{[!file.title.startsWith(sc.name) && sc.name, GAME_MODE[file.mode], levelText(file.scenario, file.difficulty), dateText(file.savedAt)].filter(Boolean).join(' · ')}</p>
         </div>
       </header>
 

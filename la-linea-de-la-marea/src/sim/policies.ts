@@ -49,7 +49,7 @@ export function decide(b: Board, s: GameState, policy: PolicyName): Order[] {
     const f = forecast(b, s, queue)
     const option = choose(b, s, f, d.id, policy, promised)
     if (!option || !option.legs.length) continue
-    queue.push({ type: 'ruta', train: d.id, legs: toLegs(b, s, option.legs), here: 'para' })
+    queue.push({ type: 'ruta', train: d.id, legs: toLegs(option.legs), here: 'para' })
     const goal = option.legs.at(-1)!.to
     if (s.waiting[goal]) promised[goal] = (promised[goal] ?? 0) + CLASSES[d.cls].capacity - count(t.onboard)
   }

@@ -51,7 +51,7 @@ export function decideReserve(b: Board, s: GameState): Order[] {
       return 'para'
     }
     const here = mode(from)
-    queue.push({ type: 'ruta', train: d.id, here, legs: toLegs(b, s, option.legs).map(l => ({ ...l, mode: mode(l.to) })) })
+    queue.push({ type: 'ruta', train: d.id, here, legs: toLegs(option.legs).map(l => ({ ...l, mode: mode(l.to) })) })
     const to = option.legs.at(-1)!.to
     if (s.waiting[to]) promised[to] = (promised[to] ?? 0) + seats - aboard
   }

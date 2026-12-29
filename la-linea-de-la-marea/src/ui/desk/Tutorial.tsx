@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { TutorialStepDef } from '../../engine/index.ts'
 import type { Session } from '../../game/session.ts'
 import { Button } from '../common.tsx'
@@ -29,12 +29,16 @@ export function useTutorial(session: Session, active: boolean, selection: Select
   const at = run?.at ?? 0, since = run?.since ?? 0, step = run ? steps[at] ?? null : null
   const next = () => { if (at + 1 >= steps.length) onEnd(); else setRun({ at: at + 1, since }) }
   const met = !!step && fulfilled(session, step, selection, since)
+  // Reabierto a mitad de partida, un paso que ya estaba cumplido se enseña igual: pasa solo si se cumple con él a la vista.
+  const seen = useRef(-1)
   useEffect(() => {
-    if (!met) return
+    if (!step) { seen.current = -1; return }
+    if (!met) { seen.current = at; return }
+    if (since > 0 && seen.current !== at) return
     sound.select()
     next()
-  }, [met, at])
-  return { step, at, total: steps.length, next, end: onEnd, free: since > 0 || step?.done.type === 'leido' }
+  }, [met, at, step])
+  return { step, at, total: steps.length, next, end: onEnd, free: session.state.turn > 0 || step?.done.type === 'leido' }
 }
 
 export function TutorialBox({ guide }: { guide: ReturnType<typeof useTutorial> }) {

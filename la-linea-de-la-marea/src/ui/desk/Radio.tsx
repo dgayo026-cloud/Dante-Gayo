@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RadioDef, Speaker } from '../../engine/index.ts'
 import type { Session } from '../../game/session.ts'
 import { Icon } from '../icons.tsx'
@@ -22,14 +22,24 @@ export function radioTurns(session: Session): { def: RadioDef; turn: number }[] 
   }).sort((p, q) => p.turn - q.turn)
 }
 
-export function useRadio(session: Session) {
-  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
+/** Mensajes por leer, del más antiguo al más nuevo. Pasar de turno da por leído el que se estaba viendo, pero no los que
+ *  esperaban detrás. Con `quiet`, por ejemplo durante el tutorial, no se enseña ninguno y ninguno se pierde. */
+export function useRadio(session: Session, quiet: boolean) {
   const all = useMemo(() => radioTurns(session), [session, session.state])
-  const visible = session.resolving ? [] : all.filter(x => x.turn === session.state.turn && !closed.has(x.def.id))
+  // Al volver a una partida guardada, lo de turnos anteriores ya está en el parte.
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set(all.filter(x => x.turn < session.state.turn).map(x => x.def.id)))
+  const [folded, setFolded] = useState(-1)
+  const pending = all.filter(x => !closed.has(x.def.id)), current = quiet ? null : pending[0] ?? null
+  // Con los turnos al instante, al llegar el efecto la partida ya no está resolviendo: se mira lo que había al pintar.
+  const seen = useRef<string | null>(null), { resolving } = session
+  if (!resolving && folded !== session.state.turn) seen.current = current?.def.id ?? null
+  useEffect(() => { const id = seen.current; if (resolving && id) { seen.current = null; setClosed(c => new Set([...c, id])) } }, [resolving])
   return {
-    current: visible[0]?.def ?? null,
-    more: visible.length - 1,
+    current: resolving || folded === session.state.turn ? null : current?.def ?? null,
+    more: pending.length - 1,
     close: (id: string) => setClosed(c => new Set([...c, id])),
+    /** Aparta los mensajes hasta el próximo turno sin darlos por leídos. */
+    fold: () => setFolded(session.state.turn),
     heard: all.map(x => ({ turn: x.turn, who: SPEAKERS[x.def.who].name, text: x.def.text })),
   }
 }
@@ -41,7 +51,7 @@ export function RadioBox({ radio }: { radio: ReturnType<typeof useRadio> }) {
       {m && <div className={`radio-caja ${m.who}`} key={m.id}>
         <Icon name="radio" size={20} />
         <Message who={m.who} text={m.text} />
-        <button className="icono" onClick={() => radio.close(m.id)} aria-label={radio.more > 0 ? 'Siguiente mensaje' : 'Cerrar el mensaje'}><Icon name={radio.more > 0 ? 'saltar' : 'cerrar'} size={14} /></button>
+        <button className="icono" onClick={() => radio.close(m.id)} aria-label={radio.more > 0 ? `Siguiente mensaje, quedan ${radio.more}` : 'Cerrar el mensaje'}>{radio.more > 0 && <small>+{radio.more}</small>}<Icon name={radio.more > 0 ? 'saltar' : 'cerrar'} size={14} /></button>
       </div>}
     </div>
   )

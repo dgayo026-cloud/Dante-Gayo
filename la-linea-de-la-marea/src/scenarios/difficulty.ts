@@ -3,7 +3,7 @@ import type { Scenario } from '../engine/types.ts'
 export type Difficulty = 'guardia' | 'temporal'
 export const DIFFICULTIES: Record<Difficulty, { name: string; text: string }> = {
   guardia: { name: 'Guardia', text: 'Previsión a tres turnos y objetivo holgado.' },
-  temporal: { name: 'Temporal', text: 'La previsión alcanza un turno menos y el objetivo aprieta. Las reglas son las mismas.' },
+  temporal: { name: 'Temporal', text: 'La previsión alcanza un turno menos y el objetivo aprieta.' },
 }
 
 const cache = new WeakMap<Scenario, Scenario>()

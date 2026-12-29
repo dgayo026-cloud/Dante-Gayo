@@ -51,10 +51,13 @@ export function buildLayout(b: Board): MapLayout {
   }
 
   const taken: Point[] = [...b.stations]
+  /** Lo que ya está escrito o dibujado, como rectángulos: centro y mitad de ancho y de alto. */
+  const boxes: [x: number, y: number, w: number, h: number][] = b.stations.map(st => (st.refuge ? [st.x, st.y - 6, 38, 32] : [st.x, st.y, 24, 24]))
   for (const st of b.stations) {
     const half = st.name.length * 4.6 + 6, s = side.get(st.id)!
     const dx = s === 'e' ? 32 + half : s === 'o' ? -32 - half : 0, dy = s === 's' ? 40 : s === 'n' ? -40 : 0
     taken.push({ x: st.x + dx - half * 0.6, y: st.y + dy }, { x: st.x + dx + half * 0.6, y: st.y + dy })
+    boxes.push([st.x + dx, st.y + dy, half, 11])
   }
   // Sitio de los trenes parados, con su nombre a la derecha: el rótulo de una zona no debe quedar debajo.
   const parked = b.stations.flatMap(st => [0, 45, 90].map(dx => ({ x: st.x + dx, y: st.y + park.get(st.id)! * (st.refuge ? 46 : 34) })))
@@ -82,7 +85,7 @@ export function buildLayout(b: Board): MapLayout {
     gate.set(g.id, best)
     gateAngle.set(g.id, angle)
   }
-  for (const p of gate.values()) taken.push({ x: p.x, y: p.y + 22 }, p)
+  for (const p of gate.values()) { taken.push({ x: p.x, y: p.y + 22 }, p); boxes.push([p.x, p.y + 10, 34, 28]) }
 
   // Hueco hasta la vía más próxima. No depende de la zona, así que se calcula una sola vez por punto: era lo más lento de abrir un mapa.
   const cleared = new Map<number, number>()
@@ -96,6 +99,7 @@ export function buildLayout(b: Board): MapLayout {
   for (const z of b.zones) {
     const own = b.stations.filter(s => s.zone === z.id), ownLines = lines.filter(l => l.t.zone === z.id)
     if (!own.length && !ownLines.length) { zone.set(z.id, { x: 60, y: 60 }); continue }
+    const width = z.name.length * 4.4 + 6
     let best: Point = { x: own[0]?.x ?? 100, y: own[0]?.y ?? 100 }, top = -Infinity
     for (let y = 26; y <= PLAN.height - 10; y += 16) for (let x = 70; x <= PLAN.width - 70; x += 16) {
       const p = { x, y }
@@ -112,11 +116,15 @@ export function buildLayout(b: Board): MapLayout {
       free = Math.min(free, clearance(x, y))
       let alien = Infinity
       for (const s of b.stations) if (s.zone !== z.id) alien = Math.min(alien, gap(s.x - x, s.y - y))
-      const value = Math.min(free, 52) - far - (alien < home ? 30 : 0)
+      // Pisar otro rótulo es peor que alejarse un poco de la zona.
+      let clash = 0
+      for (const [bx, by, w, h] of boxes) { const over = Math.min(width + w - Math.abs(bx - x), 17 + h - Math.abs(by - y)); if (over > 0) clash += 12 + over }
+      const value = Math.min(free, 52) - far - (alien < home ? 30 : 0) - clash
       if (value > top) { top = value; best = p }
     }
     zone.set(z.id, best)
     taken.push(best, { x: best.x - 60, y: best.y }, { x: best.x + 60, y: best.y })
+    boxes.push([best.x, best.y, width, 17])
   }
 
   const xs = [...taken, ...lines.flatMap(l => l.line)]

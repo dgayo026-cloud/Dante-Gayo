@@ -1,6 +1,6 @@
 // Almacén de textos por clave. El juego no toca localStorage directamente: así las pruebas usan uno en memoria.
 
-export type StoreResult = { ok: true } | { ok: false; reason: 'lleno' | 'no-disponible'; message: string }
+export type StoreResult = { ok: true } | { ok: false; reason: 'lleno' | 'no-disponible' | 'otra-pestana'; message: string }
 
 export interface KeyValueStore {
   get(key: string): string | null
@@ -12,6 +12,8 @@ export interface KeyValueStore {
 
 export const FULL: StoreResult = { ok: false, reason: 'lleno', message: 'No queda sitio en el almacenamiento del navegador. Exporta la partida a un fichero para no perderla.' }
 export const UNAVAILABLE: StoreResult = { ok: false, reason: 'no-disponible', message: 'Este navegador no deja guardar datos en la página. Exporta la partida a un fichero para no perderla.' }
+
+export const ELSEWHERE: StoreResult = { ok: false, reason: 'otra-pestana', message: 'Esta partida ha seguido en otra pestaña.' }
 
 const isQuota = (e: unknown): boolean => {
   const x = e as { name?: unknown; code?: unknown } | null

@@ -217,7 +217,7 @@ export function objectiveOf(s: Scenario, id: Id, type: SecondaryDef['type']): Se
     case 'grupo-en-refugio': return { id, type, text: `Llevar al grupo prioritario a ${stationName(s, refuge)}`, refuge, n: 10 }
     case 'estacion-seca': return { id, type, text: `Que el agua no llegue a ${stationName(s, crowd)}`, station: crowd }
     case 'entrega-en-cesion': return { id, type, text: 'Bajar a 20 personas de una vez mientras dura una cesión', n: 20 }
-    case 'flota-a-salvo': return { id, type, text: 'Acabar con todos los trenes a salvo' }
+    case 'flota-a-salvo': return { id, type, text: 'Que ningún tren acabe parado en la vía ni en una estación inundada' }
     case 'evacuar-origen': return { id, type, text: `Poner a salvo a todas las personas de ${stationName(s, crowd)}`, station: crowd }
     case 'pocas-intervenciones': return { id, type, text: 'Usar como mucho dos intervenciones', n: 2 }
   }

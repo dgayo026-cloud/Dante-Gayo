@@ -97,7 +97,7 @@ export function originTally(b: Board, s: GameState, station: Id): { here: number
 
 /** Personas a salvo que valen una señal más: un quinto por encima del objetivo, o casi todas si no hay tantas. */
 export const outstanding = (b: Board, s: GameState): number =>
-  Math.max(b.scenario.objective, Math.min(Math.ceil(b.scenario.objective * 1.2), Math.floor((initialPeople(b) + s.entered + toCome(b, s)) * 0.95)))
+  Math.max(b.scenario.objective, Math.min(b.refuges.reduce((n, r) => n + r.refuge!.capacity, 0), Math.ceil(b.scenario.objective * 1.2), Math.floor((initialPeople(b) + s.entered + toCome(b, s)) * 0.95)))
 
 export interface Score {
   people: number

@@ -17,8 +17,8 @@ export function Portada() {
   const app = useApp()
   const [saves, setSaves] = useState(() => app.lib.savedGames())
   const [broken, setBroken] = useState(false)
-  const good = saves.find(x => x.game.status === 'ok'), bad = saves.filter(x => x.game.status === 'danada')
-  const file = good?.game.status === 'ok' ? good.game.file : null
+  const bad = saves.filter(x => x.game.status === 'danada')
+  const [file = null, ...others] = saves.flatMap(x => (x.game.status === 'ok' ? [x.game.file] : []))
   const first = CAMPAIGN[0]!
   const start = () => app.play(new Session({ scenario: first.scenario, mode: 'campana', difficulty: 'guardia' }))
   const fresh = !file && app.lib.progress(MISSIONS.map(m => m.id)).completed.length === 0
@@ -40,6 +40,7 @@ export function Portada() {
             <Stop title="Editor" note="Hacer un mapa propio y jugarlo" onClick={() => app.go({ at: 'editor' })} />
           </ul>
         </nav>
+        {others.length > 0 && <p className="tambien">También a medias: {others.map(x => <button key={x.mode} className="enlace" onClick={() => app.play(sessionFromSave(x))}>{x.scenario.name}, turno {Math.min(x.state.turn + 1, x.scenario.turns)} ({GAME_MODE[x.mode].toLowerCase()})</button>)}</p>}
         {bad.length > 0 && <button className="alerta" onClick={() => setBroken(true)}><Icon name="aviso" />Hay una partida guardada que no se puede leer. Ver opciones</button>}
         <p className="fila pie"><Button kind="suave" icon="ajustes" onClick={app.openSettings}>Ajustes</Button><Button kind="suave" icon="ayuda" onClick={app.openHelp}>Cómo se juega</Button></p>
       </main>

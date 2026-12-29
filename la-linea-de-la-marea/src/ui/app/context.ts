@@ -8,7 +8,7 @@ export type Place =
   | { at: 'portada' }
   | { at: 'campana'; mission?: Id; puzzles?: boolean }
   | { at: 'mesa' }
-  | { at: 'resultado' }
+  | { at: 'resultado'; n: number }
   | { at: 'libre'; code?: string }
   | { at: 'archivo' }
   | { at: 'repeticion' }

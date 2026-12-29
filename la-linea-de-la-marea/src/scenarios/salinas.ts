@@ -69,12 +69,12 @@ export const salinas: Scenario = {
     { id: 'alma-aislada', who: 'alma', on: { type: 'aislada' }, text: 'Ese andén se ha quedado sin salida. Usa los trenes donde todavía se puede llegar.' },
   ],
   tutorial: [
-    { id: 'tren', title: 'Elige un tren', text: 'Gaviota tiene 60 plazas. Púlsala en la barra de abajo o en el plano.', done: { type: 'tren-elegido', train: 'gaviota' }, point: 'gaviota' },
-    { id: 'ruta', title: 'Dale un destino', text: 'El número de cada estación es la gente que espera. Pulsa Mercado y verás la ruta y la hora de llegada.', done: { type: 'ruta-en-cola', train: 'gaviota' }, point: 'mercado' },
+    { id: 'tren', title: 'Elige un tren', text: 'Gaviota tiene 60 plazas. Púlsala en la barra de abajo o en el plano.', done: { type: 'tren-elegido' }, point: 'gaviota' },
+    { id: 'ruta', title: 'Dale un destino', text: 'El número de cada estación es la gente que espera. Pulsa Mercado y verás la ruta y la hora de llegada.', done: { type: 'ruta-en-cola' }, point: 'mercado' },
     { id: 'avanzar', title: 'Avanza el turno', text: 'Cada turno dura tres minutos y las órdenes se cumplen a la vez. Hasta que avances puedes deshacer cualquiera.', done: { type: 'turno', n: 1 } },
     { id: 'marea', title: 'Mira por dónde entra el agua', text: 'La línea ámbar discontinua señala hasta dónde llegará al acabar el turno. La Dársena se inunda antes que el resto, y allí están Salinas y Astilleros.', done: { type: 'leido' }, point: 'darsena' },
     { id: 'compuerta', title: 'La compuerta tiene un precio', text: 'Púlsala para ver qué cambia si la cierras. Protege Mercado, pero corta el túnel y no se puede volver a abrir.', done: { type: 'inspeccion', ref: 'compuerta' }, point: 'compuerta' },
-    { id: 'refugio', title: 'Lleva a la gente a un refugio', text: 'Solo cuentan quienes bajan en Refugio Alto o en Hospital Norte. Los trenes recogen y dejan gente en cada parada sin perder turnos.', done: { type: 'leido' }, point: 'refugio' },
+    { id: 'refugio', title: 'Lleva a la gente a un refugio', text: 'Solo cuentan quienes bajan en Refugio Alto o en Hospital Norte. Los trenes abren puertas al llegar, sin perder turnos. El que sale ya no recoge: déjalo un turno en el andén.', done: { type: 'leido' }, point: 'refugio' },
   ],
   hard: { objective: 130, horizon: 2 },
 }

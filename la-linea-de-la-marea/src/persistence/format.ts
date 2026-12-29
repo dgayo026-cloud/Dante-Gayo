@@ -158,7 +158,7 @@ function readTurns(x: unknown, s: Scenario): Order[][] | string {
   return turns
 }
 
-const sameScenario = (p: Scenario, q: Scenario): boolean => JSON.stringify(readDraft(p).scenario) === JSON.stringify(readDraft(q).scenario)
+export const sameScenario = (p: Scenario, q: Scenario): boolean => JSON.stringify(readDraft(p).scenario) === JSON.stringify(readDraft(q).scenario)
 
 /** Lee un fichero importado o guardado. No cambia nada: quien llama decide qué hacer con el resultado. */
 export function parseFile(text: string, options: ParseOptions = {}): ParseResult {

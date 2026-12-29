@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  bestAlternative, compile, fingerprint, initialState, originTally, replay, replayLenient, rescued, score, secondaryStatus,
+  bestAlternative, compile, fingerprint, forecast, initialState, originTally, outstanding, replay, replayLenient, rescued, score, secondaryStatus, turningPoint,
   type Order, type Scenario, type SecondaryDef,
 } from '../../src/engine/index.ts'
 import { close, Play, refuge, route, scenario, st, tk, tn, zone } from './fixtures.ts'
@@ -145,5 +145,40 @@ describe('repetición y análisis', () => {
     const passing: Order[][] = [[{ ...go, legs: go.legs.map(l => (l.to === 'B' ? { ...l, mode: 'pasa' } : l)) }]]
     expect(bestAlternative(board, passing)).toMatchObject({ type: 'parada', train: 'T', station: 'B', turn: 1, was: 'pasa', mode: 'para', gain: 20, people: 24 })
     expect(bestAlternative(board, [[go]])).toBeNull()
+  })
+
+  it('la alternativa parte del final real, con el servicio cerrado antes de tiempo', () => {
+    const board = compile(scenario({
+      turns: 6, objective: 10, stations: [st('A'), refuge('R', 100)], tracks: [tk('ar', 'A', 'R', { time: 2 })], trains: [tn('T', 'A', { onboard: [{ n: 12 }] }), tn('U', 'A', { onboard: [{ n: 30 }] })],
+    }))
+    const s0 = initialState(board), played: Order[][] = [[route(board, s0, 'T', ['R']), route(board, s0, 'U', ['R'])], [], [{ type: 'fin' }]]
+    expect(bestAlternative(board, played)).toMatchObject({ type: 'sin-cerrar', turn: 3, gain: 30, people: 42 })
+  })
+  it('salir un turno después también es una alternativa, si así se recoge a alguien', () => {
+    const board = compile(scenario({
+      turns: 3, objective: 1, stations: [st('A', { waiting: [{ n: 20 }] }), refuge('R', 100)], tracks: [tk('ar', 'A', 'R')], trains: [tn('T', 'A', { onboard: [{ n: 5 }] })],
+    }))
+    expect(bestAlternative(board, [[route(board, initialState(board), 'T', ['R'])]])).toMatchObject({ type: 'salida-despues', train: 'T', station: 'A', turn: 1, gain: 20 })
+  })
+  it('la tercera señal nunca pide más gente de la que cabe en los refugios', () => {
+    const board = compile(scenario({ objective: 50, stations: [st('A', { waiting: [{ n: 200 }] }), refuge('R', 52)], tracks: [tk('ar', 'A', 'R')], trains: [tn('T', 'A')] }))
+    expect(outstanding(board, initialState(board))).toBe(52)
+  })
+
+  it('el momento clave es lo que dejó fuera a más gente, no lo primero que pasó', () => {
+    const p = new Play(scenario({
+      turns: 6, zones: [zone('baja', 0)], sources: [{ id: 'm', name: 'm', zone: 'baja', flow: 1, every: 1 }],
+      stations: [refuge('R', 200), st('A', { waiting: [{ n: 5 }] }), st('B', { waiting: [{ n: 60 }] })],
+      tracks: [tk('ra', 'R', 'A', { zone: 'baja', cota: 2 }), tk('rb', 'R', 'B', { zone: 'baja', cota: 4 })], trains: [tn('T', 'R')],
+    }))
+    p.pass(6)
+    expect(p.state.log.filter(e => e.type === 'aislada').map(e => e.station)).toEqual(['A', 'B'])
+    expect(turningPoint(p.state)).toMatchObject({ type: 'aislada', station: 'B', n: 60 })
+  })
+  it('la previsión acaba donde se cierra el servicio', () => {
+    const p = new Play(scenario({ turns: 8, objective: 1, stations: [st('A'), refuge('R', 100)], tracks: [tk('ar', 'A', 'R')], trains: [tn('T', 'A', { onboard: [{ n: 5 }] }), tn('U', 'A', { onboard: [{ n: 7 }] })] }))
+    p.turn('T R')
+    expect(forecast(p.b, p.state, [{ type: 'fin' }]).steps).toHaveLength(1)
+    expect(forecast(p.b, p.state, []).steps).toHaveLength(7)
   })
 })

@@ -1,7 +1,9 @@
 // Mapas del turno libre vistos desde la interfaz: de dónde sale la semilla y cómo se generan sin bloquear la pantalla.
 import { useEffect, useState } from 'react'
 import type { Scenario } from '../../engine/index.ts'
-import { cleanSeed, configCode, generate, parseConfigCode, type FreeConfig, type Generated } from '../../scenarios/generator.ts'
+import { sameScenario } from '../../persistence/format.ts'
+import { DIFFICULTIES, type Difficulty } from '../../scenarios/difficulty.ts'
+import { cleanSeed, configCode, FREE_DIFFICULTIES, FREE_SIZES, generate, parseConfigCode, type FreeConfig, type Generated } from '../../scenarios/generator.ts'
 // Dentro del propio programa, para que también funcione en la versión de un solo fichero.
 import MapWorker from './worker.ts?worker&inline'
 
@@ -20,6 +22,12 @@ export function configOf(s: Scenario): FreeConfig | null {
   return read?.ok ? read.config : null
 }
 
+/** Nivel de una partida. En Turno libre es el tamaño y la dificultad del mapa; en lo que no tiene niveles no se dice nada. */
+export function levelText(s: Scenario, difficulty: Difficulty): string {
+  const c = configOf(s)
+  return c ? `${FREE_SIZES[c.size].name}, ${FREE_DIFFICULTIES[c.difficulty].name.toLowerCase()}` : s.hard ? DIFFICULTIES[difficulty].name : ''
+}
+
 let worker: Worker | null = null
 const stop = () => { worker?.terminate(); worker = null }
 
@@ -36,6 +44,12 @@ function generateAside(config: FreeConfig, delay: number, done: (map: Generated 
     worker.postMessage(config)
   }, delay)
   return () => { clearTimeout(timer); if (busy) stop() }
+}
+
+/** Si un escenario es de verdad el que sale de su código. Uno cambiado a mano no puede dejar marca en ese mapa. */
+export function isFreeMap(s: Scenario): Promise<boolean> {
+  const config = configOf(s)
+  return config ? new Promise(done => { generateAside(config, 0, map => done(!!map && sameScenario(signed(map.scenario, config), s))) }) : Promise.resolve(false)
 }
 
 export interface FreeMap { key: string; config: FreeConfig; map: Generated | null }

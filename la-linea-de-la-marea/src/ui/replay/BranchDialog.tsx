@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Board } from '../../engine/index.ts'
 import { Session } from '../../game/session.ts'
-import type { ReplayFile } from '../../persistence/format.ts'
+import { sessionFromSave, type ReplayFile } from '../../persistence/format.ts'
 import { clockAt, orderText } from '../../text/es.ts'
 import { useApp } from '../app/context.ts'
 import { Button, Dialog } from '../common.tsx'
@@ -23,6 +23,7 @@ export function BranchDialog({ file, board: b, playable, initial, onClose }: { f
       {saved.status === 'ok' && <p className="alerta rep-aviso"><Icon name="aviso" />Tienes otra práctica a medias: {saved.file.scenario.name}, turno {saved.file.state.turn + 1}. Se sustituye en cuanto avances un turno en esta.</p>}
       <div className="fila">
         <Button kind="principal" icon="rama" onClick={start}>Empezar la práctica</Button>
+        {saved.status === 'ok' && <Button onClick={() => app.play(sessionFromSave(saved.file))}>Seguir la que tienes</Button>}
         <Button kind="suave" onClick={onClose}>Cancelar</Button>
       </div>
     </Dialog>

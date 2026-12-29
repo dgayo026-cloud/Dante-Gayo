@@ -5,13 +5,14 @@ import {
 } from '../../persistence/format.ts'
 import { MAX_REPLAYS } from '../../persistence/library.ts'
 import { BUILT_IN } from '../../scenarios/campaign.ts'
-import { DIFFICULTIES, withDifficulty } from '../../scenarios/difficulty.ts'
+import { withDifficulty } from '../../scenarios/difficulty.ts'
 import type { ValidationIssue } from '../../scenarios/validate.ts'
 import { dateText, GAME_MODE, turns } from '../../text/es.ts'
 import type { StoreResult } from '../../persistence/storage.ts'
 import { useApp } from '../app/context.ts'
 import { downloadFile, readText } from '../app/files.ts'
 import { Button, Dialog } from '../common.tsx'
+import { isFreeMap, levelText } from '../free/maps.ts'
 import { Icon } from '../icons.tsx'
 import './replay.css'
 
@@ -21,7 +22,12 @@ export interface Incoming { name: string; result: Exclude<ParseResult, ParseFail
 /** Lee y comprueba un fichero. No guarda ni cambia nada. */
 export async function readIncoming(file: File): Promise<Incoming> {
   const r = await readText(file)
-  if (r.ok) return { name: file.name, result: parseFile(r.text, { missions: BUILT_IN }) }
+  if (r.ok) {
+    const result = parseFile(r.text, { missions: BUILT_IN })
+    if (result.ok && result.file.kind === 'marea-partida' && result.file.mode === 'libre' && result.file.state.phase === 'jugando' && !await isFreeMap(result.file.scenario))
+      result.issues.push({ level: 'aviso', code: 'mision-distinta', message: 'Este mapa no es el que sale de su código. Se abre como práctica y no deja marca.' })
+    return { name: file.name, result }
+  }
   const big = file.size > MAX_FILE_BYTES
   return { name: file.name, result: { ok: false, error: big ? 'grande' : 'lectura', message: r.message, details: big ? [`Este ocupa ${(file.size / 1024 / 1024).toFixed(1).replace('.', ',')} MB.`] : [] } }
 }
@@ -114,7 +120,7 @@ function OpenReplay({ file, warnings, ended, onClose }: Opened & { file: ReplayF
       <dl className="datos">
         <div><dt>Resultado</dt><dd>{win ? 'Ganada' : 'Perdida'}, {people} a salvo</dd></div>
         <div><dt>Puntos</dt><dd>{score}</dd></div>
-        <div><dt>Modo</dt><dd>{GAME_MODE[file.mode]}, {DIFFICULTIES[file.difficulty].name}</dd></div>
+        <div><dt>Modo</dt><dd>{[GAME_MODE[file.mode], levelText(file.scenario, file.difficulty)].filter(Boolean).join(' · ')}</dd></div>
         <div><dt>Guardada</dt><dd>{dateText(file.savedAt)}</dd></div>
       </dl>
       <List items={warnings.map(w => w.message)} />
@@ -144,7 +150,7 @@ function OpenGame({ file, warnings, onClose }: Opened & { file: SaveFile }) {
       <dl className="datos">
         <div><dt>Va por</dt><dd>{at(file)}</dd></div>
         <div><dt>A salvo</dt><dd>{rescued(file.state)} de {sc.objective}</dd></div>
-        <div><dt>Modo</dt><dd>{GAME_MODE[file.mode]}, {DIFFICULTIES[file.difficulty].name}</dd></div>
+        <div><dt>Modo</dt><dd>{[GAME_MODE[file.mode], levelText(file.scenario, file.difficulty)].filter(Boolean).join(' · ')}</dd></div>
         <div><dt>Guardada</dt><dd>{dateText(file.savedAt)}</dd></div>
       </dl>
       <List items={warnings.map(w => w.message)} />

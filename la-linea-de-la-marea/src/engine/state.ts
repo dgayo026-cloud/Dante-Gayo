@@ -1,7 +1,7 @@
 import { compile, type Board } from './board.ts'
 import { hashSeed } from './rng.ts'
 import type { GameState, Group, GroupDef, Id, Scenario } from './types.ts'
-import { isolatedStations } from './network.ts'
+import { deadEnds } from './network.ts'
 
 export function toGroups(defs: readonly GroupDef[], origin: Id): Group[] {
   return defs.filter(g => g.n > 0).map((g, i) => ({ id: `${origin}#${i}`, origin, kind: g.kind ?? 'general', n: g.n }))
@@ -16,7 +16,7 @@ export function initialState(source: Scenario | Board): GameState {
   const s: GameState = {
     turn: 0, phase: 'jugando', rng: hashSeed(b.scenario.seed),
     levels: {}, flows: {}, gates: {}, pumps: {}, sectors: {}, feeders: {}, tracks: {}, waiting: {}, sheltered: {}, trains: {},
-    entered: 0, isolated: [], stats: { fieldOrders: 0, bestCessionDelivery: 0, everFlooded: [] }, log: [], outcome: null,
+    entered: 0, isolated: [], trapped: [], stats: { fieldOrders: 0, bestCessionDelivery: 0, everFlooded: [] }, log: [], outcome: null,
   }
   for (const z of b.zones) s.levels[z.id] = z.level
   for (const f of b.sources) s.flows[f.id] = f.flow
@@ -34,7 +34,9 @@ export function initialState(source: Scenario | Board): GameState {
     id: t.id, place: { kind: 'station', station: t.at }, route: [], mode: 'para',
     onboard: toGroups(t.onboard ?? [], t.id), hold: null, since: null, waited: 0,
   }
-  s.isolated = isolatedStations(b, s)
+  const lost = deadEnds(b, s)
+  s.isolated = lost.stations
+  s.trapped = lost.trains
   return s
 }
 
@@ -61,7 +63,7 @@ export function cloneState(s: GameState): GameState {
     levels: { ...s.levels }, flows: { ...s.flows }, gates: { ...s.gates },
     pumps: copyRecord(s.pumps), sectors: copyRecord(s.sectors), feeders: copyRecord(s.feeders), tracks: copyRecord(s.tracks),
     waiting: copyGroups(s.waiting), sheltered: copyGroups(s.sheltered), trains,
-    isolated: [...s.isolated], stats: { ...s.stats, everFlooded: [...s.stats.everFlooded] },
+    isolated: [...s.isolated], trapped: [...s.trapped], stats: { ...s.stats, everFlooded: [...s.stats.everFlooded] },
     log: [...s.log], outcome: s.outcome && { ...s.outcome },
   }
 }

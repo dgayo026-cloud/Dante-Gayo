@@ -140,7 +140,7 @@ export function randomQueue(b: Board, s: GameState, rng: Rng): Order[] {
     const here = randomMode(b, routeOrigin(t), rng)
     if (rng.chance(50)) {
       const plan = planRoutes(b, s, forecast(b, s, queue), d.id, rng.pick(b.stations).id)
-      if (plan.ok) { queue.push({ type: 'ruta', train: d.id, legs: toLegs(b, s, rng.pick(plan.options).legs), here }); continue }
+      if (plan.ok) { queue.push({ type: 'ruta', train: d.id, legs: toLegs(rng.pick(plan.options).legs), here }); continue }
     }
     queue.push({ type: 'ruta', train: d.id, legs: wander(b, d.id, routeOrigin(t), rng), here })
   }
@@ -160,14 +160,14 @@ export function checkInvariants(b: Board, s: GameState): void {
   }
   for (const r of b.refuges) sure(count(s.sheltered[r.id]!) <= r.refuge!.capacity, `${r.id} supera su aforo`)
 
-  const slots = new Map<string, Id>(), load = new Map<Id, number>(), start = new Map<Id, number>()
+  const slots = new Map<string, Id>(), load = new Map<Id, number>(), inside = new Map<Id, number>(), start = new Map<Id, number>()
   const add = (m: Map<Id, number>, id: Id) => m.set(id, (m.get(id) ?? 0) + 1)
   for (const d of b.trains) {
     const t = s.trains[d.id]!, p = t.place
     sure(count(t.onboard) <= CLASSES[d.cls].capacity, `${d.id} lleva ${count(t.onboard)}`)
     add(start, d.at)
     add(load, p.kind === 'station' ? p.station : p.to)
-    if (p.kind === 'station') continue
+    if (p.kind === 'station') { add(inside, p.station); continue }
     const def = must(b.track, p.track), key = def.double ? `${p.track}>${p.from}` : p.track
     sure(!slots.has(key), `${d.id} y ${slots.get(key)} comparten ${key}`)
     slots.set(key, d.id)
@@ -175,8 +175,8 @@ export function checkInvariants(b: Board, s: GameState): void {
     sure(p.progress > 0 && p.progress < p.total, `${d.id} va por ${p.progress} de ${p.total}`)
     for (const g of b.gatesOfTrack.get(p.track) ?? []) sure(s.gates[g.id] === 'abierta', `${g.id} ${s.gates[g.id]} con ${d.id} dentro`)
   }
-  // Cuenta también a quien viene de camino: tiene el sitio reservado desde que salió.
-  for (const [id, n] of load) sure(n <= Math.max(must(b.station, id).berths, start.get(id) ?? 0), `${n} trenes en ${id} o de camino`)
+  // De camino puede haber más que andenes si alguno se quedó parado en la vía. Dentro, nunca.
+  for (const [id, n] of inside) sure(n <= Math.max(must(b.station, id).berths, start.get(id) ?? 0), `${n} trenes en ${id}`)
   for (const id in s.tracks) sure((s.tracks[id]!.crossings ?? 0) >= 0 && s.tracks[id]!.blocked >= 0, `contadores de ${id}: ${JSON.stringify(s.tracks[id])}`)
   for (const id in s.pumps) sure(s.pumps[id]!.left >= 0 && s.pumps[id]!.uses >= 0, `contadores de ${id}`)
   for (const id in s.feeders) sure(s.feeders[id]!.left >= 0, `contador de ${id}`)
@@ -187,8 +187,8 @@ export function checkInvariants(b: Board, s: GameState): void {
     if (e.type === 'sube' || e.type === 'baja' || e.type === 'transbordo') sure(canOpenDoors(must(b.station, e.station!), must(b.train, e.train!).cls), `${e.train} abre en ${e.station}`)
     if (e.type !== 'espera') continue
     // Nadie espera sin motivo: o su vía la ha usado otro, o su andén está completo.
-    const leg = s.trains[e.train!]!.route[0]!, def = must(b.track, leg.track)
-    if (e.reason === 'anden-lleno') sure((load.get(leg.to) ?? 0) >= must(b.station, leg.to).berths, `${e.train} espera un andén libre en ${leg.to}`)
+    const def = must(b.track, e.track!), to = s.trains[e.train!]!.place.kind === 'track' ? e.station! : otherEnd(def, e.station!)
+    if (e.reason === 'anden-lleno') sure((load.get(to) ?? 0) >= must(b.station, to).berths, `${e.train} espera un andén libre en ${to}`)
     if (e.reason === 'via-ocupada') sure(s.log.some(x => x.turn === s.turn && x.train === e.other && x.track === def.id) || slots.get(def.double ? `${def.id}>${e.station}` : def.id) === e.other, `${e.train} espera por ${def.id}, que está libre`)
   }
 }

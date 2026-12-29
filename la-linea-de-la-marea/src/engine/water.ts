@@ -26,16 +26,18 @@ export function stepWater(b: Board, s: GameState, turn: number, surge: number): 
   for (const src of b.sources) delta[src.zone] = (delta[src.zone] ?? 0) + sourceInflow(b, s, src.id, turn)
 
   const flows: WaterFlow[] = []
-  const given: Record<Id, number> = {}
+  const given: Record<Id, number> = {}, got: Record<Id, number> = {}
   for (const k of b.links) {
     if (!linkOpen(b, s, k.id)) continue
     const la = before[k.a] ?? 0, lb = before[k.b] ?? 0
     const [from, to, hi, lo] = la >= lb ? [k.a, k.b, la, lb] : [k.b, k.a, lb, la]
     if (hi <= k.sill) continue
-    // Nunca se iguala más allá del punto medio ni sale más agua de la que había.
-    const n = Math.min(k.rate, Math.floor((hi - lo) / 2), hi - (given[from] ?? 0))
+    // Nunca se iguala más allá del punto medio ni sale más agua de la que había. Cuenta lo que ya ha entrado por otros pasos:
+    // si no, dos zonas unidas por varios se pasarían el agua de una a otra cada turno sin asentarse.
+    const n = Math.min(k.rate, Math.floor((hi - lo - (got[to] ?? 0)) / 2), hi - (given[from] ?? 0))
     if (n <= 0) continue
     given[from] = (given[from] ?? 0) + n
+    got[to] = (got[to] ?? 0) + n
     delta[from]! -= n
     delta[to]! += n
     flows.push({ link: k.id, from, to, n })

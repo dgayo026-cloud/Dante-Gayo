@@ -130,7 +130,7 @@ export function Workbench({ id, stored }: { id: string; stored: { scenario: Scen
   const test = () => {
     const now = checkScenario(s)
     setChecked({ s, issues: now })
-    if (!hasErrors(now)) app.test(s, id)
+    if (!hasErrors(now)) app.test(s, draft.slot.current.id)
   }
   const save = () => downloadFile(s.name || 'escenario', makeScenarioFile(s))
 

@@ -3,9 +3,11 @@
 // Ocupación: una vía sencilla admite un tren; una doble, uno por sentido. Quien ya va por ella manda.
 // Entre los que quieren entrar, pasa antes: 1) la prioridad de la misión, 2) quien lleva más tiempo esperando, 3) el ID.
 // Un tren solo sale si le quedará sitio en el andén de llegada: así nunca se bloquea la vía por delante de una estación llena.
+// Uno parado en la vía por el agua o sin corriente no guarda ese sitio. Si al reanudar está ocupado, espera a la entrada.
 import { must, type Board } from './board.ts'
 import { travelTime } from './constants.ts'
 import { trackBlock, trackStall } from './network.ts'
+import { count } from './state.ts'
 import type { GameEvent, GameState, HoldReason, Id, Leg, TrainMove, TrainState } from './types.ts'
 
 type Emit = (e: Omit<GameEvent, 'turn'>) => void
@@ -37,7 +39,7 @@ export function departures(b: Board, s: GameState, eager?: Id): { leaving: Reado
   const reserve = (station: Id, n: number) => taken.set(station, (taken.get(station) ?? 0) + n)
 
   for (const t of all) {
-    if (t.place.kind === 'track') { occupant.set(slot(b, t.place.track, t.place.from), t.id); reserve(t.place.to, 1) }
+    if (t.place.kind === 'track') { occupant.set(slot(b, t.place.track, t.place.from), t.id); if (!trackStall(b, s, t.place.track)) reserve(t.place.to, 1) }
   }
 
   // Los que quieren salir y nada se lo impide salvo, quizá, otro tren.
@@ -109,9 +111,19 @@ export function departures(b: Board, s: GameState, eager?: Id): { leaving: Reado
     if (by) held.set(t.id, { reason: 'via-ocupada', by })
     else if (worn(t, leaving)) held.set(t.id, { reason: 'aguante' })
     else {
-      const there = all.find(o => (o.place.kind === 'track' ? o.place.to === goal(t) : o.place.station === goal(t) && !out.has(o.id)))
+      const there = all.find(o => (o.place.kind === 'track' ? o.place.to === goal(t) && !trackStall(b, s, o.place.track) : o.place.station === goal(t) && !out.has(o.id)))
       held.set(t.id, { reason: 'anden-lleno', by: (there ?? leaving.find(o => goal(o) === goal(t)))?.id })
     }
+  }
+  // Al reanudarse uno que estaba parado puede haber más trenes de camino que andenes. Entran por prioridad los que quepan,
+  // contando con el sitio que dejan los que salen ahora mismo; los demás esperan a la entrada.
+  const entering = all.filter(t => t.place.kind === 'track' && t.place.progress + 1 >= t.place.total && !trackStall(b, s, t.place.track)).sort((p, q) => comparePriority(b, p, q))
+  const inside = new Map<Id, Id[]>()
+  for (const o of all) if (o.place.kind === 'station' && !out.has(o.id)) inside.set(o.place.station, [...(inside.get(o.place.station) ?? []), o.id])
+  for (const t of entering) {
+    const to = (t.place as { to: Id }).to, there = inside.get(to) ?? []
+    if (there.length >= must(b.station, to).berths) held.set(t.id, { reason: 'anden-lleno', by: there[0]! })
+    else inside.set(to, [...there, t.id])
   }
   return { leaving: out, held }
 }
@@ -134,9 +146,12 @@ export function moveTrains(b: Board, s: GameState, turn: number, emit: Emit): Tr
   for (const { id } of b.trains) {
     const t = s.trains[id]!
     if (t.place.kind === 'track') {
-      const stall = trackStall(b, s, t.place.track)
-      if (stall) {
-        t.hold = { reason: stall, track: t.place.track }
+      const stall = trackStall(b, s, t.place.track), full = held.get(id)
+      if (stall || full) {
+        // Una cesión de este turno puede dejarlo sin corriente antes de moverse: eso también hay que contarlo.
+        if (stall && t.hold?.reason !== stall) emit({ type: 'parado', sev: 'grave', train: t.id, track: t.place.track, reason: stall, n: count(t.onboard) })
+        if (full) emit({ type: 'espera', sev: 'aviso', train: t.id, station: t.place.to, track: t.place.track, reason: full.reason, other: full.by })
+        t.hold = { track: t.place.track, ...(full ?? { reason: stall! }) }
         moves.push({ train: t.id, track: t.place.track, from: t.place.from, to: t.place.to, p0: t.place.progress / t.place.total, p1: t.place.progress / t.place.total, arrived: false })
         continue
       }

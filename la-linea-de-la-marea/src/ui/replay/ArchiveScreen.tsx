@@ -114,7 +114,7 @@ function Row({ entry: x, onWatch, onExport, onDelete }: { entry: ReplayEntry | {
   return (
     <li>
       <span className={cx('archivo-senal', win ? 'ganada' : 'perdida')}><Icon name={win ? 'hecho' : 'cerrar'} size={13} /></span>
-      <div><b>{x.title}</b><small>{[!x.title.startsWith(x.mission) && x.mission, GAME_MODE[x.mode], DIFFICULTIES[x.difficulty].name, dateText(x.savedAt)].filter(Boolean).join(' · ')}</small></div>
+      <div><b>{x.title}</b><small>{[!x.title.startsWith(x.mission) && x.mission, GAME_MODE[x.mode], x.mode === 'campana' && DIFFICULTIES[x.difficulty].name, dateText(x.savedAt)].filter(Boolean).join(' · ')}</small></div>
       <p><b>{win ? 'Ganada' : 'Perdida'}</b><small>{people(safe)} a salvo · {score} puntos</small></p>
       <span className="fila">
         <Button icon="jugar" onClick={onWatch} aria-label={`Ver ${about}`}>Ver</Button>

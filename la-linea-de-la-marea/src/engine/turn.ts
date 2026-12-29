@@ -10,9 +10,9 @@
 import { compile, must, type Board } from './board.ts'
 import { exchange } from './people.ts'
 import { moveTrains } from './movement.ts'
-import { isolatedStations, stationFlooded, substationFlooded, trackFlooded, trackStall } from './network.ts'
+import { deadEnds, stationFlooded, substationFlooded, trackFlooded, trackStall } from './network.ts'
 import { anyoneLeft } from './objectives.ts'
-import { applyOrders, rescued, validateOrders } from './orders.ts'
+import { applyOrders, rescued, routeOrigin, validateOrders } from './orders.ts'
 import { nextRandom } from './rng.ts'
 import { cloneState, count } from './state.ts'
 import type { EventDef, GameEvent, GameState, Id, Order, Scenario, TurnResult } from './types.ts'
@@ -116,17 +116,19 @@ export function resolveTurn(source: Scenario | Board, state: GameState, orders: 
   }
   for (const d of b.trains) {
     const t = s.trains[d.id]!
-    if (t.place.kind !== 'track' || t.hold) continue
+    if (t.place.kind !== 'track') continue
     const stall = trackStall(b, s, t.place.track)
-    if (stall) {
+    if (stall && t.hold?.reason !== stall) {
       t.hold = { reason: stall, track: t.place.track }
       emit({ type: 'parado', sev: 'grave', train: t.id, track: t.place.track, reason: stall, n: count(t.onboard) })
     }
   }
-  const isolated = isolatedStations(b, s)
+  const { stations: isolated, trains: trapped } = deadEnds(b, s)
   for (const id of isolated) if (!s.isolated.includes(id)) emit({ type: 'aislada', sev: 'grave', station: id, n: count(s.waiting[id]!) })
   for (const id of s.isolated) if (!isolated.includes(id) && s.waiting[id]!.length) emit({ type: 'reconectada', sev: 'bueno', station: id, n: count(s.waiting[id]!) })
+  for (const id of trapped) if (!s.trapped.includes(id)) emit({ type: 'atrapado', sev: 'grave', train: id, station: routeOrigin(s.trains[id]!), n: count(s.trains[id]!.onboard) })
   s.isolated = isolated
+  s.trapped = trapped
 
   s.turn = turn
   const safe = rescued(s), goal = b.scenario.objective

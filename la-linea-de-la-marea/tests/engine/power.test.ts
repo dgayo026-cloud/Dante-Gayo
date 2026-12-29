@@ -142,3 +142,34 @@ describe('cesiones', () => {
     expect(forecast(cut.b, cut.state, []).darkAt).toEqual({ x: 2 })
   })
 })
+
+describe('cesiones y bombas en la misma cola', () => {
+  const net = (powered: boolean): Scenario => scenario({
+    sectors: [sector('x'), sector('y', powered)], zones: [zone('baja', 3)], stations: [st('A'), st('B')], tracks: [tk('ab', 'A', 'B')],
+    pumps: [{ id: 'p', name: 'p', zone: 'baja', rate: 1, duration: 2, uses: 1, sector: 'y' }],
+    feeders: [{ id: 'xy', name: 'xy', from: 'x', to: 'y', duration: 3 }, { id: 'yx', name: 'yx', from: 'y', to: 'x', duration: 3 }],
+  })
+  const pump: Order = { type: 'bomba', pump: 'p' }
+
+  it('una cesión que da corriente a la bomba vale desde ese turno, en cualquier orden', () => {
+    for (const queue of [[cede('xy'), pump], [pump, cede('xy')]]) {
+      const p = new Play(net(false))
+      expect(validateOrders(p.b, p.state, [pump])).toMatchObject([{ code: 'sin-corriente' }])
+      p.turn(...queue)
+      expect(p.state.levels.baja).toBe(2)
+    }
+  })
+  it('una que se la quita no deja gastar el uso para nada', () => {
+    const p = new Play(net(true))
+    expect(validateOrders(p.b, p.state, [pump])).toEqual([])
+    expect(validateOrders(p.b, p.state, [cede('yx'), pump])).toMatchObject([{ index: 1, code: 'sin-corriente' }])
+  })
+  it('un tren que se queda sin corriente por una cesión de ese turno sale en el parte', () => {
+    const p = new Play(long({ feeders: [{ id: 'xy', name: 'xy', from: 'x', to: 'y', duration: 2 }] }))
+    p.turn('T R')
+    p.turn(cede('xy'))
+    expect(p.events('parado')).toMatchObject([{ train: 'T', reason: 'corriente', n: 35 }])
+    p.pass()
+    expect(p.events('parado')).toHaveLength(0)
+  })
+})

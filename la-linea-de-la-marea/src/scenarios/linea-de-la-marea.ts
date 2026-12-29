@@ -18,7 +18,7 @@ export const laLineaDeLaMarea: Scenario = {
   objective: 300,
   horizon: 3,
   secondary: [
-    { id: 'flota', type: 'flota-a-salvo', text: 'Salvar la flota completa' },
+    { id: 'flota', type: 'flota-a-salvo', text: 'Que ningún tren acabe parado en la vía ni en una estación inundada' },
     { id: 'isla', type: 'evacuar-origen', text: 'Evacuar al último grupo de Isla Lejana: las 32 personas de la isla, a salvo', station: 'isla-lejana' },
   ],
   zones: [

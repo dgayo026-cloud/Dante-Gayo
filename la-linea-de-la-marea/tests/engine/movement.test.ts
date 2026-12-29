@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { fingerprint, resolveTurn, type Order, type Scenario } from '../../src/engine/index.ts'
-import { Play, route, scenario, shuffled, st, tk, tn, zone } from './fixtures.ts'
+import { fingerprint, resolveTurn, trainStatus, type Order, type Scenario } from '../../src/engine/index.ts'
+import { Play, refuge, route, scenario, shuffled, st, tk, tn, zone } from './fixtures.ts'
 
 /** Dos estaciones y una vía entre ellas, con una estación más colgando de cada una. */
 const line = (track: Parameters<typeof tk>[3], trains: Scenario['trains'], berths = 2): Scenario => scenario({
@@ -291,5 +291,40 @@ describe('puentes y obstáculos', () => {
     expect(p.where('T')).toBe('A')
     p.pass()
     expect(p.where('T')).toBe('B')
+  })
+})
+
+describe('trenes parados en la vía', () => {
+  // El agua corta la vía larga con T1 dentro, camino de un refugio de un solo andén.
+  const net = (level: number[]): Scenario => scenario({
+    turns: 20, zones: [zone('baja', 0)], sources: [{ id: 'mar', name: 'mar', zone: 'baja', flow: level[0]!, every: 1 }],
+    pumps: [{ id: 'achique', name: 'achique', zone: 'baja', rate: 5, duration: 3, uses: 1 }],
+    events: [{ id: 'calma', type: 'caudal', turn: 2, source: 'mar', flow: 0, notice: 0 }],
+    stations: [st('A'), st('B'), refuge('R', 200, { berths: 1 })],
+    tracks: [tk('larga', 'A', 'R', { time: 3, zone: 'baja', cota: 2 }), tk('corta', 'B', 'R')],
+    trains: [tn('T1', 'A', { onboard: [{ n: 30 }] }), tn('T2', 'B', { onboard: [{ n: 20 }] })],
+  })
+
+  it('uno varado no guarda sitio en el andén: otro puede entrar a descargar', () => {
+    const p = new Play(net([1]))
+    p.turn('T1 R')
+    p.pass()
+    expect(p.train('T1').hold).toMatchObject({ reason: 'agua' })
+    p.turn('T2 R')
+    expect(p.where('T2')).toBe('R')
+    expect(p.sheltered('R')).toBe(20)
+  })
+
+  it('al reanudar, si el andén está ocupado espera a la entrada y dice por quién', () => {
+    const p = new Play(net([1]))
+    p.turn('T1 R')
+    p.pass()
+    p.turn('T2 R', { type: 'bomba', pump: 'achique' })
+    p.pass()
+    p.pass()
+    expect(p.state.log.find(e => e.type === 'espera' && e.train === 'T1')).toMatchObject({ reason: 'anden-lleno', other: 'T2', station: 'R' })
+    expect(trainStatus(p.b, p.state, 'T1')).toMatchObject({ kind: 'espera', reason: 'anden-lleno', by: 'T2' })
+    p.turn('T2 B')
+    expect(p.where('T1')).toBe('R')
   })
 })

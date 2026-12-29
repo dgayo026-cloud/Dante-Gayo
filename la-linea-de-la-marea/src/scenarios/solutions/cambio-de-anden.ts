@@ -22,8 +22,8 @@ export const cambioDeAndenGames: ReferenceGames = {
     ],
   },
   loss: {
-    people: 148,
-    note: 'Manda a la Garza a Arenal y al Cachalote otra vez a La Lonja. Los dos piden a la vez el andén de Cuatro Agujas y el agua los encierra con 150 personas a bordo.',
+    people: 244,
+    note: 'Manda a la Garza a Arenal y al Cachalote otra vez a La Lonja. Los dos piden a la vez el andén de Cuatro Agujas: pasa el Cachalote y el agua encierra a la Garza con 54 personas a bordo.',
     orders: [
       [{ type: 'ruta', train: 'cachalote', legs: [{ track: 'sur', to: 'agujas', mode: 'para' }, { track: 'tunel', to: 'refugio', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'chorlito', legs: [{ track: 'este', to: 'tilos', mode: 'para' }, { track: 'cornisa', to: 'mirador', mode: 'para' }, { track: 'alto', to: 'hospital', mode: 'para' }], here: 'para' }, { type: 'ruta', train: 'garza', legs: [], here: 'pasa' }],
       [{ type: 'ruta', train: 'garza', legs: [{ track: 'este', to: 'agujas', mode: 'pasa' }, { track: 'oeste', to: 'arenal', mode: 'para' }], here: 'para' }],

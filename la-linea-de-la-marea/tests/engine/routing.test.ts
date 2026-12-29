@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  arrivals, compile, forecast, initialState, planRoutes, planVia, resolveTurn, Rng, toLegs,
+  arrivals, compile, forecast, initialState, planRoutes, resolveTurn, Rng, toLegs, tripTrouble, lastWayBack,
   type Board, type Forecast, type GameState, type Id, type Order, type RouteOption, type Scenario,
 } from '../../src/engine/index.ts'
 import { salinas } from '../../src/scenarios/salinas.ts'
@@ -14,7 +14,7 @@ function plan(p: Play, train: Id, to: Id, others: Order[] = []) {
 }
 /** Turnos de llegada reales a cada estación de una ruta puesta en cola. */
 function landing(b: Board, s: GameState, others: Order[], train: Id, o: RouteOption): number[] {
-  const f = forecast(b, s, [...others, { type: 'ruta', train, legs: toLegs(b, s, o.legs), here: 'para' }])
+  const f = forecast(b, s, [...others, { type: 'ruta', train, legs: toLegs(o.legs), here: 'para' }])
   expect(f.issues).toEqual([])
   return arrivals(f, train).slice(s.trains[train]!.place.kind === 'track' ? 1 : 0).map(a => a.turn).slice(0, o.legs.length)
 }
@@ -55,12 +55,12 @@ describe('elección de ruta', () => {
 
   it('ruta por varios puntos: encadena tramos y llegadas', () => {
     const p = new Play(net())
-    const r = planVia(p.b, p.state, forecast(p.b, p.state, []), 'T', ['C', 'C', 'D', 'B'])
+    const r = planRoutes(p.b, p.state, forecast(p.b, p.state, []), 'T', 'B', ['C', 'C', 'D'])
     if (!r.ok) throw new Error('sin ruta')
     const o = r.options[0]!
     expect(o.legs.map(l => [l.track, l.enter, l.arrive])).toEqual([['ac', 1, 1], ['cd', 2, 4], ['bd', 5, 6]])
     expect(landing(p.b, p.state, [], 'T', o)).toEqual([1, 4, 6])
-    expect(planVia(p.b, p.state, forecast(p.b, p.state, []), 'T', [])).toMatchObject({ ok: true, options: [{ legs: [], arrive: 0 }] })
+    expect(planRoutes(p.b, p.state, forecast(p.b, p.state, []), 'T', 'A', [])).toMatchObject({ ok: true, options: [{ legs: [], arrive: 0 }] })
   })
 })
 
@@ -276,7 +276,7 @@ describe('la llegada estimada es la que sale en la previsión', () => {
         const f = forecast(b, s, rest), r = planRoutes(b, s, f, train, to)
         for (const o of r.ok ? r.options : []) {
           if (!o.legs.length || !o.safe || o.arrive > b.scenario.turns) continue
-          const after = forecast(b, s, [...rest, { type: 'ruta', train, legs: toLegs(b, s, o.legs), here: 'para' }])
+          const after = forecast(b, s, [...rest, { type: 'ruta', train, legs: toLegs(o.legs), here: 'para' }])
           if (others(f, train) !== others(after, train)) continue // conflicto nuevo: esta ruta cambia el viaje de otro
           expect(landing(b, s, rest, train, o), `${id} ${k} T${s.turn} ${train} ${brief([o])}`).toEqual(o.legs.map(l => l.arrive))
           same++
@@ -305,5 +305,69 @@ describe('la llegada estimada es la que sale en la previsión', () => {
     const f = forecast(p.b, p.state, [])
     for (const t of p.b.trains) for (const to of ['s20', 's33', 'isla']) expect(planRoutes(p.b, p.state, f, t.id, to).ok).toBe(to !== 'isla')
     expect(performance.now() - start).toBeLessThan(5_000)
+  })
+})
+
+describe('rutas con parada intermedia y su motivo', () => {
+  it('no cuenta dos veces con el último cruce de un puente', () => {
+    const p = new Play(scenario({ stations: [st('A'), st('B'), st('C')], tracks: [tk('ab', 'A', 'B', { crossings: 1 }), tk('ac', 'A', 'C')], trains: [tn('T', 'A')] }))
+    const f = forecast(p.b, p.state, [])
+    expect(planRoutes(p.b, p.state, f, 'T', 'C')).toMatchObject({ ok: true })
+    expect(planRoutes(p.b, p.state, f, 'T', 'C', ['B']).ok, 'el puente ya no aguanta la vuelta').toBe(false)
+  })
+  it('llegar a una estación inundada no se da por bueno', () => {
+    const p = new Play(scenario({
+      zones: [zone('baja', 0)], sources: [{ id: 'm', name: 'm', zone: 'baja', flow: 1, every: 1 }],
+      stations: [st('A'), st('B', { zone: 'baja', cota: 2 })], tracks: [tk('ab', 'A', 'B', { time: 3 })], trains: [tn('T', 'A')],
+    }))
+    const r = planRoutes(p.b, p.state, forecast(p.b, p.state, []), 'T', 'B')
+    expect(r).toMatchObject({ ok: true, options: [{ safe: false, trouble: 'inundada' }] })
+  })
+  it('si una ruta no se cumple, dice en qué tramo y por qué', () => {
+    const p = new Play(scenario({
+      zones: [zone('baja', 0)], sources: [{ id: 'm', name: 'm', zone: 'baja', flow: 1, every: 1 }],
+      stations: [st('A'), st('B'), st('C')], tracks: [tk('ab', 'A', 'B', { time: 2 }), tk('bc', 'B', 'C', { zone: 'baja', cota: 2 })], trains: [tn('T', 'A')],
+    }))
+    const queue = [route(p.b, p.state, 'T', ['B', 'C'])]
+    expect(tripTrouble(forecast(p.b, p.state, queue), 'T')).toMatchObject({ leg: 1, reason: 'agua' })
+    expect(tripTrouble(forecast(p.b, p.state, [route(p.b, p.state, 'T', ['B'])]), 'T')).toBeNull()
+  })
+
+  it('dos trenes que se bloquean de frente: el motivo es el otro tren, no el agua que llega después', () => {
+    const p = new Play(scenario({
+      zones: [zone('baja', 0)], sources: [{ id: 'm', name: 'm', zone: 'baja', flow: 1, every: 1 }],
+      stations: [st('A', { berths: 1 }), st('B', { berths: 1 })], tracks: [tk('ab', 'A', 'B', { zone: 'baja', cota: 4 })], trains: [tn('T', 'A'), tn('U', 'B')],
+    }))
+    const f = forecast(p.b, p.state, [route(p.b, p.state, 'T', ['B']), { type: 'ruta', train: 'U', legs: [], here: 'para' }])
+    expect(tripTrouble(f, 'T')).toMatchObject({ leg: 0, turn: 1, reason: 'anden-lleno', by: 'U' })
+  })
+})
+
+describe('volver a un refugio', () => {
+  // El agua corta la única vía de vuelta al acabar el turno 6.
+  const net = (time = 1): Scenario => scenario({
+    turns: 12, zones: [zone('baja', 0)], sources: [{ id: 'm', name: 'm', zone: 'baja', flow: 1, every: 1 }],
+    stations: [refuge('R', 50), st('A'), st('B', { waiting: [{ n: 9 }] })], tracks: [tk('ra', 'R', 'A', { zone: 'baja', cota: 6, time }), tk('ab', 'A', 'B')], trains: [tn('T', 'R')],
+  })
+  it('dice el último turno en el que se puede salir', () => {
+    const p = new Play(net()), f = forecast(p.b, p.state, [route(p.b, p.state, 'T', ['A', 'B'])])
+    // Saliendo de B en el 5 entra en la última vía en el 6, antes de que suba el agua.
+    expect(lastWayBack(p.b, f, 'metropolitano', 'B', 2)).toBe(5)
+    expect(lastWayBack(p.b, f, 'metropolitano', 'B', 2, 3)).toBe(3)
+    expect(lastWayBack(p.b, f, 'metropolitano', 'B', 5)).toBeNull()
+  })
+  it('y el motor le da la razón: un turno más tarde se queda', () => {
+    for (const [wait, saved] of [[2, 9], [3, 0]] as const) {
+      const p = new Play(net())
+      p.turn('T A B')
+      p.pass(1 + wait)
+      p.turn('T A R')
+      while (p.state.phase === 'jugando') p.pass()
+      expect(p.sheltered('R'), `espera ${wait}`).toBe(saved)
+    }
+  })
+  it('cuenta los turnos que se pasan dentro de una vía larga', () => {
+    const p = new Play(net(3)), f = forecast(p.b, p.state, [route(p.b, p.state, 'T', ['A', 'B'])])
+    expect(lastWayBack(p.b, f, 'metropolitano', 'B', 1)).toBe(3)
   })
 })

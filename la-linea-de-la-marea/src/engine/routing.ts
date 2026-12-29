@@ -5,11 +5,11 @@
 // Los empates se resuelven siempre igual: menos tramos y, si persiste, el orden alfabético de los IDs.
 import { must, otherEnd, type Board } from './board.ts'
 import { travelTime } from './constants.ts'
-import { announced, type Forecast } from './forecast.ts'
+import { type Forecast } from './forecast.ts'
 import { departures } from './movement.ts'
-import { classAllowed, sectorPowered, trackBlock, trackStall } from './network.ts'
+import { canOpenDoors, classAllowed, sectorPowered, stationFlooded, trackBlock, trackStall } from './network.ts'
 import { routeOrigin } from './orders.ts'
-import type { GameState, HoldReason, Id, Leg, StopMode, TrackDef, TrainClass, TrainState } from './types.ts'
+import type { GameState, HoldReason, Id, Leg, Order, TrackDef, TrainClass, TrainState } from './types.ts'
 
 export interface PlannedLeg {
   track: Id
@@ -32,6 +32,8 @@ export interface RouteOption {
   /** Según la previsión llega: ningún tramo tiene `risk` y ningún andén del camino sigue lleno hasta el final.
    *  Si lo que falla es un andén, `safe` es falso con todos los `risk` a null y la llegada supone que alguien lo libera. */
   safe: boolean
+  /** Lo que falla cuando no es un tramo: un andén que no se despeja o un destino que ya estará bajo el agua. */
+  trouble: 'anden' | 'inundada' | null
 }
 export type RouteFailure =
   | { reason: HoldReason | 'tren-parado'; track: Id }
@@ -47,6 +49,8 @@ interface Context {
   after: GameState
   /** Respuestas de `turnedAway` ya calculadas. */
   asked: Map<string, 'via' | 'anden' | null>
+  /** Cruces de puente que ya gastan los tramos anteriores de esta misma ruta. */
+  spent: Map<Id, number>
   /** Turno al final del cual el tren está en una estación, o null si está parado en una vía y no se sabe cuándo saldrá. */
   start: number | null
 }
@@ -63,7 +67,7 @@ function context(b: Board, s: GameState, f: Forecast, train: Id): Context {
     if (t.hold) stuck.add(slotOf(must(b.track, p.track), p.from))
     else after.trains[t.id] = { ...t, place: { kind: 'station', station: p.to } }
   }
-  return { b, s, f, train, cls: must(b.train, train).cls, stuck, after, asked: new Map(), start: landing(s, f, train) }
+  return { b, s, f, train, cls: must(b.train, train).cls, stuck, after, asked: new Map(), spent: new Map(), start: landing(s, f, train) }
 }
 
 /** Turno en el que un tren que va por una vía llega a la estación, con los parones que se ven venir. */
@@ -121,7 +125,8 @@ function traverse(c: Context, t: TrackDef, from: Id, label: number, foresee: boo
   let crowded: Step | null = null // primera salida posible si no fuera por el andén
   for (let enter = label + 1; enter <= Math.max(label, c.b.scenario.turns) + 6; enter++) {
     // Los cruces de un puente los gastan rutas ya dadas, así que se saben hasta el final y no vuelven.
-    if (duringTurn(c, enter).tracks[t.id]!.crossings === 0) break
+    const left = duringTurn(c, enter).tracks[t.id]!.crossings
+    if (left !== null && left <= (c.spent.get(t.id) ?? 0)) break
     const block = blockAt(c, t, foresee ? Math.min(enter, near) : first, enter)
     if (block === 'esperar') continue
     if (block) { if (foresee && enter < near) continue; break }
@@ -178,19 +183,34 @@ function stranded(c: Context): RoutePlan {
 }
 
 /** Rutas razonables hasta un destino, sin repetidas. La primera es la recomendada: la más rápida de las que llegan
- *  según la previsión o, si ninguna es segura, la más rápida a secas. `f` debe calcularse sin la orden de este tren. */
-export function planRoutes(b: Board, s: GameState, f: Forecast, train: Id, to: Id): RoutePlan {
+ *  según la previsión o, si ninguna es segura, la más rápida a secas. Con `via`, pasando antes por esas paradas en orden:
+ *  las opciones solo cambian el último trecho. `f` debe calcularse con este tren quieto (`idleOrder`). */
+export function planRoutes(b: Board, s: GameState, f: Forecast, train: Id, to: Id, via: readonly Id[] = []): RoutePlan {
   const c = context(b, s, f, train)
-  const from = routeOrigin(s.trains[train]!), start = c.start
+  let from = routeOrigin(s.trains[train]!), start = c.start
   if (start === null) return stranded(c)
-  if (from === to) return { ok: true, options: [{ kind: 'rapida', legs: [], arrive: start, turns: start - s.turn, safe: true }] }
-  const options: RouteOption[] = []
+  const head: Found = { legs: [], clear: true }
+  for (const stop of via) {
+    if (stop === from) continue
+    const fast = search(c, start, from, stop, false)
+    const part: Found | null = fast?.clear ? fast : search(c, start, from, stop, true) ?? fast ?? search(c, start, from, stop, true, undefined, true)
+    if (!part) return { ok: false, failure: explain(c, from, stop) }
+    head.legs.push(...part.legs)
+    head.clear &&= part.clear
+    for (const l of part.legs) c.spent.set(l.track, (c.spent.get(l.track) ?? 0) + 1)
+    start = part.legs.at(-1)!.arrive
+    from = stop
+  }
+  if (from === to) return { ok: true, options: [{ kind: 'rapida', legs: head.legs, arrive: start, turns: start - s.turn, safe: head.clear, trouble: head.clear ? null : 'anden' }] }
+  const options: RouteOption[] = [], tails = new Set<string>()
   const add = (kind: RouteOption['kind'], found: Found | null) => {
-    if (!found) return
-    const key = found.legs.map(l => l.track).join('/')
-    if (options.some(o => o.legs.map(l => l.track).join('/') === key)) return
-    const arrive = found.legs.at(-1)!.arrive
-    options.push({ kind, legs: found.legs, arrive, turns: arrive - s.turn, safe: found.clear })
+    const key = found?.legs.map(l => l.track).join('/')
+    if (!found || tails.has(key!)) return
+    tails.add(key!)
+    const arrive = found.legs.at(-1)!.arrive, clear = head.clear && found.clear
+    // Al llegar manda el agua que hay antes de que suba en ese turno. Más allá del horizonte no se promete nada.
+    const drowned = arrive <= s.turn + f.horizon + 1 && stationFlooded(b, duringTurn(c, arrive), to)
+    options.push({ kind, legs: [...head.legs, ...found.legs], arrive, turns: arrive - s.turn, safe: clear && !drowned, trouble: !clear ? 'anden' : drowned ? 'inundada' : null })
   }
   const fast = search(c, start, from, to, false)
   if (!fast?.clear) add('segura', search(c, start, from, to, true))
@@ -200,7 +220,7 @@ export function planRoutes(b: Board, s: GameState, f: Forecast, train: Id, to: I
   // Una alternativa de verdad: la mejor que evita algún tramo de la recomendada.
   const main = options[0]!
   let alt: Found | null = null
-  for (const l of main.legs) {
+  for (const l of main.legs.slice(head.legs.length)) {
     const other = search(c, start, from, to, true, l.track) ?? search(c, start, from, to, false, l.track)
     if (other && (!alt || other.legs.at(-1)!.arrive < alt.legs.at(-1)!.arrive)) alt = other
   }
@@ -235,30 +255,42 @@ function explain(c: Context, from: Id, to: Id): RouteFailure {
   }
 }
 
-/** Qué hacer por defecto en cada estación: abrir puertas si sirve de algo. */
-export function defaultMode(b: Board, s: GameState, station: Id): StopMode {
-  const st = must(b.station, station)
-  return st.refuge || (s.waiting[station]?.length ?? 0) > 0 || announced(b, s).some(e => e.type === 'personas' && e.station === station) ? 'para' : 'pasa'
+/** Los tramos de una ruta como órdenes. Parar no cuesta tiempo, así que de entrada se abren puertas en todas partes:
+ *  pasar de largo es una decisión del jugador. */
+export function toLegs(planned: readonly PlannedLeg[]): Leg[] {
+  return planned.map(l => ({ track: l.track, to: l.to, mode: 'para' }))
 }
 
-export function toLegs(b: Board, s: GameState, planned: readonly PlannedLeg[]): Leg[] {
-  return planned.map((l, i) => ({ track: l.track, to: l.to, mode: i === planned.length - 1 ? 'para' : defaultMode(b, s, l.to) }))
-}
+/** Orden de no ir a ninguna parte. Con ella en cola la previsión no cuenta con la ruta que el tren trae en curso, que
+ *  gastaría cruces y ocuparía vías que la ruta nueva deja libres. */
+export const idleOrder = (t: TrainState): Order => ({ type: 'ruta', train: t.id, legs: [], here: t.mode })
 
-/** Ruta por varios puntos en orden, tomando la opción recomendada de cada uno. */
-export function planVia(b: Board, s: GameState, f: Forecast, train: Id, points: readonly Id[]): RoutePlan {
-  const c = context(b, s, f, train)
-  if (c.start === null) return stranded(c)
-  const legs: PlannedLeg[] = []
-  let from = routeOrigin(s.trains[train]!), at = c.start, safe = true
-  for (const to of points) {
-    if (to === from) continue
-    const part = search(c, at, from, to, true) ?? search(c, at, from, to, false) ?? search(c, at, from, to, true, undefined, true)
-    if (!part) return { ok: false, failure: explain(c, from, to) }
-    legs.push(...part.legs)
-    safe &&= part.clear
-    at = part.legs.at(-1)!.arrive
-    from = to
+/** Último turno en el que un tren de esa clase puede salir de una estación y llegar a un refugio, según una previsión hasta el
+ *  final de la misión. Cuenta el agua, las compuertas y la corriente, no los demás trenes. Null si ni saliendo el turno
+ *  siguiente a `arrive` le da tiempo. Con `until` no mira más allá de ese turno. */
+export function lastWayBack(b: Board, f: Forecast, cls: TrainClass, station: Id, arrive: number, until = Infinity): number | null {
+  const first = f.steps[0]?.turn ?? 1, end = f.steps.at(-1)?.turn ?? 0
+  const arrives = (depart: number): boolean => {
+    const at = new Map<Id, number>([[station, depart]]), done = new Set<Id>()
+    for (;;) {
+      let here: Id | null = null
+      for (const [id, turn] of at) if (!done.has(id) && (here === null || turn < at.get(here)!)) here = id
+      if (here === null) return false
+      done.add(here)
+      const turn = at.get(here)!, st = must(b.station, here), before = f.during[turn - first]
+      if (here !== station && st.refuge && canOpenDoors(st, cls) && !stationFlooded(b, f.during[turn - 1 - first]!, here)) return true
+      if (!before) continue
+      for (const t of b.at.get(here) ?? []) {
+        const next = otherEnd(t, here), time = travelTime(t, cls)
+        if (!classAllowed(t, cls) || trackBlock(b, before, t.id) || turn + time - 1 > end) continue
+        // Dentro de la vía cuenta el agua que hay al empezar cada turno.
+        let clear = true
+        for (let k = turn + 1; k < turn + time && clear; k++) clear = !trackStall(b, f.during[k - first]!, t.id)
+        if (clear && turn + time < (at.get(next) ?? Infinity)) at.set(next, turn + time)
+      }
+    }
   }
-  return { ok: true, options: [{ kind: 'rapida', legs, arrive: at, turns: at - s.turn, safe }] }
+  let last: number | null = null
+  for (let turn = arrive + 1; turn <= Math.min(end, until) && arrives(turn); turn++) last = turn
+  return last
 }

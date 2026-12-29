@@ -1,5 +1,6 @@
 // Misiones que se pueden jugar, en orden. Una misión entra aquí cuando tiene sus partidas de referencia comprobadas.
 import type { Scenario } from '../engine/types.ts'
+import { barreraDeHierro } from './barrera-de-hierro.ts'
 import { cambioDeAnden } from './cambio-de-anden.ts'
 import { hospitalNorte } from './hospital-norte.ts'
 import { laLineaDeLaMarea } from './linea-de-la-marea.ts'
@@ -7,6 +8,7 @@ import { retoAguaPrestada } from './reto-agua-prestada.ts'
 import { retoDosTrenes } from './reto-dos-trenes.ts'
 import { retoUltimoCruce } from './reto-ultimo-cruce.ts'
 import { salinas } from './salinas.ts'
+import { barreraDeHierroGames } from './solutions/barrera-de-hierro.ts'
 import { cambioDeAndenGames } from './solutions/cambio-de-anden.ts'
 import { hospitalNorteGames } from './solutions/hospital-norte.ts'
 import { laLineaDeLaMareaGames } from './solutions/linea-de-la-marea.ts'
@@ -23,6 +25,7 @@ export const CAMPAIGN: readonly Mission[] = [
   { scenario: salinas, games: salinasGames },
   { scenario: cambioDeAnden, games: cambioDeAndenGames },
   { scenario: hospitalNorte, games: hospitalNorteGames },
+  { scenario: barreraDeHierro, games: barreraDeHierroGames },
   { scenario: subestacionDormida, games: subestacionDormidaGames },
   { scenario: laLineaDeLaMarea, games: laLineaDeLaMareaGames },
 ]

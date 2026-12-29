@@ -82,7 +82,7 @@ const GAME_EVENTS: Record<GameEventType, 1> = {
   'compuerta-orden': 1, 'compuerta-cerrada': 1, 'compuerta-abierta': 1, 'bomba-on': 1, 'bomba-off': 1, 'cesion-on': 1, 'cesion-aviso': 1, 'cesion-off': 1,
   salida: 1, llegada: 1, espera: 1, parado: 1, reanuda: 1, 'puente-agotado': 1, sube: 1, baja: 1, transbordo: 1, 'sin-puertas': 1, 'refugio-lleno': 1,
   'agua-sube': 1, 'agua-baja': 1, 'via-cortada': 1, 'via-libre': 1, 'estacion-inundada': 1, 'estacion-seca': 1, 'subestacion-inundada': 1, 'subestacion-seca': 1,
-  aislada: 1, reconectada: 1, corte: 1, restablece: 1, obstaculo: 1, 'obstaculo-fin': 1, oleada: 1, caudal: 1, personas: 1, 'falsa-alarma': 1, objetivo: 1, fin: 1,
+  aislada: 1, reconectada: 1, atrapado: 1, corte: 1, restablece: 1, obstaculo: 1, 'obstaculo-fin': 1, oleada: 1, caudal: 1, personas: 1, 'falsa-alarma': 1, objetivo: 1, fin: 1,
 }
 
 /** El elemento que se está leyendo: cómo se nombra en los mensajes y a qué enlazan. Dentro de un subobjeto, `field` es el campo que lo contiene. */

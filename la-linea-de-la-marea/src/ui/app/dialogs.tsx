@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Session } from '../../game/session.ts'
-import { makeSave } from '../../persistence/format.ts'
+import { makeSave, type SaveFile } from '../../persistence/format.ts'
 import type { Preferences } from '../../persistence/library.ts'
 import { Button, Dialog } from '../common.tsx'
 import { Icon } from '../icons.tsx'
@@ -40,6 +40,7 @@ export function Help({ onClose }: { onClose: () => void }) {
             <li><Icon name="metropolitano" size={26} /><span><b>Metropolitano.</b> 60 plazas.</span></li>
             <li><Icon name="evacuacion" size={26} /><span><b>Evacuación.</b> 96 plazas. Más lento en puentes y rampas, y solo abre puertas en andenes largos.</span></li>
           </ul>
+          <p>Un tren abre puertas al llegar a cada parada y en los turnos que pasa quieto en ella. Si sale este turno, ya no recoge a quien espera en su andén.</p>
           <p>Por una vía sencilla pasa un tren cada vez. Por una doble, uno en cada sentido.</p></section>
         <section><h3>El agua</h3><p>Cada barrio tiene un nivel de agua, y cada vía y estación una cota. Cuando el nivel llega a la cota, se corta. La línea ámbar del plano señala hasta dónde llegará al acabar el turno. Lo que está en ámbar es previsión y puede cambiar con tus órdenes; el parte recoge lo que ya ha pasado.</p></section>
         <section><h3>Intervenciones</h3><p>Compuertas, bombas y cesiones de corriente gastan una intervención cada una, y hay pocas por turno. Una compuerta cerrada frena el agua, pero también corta la vía. Mover trenes no gasta.</p></section>
@@ -50,24 +51,44 @@ export function Help({ onClose }: { onClose: () => void }) {
   )
 }
 
-export function PauseMenu({ session, draft, onClose, onTutorial }: { session: Session; draft?: string; onClose: () => void; onTutorial: (() => void) | null }) {
-  const app = useApp(), [sure, setSure] = useState(false)
+/** Hasta qué turno está guardada la partida y, si el último guardado falló, el motivo. */
+export interface Kept { turn: number; error: string | null }
+
+export function PauseMenu({ session, kept, draft, onClose, onTutorial }: { session: Session; kept: Kept; draft?: string; onClose: () => void; onTutorial: (() => void) | null }) {
+  const app = useApp(), [sure, setSure] = useState<'empezar' | 'salir' | null>(null), unsaved = session.mode !== 'editor' && !!kept.error
+  const leave = () => { onClose(); app.go({ at: 'portada' }) }
   const restart = () => { onClose(); if (draft !== undefined) app.test(session.source, draft); else app.play(new Session({ scenario: session.source, mode: session.mode, difficulty: session.difficulty })) }
   return (
     <Dialog title={session.scenario.name} onClose={onClose}>
       <p>{session.scenario.briefing}</p>
       <div className="pila">
         <Button kind="principal" icon="jugar" onClick={onClose}>Seguir jugando</Button>
-        {sure ? <div className="fila"><Button kind="peligro" onClick={restart}>Sí, volver al turno 1</Button><Button kind="suave" onClick={() => setSure(false)}>No</Button></div>
-          : <Button icon="deshacer" onClick={() => (session.history.length ? setSure(true) : restart())}>Empezar de nuevo</Button>}
+        {unsaved && <p className="alerta" role="alert"><Icon name="aviso" /><span>{kept.turn ? `Sin guardar desde el turno ${kept.turn}.` : 'Esta partida no está guardada.'} {kept.error}</span></p>}
+        {sure === 'empezar' ? <div className="fila"><Button kind="peligro" onClick={restart}>Sí, volver al turno 1</Button><Button kind="suave" onClick={() => setSure(null)}>No</Button></div>
+          : <Button icon="deshacer" onClick={() => (session.history.length ? setSure('empezar') : restart())}>Empezar de nuevo</Button>}
         <Button icon="ayuda" onClick={() => { onClose(); app.openHelp() }}>Cómo se juega</Button>
         {onTutorial && <Button icon="radio" onClick={() => { onClose(); onTutorial() }}>Ver el tutorial</Button>}
         <Button icon="ajustes" onClick={() => { onClose(); app.openSettings() }}>Ajustes</Button>
         <Button icon="exportar" onClick={() => downloadFile(`${session.scenario.name}-turno-${session.state.turn}`, makeSave(session))}>Exportar esta partida</Button>
         {draft !== undefined && <Button icon="atras" onClick={() => { onClose(); app.go({ at: 'editor', draft }) }}>Volver al editor</Button>}
-        <Button icon="atras" onClick={() => { onClose(); app.go({ at: 'portada' }) }}>Salir a la portada</Button>
+        {sure === 'salir' ? <div className="fila"><Button kind="peligro" onClick={leave}>Salir y perder lo que no está guardado</Button><Button kind="suave" onClick={() => setSure(null)}>No</Button></div>
+          : <Button icon="atras" onClick={() => (unsaved ? setSure('salir') : leave())}>Salir a la portada</Button>}
       </div>
-      <p className="menor">{session.mode === 'editor' ? 'Las pruebas del editor no se guardan.' : session.history.length ? `Guardada hasta el turno ${session.state.turn}. Las órdenes sin avanzar no se guardan.` : 'Se guarda sola al avanzar cada turno.'}</p>
+      <p className="menor">{session.mode === 'editor' ? 'Las pruebas del editor no se guardan.' : unsaved ? 'Exporta la partida para seguirla otro día.' : session.history.length && kept.turn === session.state.turn ? `Guardada hasta el turno ${kept.turn}. Las órdenes sin avanzar no se guardan.` : 'Se guarda sola al avanzar cada turno.'}</p>
+    </Dialog>
+  )
+}
+
+/** Dos pestañas con la misma partida: no se pisa ninguna sin preguntar. */
+export function Elsewhere({ session, there, onMine, onTheirs, onClose }: { session: Session; there: SaveFile; onMine: () => void; onTheirs: () => void; onClose: () => void }) {
+  return (
+    <Dialog title="Hay otra partida guardada" onClose={onClose}>
+      <p>Otra pestaña ha guardado {there.scenario.name} en el turno {there.state.turn}. Esta va por el turno {session.state.turn}. Solo se puede guardar una de las dos.</p>
+      <div className="fila">
+        <Button kind="principal" onClick={onMine}>Guardar esta</Button>
+        <Button onClick={onTheirs}>Abrir la otra</Button>
+        <Button kind="suave" icon="exportar" onClick={() => downloadFile(`${session.scenario.name}-turno-${session.state.turn}`, makeSave(session))}>Exportar esta</Button>
+      </div>
     </Dialog>
   )
 }

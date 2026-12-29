@@ -60,7 +60,7 @@ export function trainStatus(b: Board, s: GameState, id: Id): TrainStatus {
   const t = s.trains[id]!
   if (t.place.kind === 'track') {
     const stall = trackStall(b, s, t.place.track)
-    return stall ? { kind: 'varado', reason: stall } : { kind: 'en-marcha' }
+    return stall ? { kind: 'varado', reason: stall } : t.hold?.reason === 'anden-lleno' ? { kind: 'espera', ...t.hold } : { kind: 'en-marcha' }
   }
   if (t.route.length === 0) return { kind: 'libre' }
   return t.hold ? { kind: 'espera', ...t.hold } : { kind: 'listo' }
@@ -86,26 +86,34 @@ export function reachable(b: Board, s: GameState, from: Id, cls: TrainClass): Se
   return seen
 }
 
-/** Estaciones con gente desde las que ya no se puede llegar a un refugio, ni directamente ni con transbordos. */
-export function isolatedStations(b: Board, s: GameState): Id[] {
+/** Estaciones a las que llega algún tren que después pueda alcanzar un refugio, y trenes que ya no sirven a nadie. */
+function service(b: Board, s: GameState): { served: Set<Id>; cut: Id[] } {
   const served = new Set<Id>()
   // Dónde puede abrir puertas cada tren que todavía se mueve.
-  let idle = b.trains.flatMap(def => {
+  let idle = b.trains.map(def => {
     const t = s.trains[def.id]!
-    if (t.place.kind === 'track' && trackFlooded(b, s, t.place.track)) return []
+    if (t.place.kind === 'track' && trackFlooded(b, s, t.place.track)) return { id: def.id, stops: [] }
     const from = t.place.kind === 'station' ? t.place.station : t.place.to
-    return [[...reachable(b, s, from, def.cls)].map(id => must(b.station, id)).filter(st => canOpenDoors(st, def.cls) && !stationFlooded(b, s, st.id))]
+    return { id: def.id, stops: [...reachable(b, s, from, def.cls)].map(id => must(b.station, id)).filter(st => canOpenDoors(st, def.cls) && !stationFlooded(b, s, st.id)) }
   })
   // Un tren sirve si alcanza un refugio o un transbordo que otro tren ya sirve.
   for (let left = -1; left !== idle.length;) {
     left = idle.length
-    idle = idle.filter(stops => {
+    idle = idle.filter(({ stops }) => {
       if (!stops.some(st => st.refuge || (st.transfer && served.has(st.id)))) return true
       for (const st of stops) served.add(st.id)
       return false
     })
   }
-  return b.stations
-    .filter(st => (s.waiting[st.id]?.length ?? 0) > 0 && (stationFlooded(b, s, st.id) || !served.has(st.id)))
-    .map(st => st.id)
+  return { served, cut: idle.map(x => x.id) }
+}
+
+/** Lo que ya no tiene salida: estaciones con gente a la que ningún tren puede llevar a un refugio, ni con transbordos, y
+ *  trenes con gente a bordo que no alcanzan uno. Los que están varados en el agua no cuentan aquí: ya tienen su aviso. */
+export function deadEnds(b: Board, s: GameState): { stations: Id[]; trains: Id[] } {
+  const { served, cut } = service(b, s)
+  return {
+    stations: b.stations.filter(st => (s.waiting[st.id]?.length ?? 0) > 0 && (stationFlooded(b, s, st.id) || !served.has(st.id))).map(st => st.id),
+    trains: cut.filter(id => { const t = s.trains[id]!; return t.onboard.length > 0 && !(t.place.kind === 'track' && trackFlooded(b, s, t.place.track)) }),
+  }
 }

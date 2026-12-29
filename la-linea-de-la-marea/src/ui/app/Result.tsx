@@ -1,14 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  balance, bestAlternative, count, outstanding, rescued, score, secondaryStatus, trainStatus, turningPoint, type GameEvent,
+  balance, count, outstanding, rescued, score, searchAlternative, secondaryStatus, stationFlooded, trainStatus, turningPoint, type Alternative, type GameEvent,
 } from '../../engine/index.ts'
 import { Session } from '../../game/session.ts'
 import { makeReplay } from '../../persistence/format.ts'
 import type { RecordOutcome } from '../../persistence/library.ts'
 import { MISSIONS, PUZZLES } from '../../scenarios/campaign.ts'
-import { DIFFICULTIES } from '../../scenarios/difficulty.ts'
 import { alternativeNote, alternativeText, clockAt, eventText, people, stationName, statusText } from '../../text/es.ts'
 import { Button, cx, Meter } from '../common.tsx'
+import { levelText } from '../free/maps.ts'
 import { Icon } from '../icons.tsx'
 import { CityMap, type Selection } from '../map/CityMap.tsx'
 import { focusOf, worthTelling } from '../reading.ts'
@@ -25,8 +25,21 @@ export function Result({ finished }: { finished: Finished }) {
   const [selection, setSelection] = useState<Selection | null>(null)
   const all = balance(b, s), points = score(b, s), safe = rescued(s), missing = sc.objective - safe
   const point = useMemo(() => turningPoint(s), [s])
-  const alternative = useMemo(() => bestAlternative(b, session.history), [b, session])
+  // Se busca a ratos, con el informe ya en pantalla: en un mapa enorme del editor hay miles de partidas que probar.
+  const [alternative, setAlternative] = useState<Alternative | null | undefined>(undefined)
+  useEffect(() => {
+    const search = searchAlternative(b, session.history)
+    let timer = 0
+    const work = () => {
+      const end = performance.now() + 12
+      do { const x = search.next(); if (x.done) { setAlternative(x.value); return } } while (performance.now() < end)
+      timer = window.setTimeout(work, 4)
+    }
+    timer = window.setTimeout(work, 60)
+    return () => clearTimeout(timer)
+  }, [b, session])
   const stalled = b.trains.filter(t => trainStatus(b, s, t.id).kind === 'varado')
+  const drowned = b.trains.filter(t => { const p = s.trains[t.id]!.place; return p.kind === 'station' && stationFlooded(b, s, p.station) })
   const left = all.total - all.sheltered
   const puzzles = session.mode === 'reto', series = puzzles ? PUZZLES.map(x => x.scenario) : session.mode === 'campana' ? MISSIONS : []
   const at = series.findIndex(x => x.id === session.source.id), next = win && at >= 0 ? series[at + 1] : undefined
@@ -46,7 +59,7 @@ export function Result({ finished }: { finished: Finished }) {
         <header>
           <p className={cx('veredicto', win ? 'bien' : 'mal')}><Icon name={win ? 'hecho' : 'aviso'} size={18} />{win ? 'Objetivo cumplido' : missing === 1 ? 'Ha faltado 1 persona' : `Han faltado ${missing} personas`}</p>
           <h1><span className="cifra">{safe}</span> a salvo <small>de {all.total}</small></h1>
-          <div className="fila"><Signals n={points.signals} size="grande" /><span className="menor">{sc.name} · {DIFFICULTIES[session.difficulty].name}{s.outcome?.early ? ` · cerrada en el turno ${s.turn}` : ''}</span></div>
+          <div className="fila"><Signals n={points.signals} size="grande" /><span className="menor">{[sc.name, levelText(session.source, session.difficulty)].filter(Boolean).join(' · ')}{s.outcome?.early ? ` · cerrada en el turno ${s.turn}` : ''}</span></div>
           {win && points.signals < 3 && <p className="menor">{points.signals === 2 ? 'La tercera señal pide' : 'Las otras dos señales piden'} {[safe < outstanding(b, s) && `${outstanding(b, s)} personas a salvo`, points.secondary.some(x => !x.done) && 'todos los objetivos extra'].filter(Boolean).join(' y ')}.</p>}
           {record?.improved && record.previous && <p className="mejora"><Icon name="bandera" size={14} />Mejor marca. La anterior era de {record.previous.people} a salvo y {record.previous.score} puntos.</p>}
           {record && !record.stored.ok && <p className="alerta"><Icon name="aviso" />{record.stored.message}</p>}
@@ -65,8 +78,8 @@ export function Result({ finished }: { finished: Finished }) {
           <h2>Qué decidió la noche</h2>
           {point ? <p className="clave"><em>T{point.turn} · {clockAt(sc.clock, point.turn)}</em><button className="enlace" onClick={() => focus(point)}>{eventText(b, point)}</button></p>
             : <p>Nadie se quedó aislado, ningún tren se paró y el agua no cortó nada.</p>}
-          {alternative ? <><p>{alternativeText(b, alternative)}</p><p className="menor">{alternativeNote(alternative)}</p></>
-            : <p className="menor">Cambiando una sola {b.gates.length || b.pumps.length || b.feeders.length ? 'parada u orden de campo' : 'parada'} no se salva a nadie más. Para mejorar hace falta otro plan de rutas.</p>}
+          {alternative === undefined ? <p className="menor">Probando qué habría pasado con otra decisión…</p> : alternative ? <><p>{alternativeText(b, alternative)}</p><p className="menor">{alternativeNote(alternative)}</p></>
+            : left > 0 && <p className="menor">Se ha probado a cambiar una sola {b.gates.length || b.pumps.length || b.feeders.length ? 'parada, salida u orden de campo' : 'parada o salida'} y nadie más se salva. Para mejorar hace falta otro plan de rutas.</p>}
         </section>
 
         <KeyMoments file={file} onOpen={turn => app.watch(file, turn)} />
@@ -80,10 +93,11 @@ export function Result({ finished }: { finished: Finished }) {
             <ul className="lista">
               {s.isolated.filter(id => count(s.waiting[id]!)).map(id => <li key={id}><button className="enlace" onClick={() => setSelection({ kind: 'estacion', id })}>{stationName(b, id)}</button><span>aislada con {people(count(s.waiting[id]!))}</span></li>)}
               {b.stations.filter(x => !s.isolated.includes(x.id) && count(s.waiting[x.id] ?? [])).map(x => <li key={x.id}><button className="enlace" onClick={() => setSelection({ kind: 'estacion', id: x.id })}>{x.name}</button><span>{people(count(s.waiting[x.id]!))} en el andén</span></li>)}
-              {b.trains.filter(t => count(s.trains[t.id]!.onboard)).map(t => <li key={t.id}><button className="enlace" onClick={() => setSelection({ kind: 'tren', id: t.id })}>{t.name}</button><span>{people(count(s.trains[t.id]!.onboard))} a bordo</span></li>)}
+              {b.trains.filter(t => count(s.trains[t.id]!.onboard)).map(t => <li key={t.id}><button className="enlace" onClick={() => setSelection({ kind: 'tren', id: t.id })}>{t.name}</button><span>{people(count(s.trains[t.id]!.onboard))} a bordo{s.trapped.includes(t.id) && ', sin salida'}</span></li>)}
             </ul>
           ) : <p>No queda nadie en la red.</p>}
           {stalled.length > 0 && <p className="menor">Trenes detenidos: {stalled.map(t => `${t.name} (${statusText(b, trainStatus(b, s, t.id)).toLowerCase()})`).join(', ')}.</p>}
+          {drowned.length > 0 && <p className="menor">Trenes en una estación inundada: {drowned.map(t => t.name).join(', ')}.</p>}
         </section>
 
         <section>
