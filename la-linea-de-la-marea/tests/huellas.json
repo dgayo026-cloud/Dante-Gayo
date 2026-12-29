@@ -1,0 +1,44 @@
+{
+ "salinas/ganadora": [
+  "3503ea81",
+  "3bfdc5a1",
+  "b192d8ed",
+  "d4d8afd2",
+  "85c36603",
+  "bea05c21",
+  "76c923f5",
+  "91640261",
+  "9d1bc17d",
+  "216407d1",
+  "682c7cf4",
+  "2e72fddb"
+ ],
+ "salinas/perdedora": [
+  "fb11d13c",
+  "3b4b876b",
+  "dbf6b250",
+  "2dddd114",
+  "a1018daa",
+  "103504c6",
+  "b55c533a",
+  "fa8d42a5",
+  "63a58b8e",
+  "94cec6a9",
+  "18f52d94",
+  "91138d31"
+ ],
+ "salinas/otra-victoria": [
+  "43b774f7",
+  "24e16ec9",
+  "7a640eae",
+  "2a69c4cf",
+  "7dc139eb",
+  "cf5878d2",
+  "d0920ed7",
+  "baad474f",
+  "41bd676d",
+  "f39b0b30",
+  "44961404",
+  "7745750e"
+ ]
+}

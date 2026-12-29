@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "node e2e/run.mjs",
-    "catalogo": "tsx scripts/catalogo.ts"
+    "catalogo": "tsx scripts/catalogo.ts",
+    "build:unico": "vite build --mode unico"
   },
   "dependencies": {
     "@fontsource/b612": "^6.0.0",

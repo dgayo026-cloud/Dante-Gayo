@@ -8,7 +8,7 @@ import { runPolicy } from '../src/sim/policies.ts'
 
 function play(scenario: Scenario, orders: Order[][]) {
   const b = compile(scenario), r = replay(b, initialState(b), orders)
-  return { b, r }
+  return { b, ok: r.ok, states: r.states, end: r.states.at(-1)! }
 }
 
 describe.each(CAMPAIGN.map(m => [m.scenario.name, m] as const))('%s', (_, { scenario, games }) => {
@@ -18,20 +18,20 @@ describe.each(CAMPAIGN.map(m => [m.scenario.name, m] as const))('%s', (_, { scen
     expect(planProblems(scenario)).toEqual([])
   })
   it.each([['ganadora', games.win, true], ['perdedora', games.loss, false], ...(games.other ? [['otra victoria', games.other, true] as const] : [])] as const)('partida %s', (_, game, wins) => {
-    const { b, r } = play(scenario, game.orders)
-    expect(r.ok).toBe(true)
-    expect(r.state.phase).toBe('terminada')
-    expect(r.state.outcome?.win).toBe(wins)
-    expect(rescued(r.state)).toBe(game.people)
-    for (const s of r.states) { const x = balance(b, s); expect(x.total).toBe(x.initial + x.entered) }
+    const { b, ok, states, end } = play(scenario, game.orders)
+    expect(ok).toBe(true)
+    expect(end.phase).toBe('terminada')
+    expect(end.outcome?.win).toBe(wins)
+    expect(rescued(end)).toBe(game.people)
+    for (const s of states) { const x = balance(b, s); expect(x.total).toBe(x.initial + x.entered) }
   })
   it('la partida ganadora también vale en Temporal', () => {
-    const { r } = play(withDifficulty(scenario, 'temporal'), games.win.orders)
-    expect(r.ok && r.state.outcome?.win).toBe(true)
+    const { ok, end } = play(withDifficulty(scenario, 'temporal'), games.win.orders)
+    expect(ok && end.outcome?.win).toBe(true)
   })
   it('no se gana sin hacer nada', () => {
-    const { r } = play(scenario, Array.from({ length: scenario.turns }, () => []))
-    expect(r.state.outcome?.win).toBe(false)
+    const { end } = play(scenario, Array.from({ length: scenario.turns }, () => []))
+    expect(end.outcome?.win).toBe(false)
   })
   it('perseguir siempre el andén más cercano no basta', () => {
     expect(runPolicy(scenario, 'cercana').win).toBe(false)
