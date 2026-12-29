@@ -95,6 +95,10 @@ export function originTally(b: Board, s: GameState, station: Id): { here: number
   return { here: here + safe, safe }
 }
 
+/** Personas a salvo que valen una señal más: un quinto por encima del objetivo, o casi todas si no hay tantas. */
+export const outstanding = (b: Board, s: GameState): number =>
+  Math.max(b.scenario.objective, Math.min(Math.ceil(b.scenario.objective * 1.2), Math.floor((initialPeople(b) + s.entered + toCome(b, s)) * 0.95)))
+
 export interface Score {
   people: number
   secondary: { id: Id; done: boolean; points: number }[]
@@ -112,8 +116,7 @@ export function score(b: Board, s: GameState): Score {
   })
   const people = safe * SCORE.person
   const turnsLeft = win && s.phase === 'terminada' ? (b.scenario.turns - s.turn) * SCORE.turnLeft : 0
-  const all = initialPeople(b) + s.entered + toCome(b, s)
-  const extras = secondary.every(x => x.done)
-  const signals = !win ? 0 : extras && safe >= all * 0.95 ? 3 : extras || safe >= all * 0.9 ? 2 : 1
+  const extras = secondary.every(x => x.done), many = safe >= outstanding(b, s)
+  const signals = !win ? 0 : extras && many ? 3 : extras || many ? 2 : 1
   return { people, secondary, turnsLeft, total: people + secondary.reduce((n, x) => n + x.points, 0) + turnsLeft, signals }
 }

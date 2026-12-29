@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
-  balance, bestAlternative, count, rescued, score, secondaryStatus, trainStatus, turningPoint, type GameEvent,
+  balance, bestAlternative, count, outstanding, rescued, score, secondaryStatus, trainStatus, turningPoint, type GameEvent,
 } from '../../engine/index.ts'
 import { Session } from '../../game/session.ts'
 import { makeReplay } from '../../persistence/format.ts'
@@ -44,6 +44,7 @@ export function Result({ finished }: { finished: Finished }) {
           <p className={cx('veredicto', win ? 'bien' : 'mal')}><Icon name={win ? 'hecho' : 'aviso'} size={18} />{win ? 'Objetivo cumplido' : missing === 1 ? 'Ha faltado 1 persona' : `Han faltado ${missing} personas`}</p>
           <h1><span className="cifra">{safe}</span> a salvo <small>de {all.total}</small></h1>
           <div className="fila"><Signals n={points.signals} size="grande" /><span className="menor">{sc.name} · {DIFFICULTIES[session.difficulty].name}{s.outcome?.early ? ` · cerrada en el turno ${s.turn}` : ''}</span></div>
+          {win && points.signals < 3 && <p className="menor">{points.signals === 2 ? 'La tercera señal pide' : 'Las otras dos señales piden'} {[safe < outstanding(b, s) && `${outstanding(b, s)} personas a salvo`, points.secondary.some(x => !x.done) && 'todos los objetivos extra'].filter(Boolean).join(' y ')}.</p>}
           {record?.improved && record.previous && <p className="mejora"><Icon name="bandera" size={14} />Mejor marca. La anterior era de {record.previous.people} a salvo y {record.previous.score} puntos.</p>}
           {record && !record.stored.ok && <p className="alerta"><Icon name="aviso" />{record.stored.message}</p>}
         </header>
@@ -62,7 +63,7 @@ export function Result({ finished }: { finished: Finished }) {
           {point ? <p className="clave"><em>T{point.turn} · {clockAt(sc.clock, point.turn)}</em><button className="enlace" onClick={() => focus(point)}>{eventText(b, point)}</button></p>
             : <p>Nadie se quedó aislado, ningún tren se paró y el agua no cortó nada.</p>}
           {alternative ? <><p>{alternativeText(b, alternative)}</p><p className="menor">{alternativeNote(alternative)}</p></>
-            : <p className="menor">Con las mismas rutas, ningún otro momento para {b.pumps.length ? 'las compuertas o las bombas' : 'la compuerta'} salva a más gente. Lo que se puede mejorar está en los trenes.</p>}
+            : <p className="menor">Cambiando una sola {b.gates.length || b.pumps.length || b.feeders.length ? 'parada u orden de campo' : 'parada'} no se salva a nadie más. Para mejorar hace falta otro plan de rutas.</p>}
         </section>
 
         <section>

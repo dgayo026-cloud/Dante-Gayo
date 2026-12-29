@@ -3,7 +3,7 @@ import { must, type Board } from './board.ts'
 import { CLASSES } from './constants.ts'
 import { comparePriority } from './movement.ts'
 import { canOpenDoors, stationFlooded } from './network.ts'
-import { count } from './state.ts'
+import { count, countKind } from './state.ts'
 import type { GameEvent, GameState, Group } from './types.ts'
 
 type Emit = (e: Omit<GameEvent, 'turn'>) => void
@@ -45,9 +45,9 @@ export function exchange(b: Board, s: GameState, emit: Emit, cessionActive: bool
       const inside = s.sheltered[st.id]!, room = st.refuge.capacity - count(inside)
       const only = t.mode === 'prioritario' ? 'prioritario' as const : undefined
       const wanted = only ? t.onboard.reduce((n, g) => n + (g.kind === only ? g.n : 0), 0) : count(t.onboard)
-      const n = transfer(t.onboard, inside, Math.max(0, room), only)
+      const before = countKind(t.onboard, 'prioritario'), n = transfer(t.onboard, inside, Math.max(0, room), only)
       if (n > 0) {
-        emit({ type: 'baja', sev: 'bueno', train: t.id, station: st.id, n, left: wanted - n })
+        emit({ type: 'baja', sev: 'bueno', train: t.id, station: st.id, n, first: before - countKind(t.onboard, 'prioritario') || undefined, left: wanted - n })
         if (cessionActive) s.stats.bestCessionDelivery = Math.max(s.stats.bestCessionDelivery, n)
       }
       if (wanted > n) emit({ type: 'refugio-lleno', sev: 'aviso', train: t.id, station: st.id, n: wanted - n })
@@ -62,7 +62,7 @@ export function exchange(b: Board, s: GameState, emit: Emit, cessionActive: bool
     if (st.refuge || t.mode === 'deja') continue
     const platform = s.waiting[st.id]!
     const room = CLASSES[must(b.train, t.id).cls].capacity - count(t.onboard)
-    const n = transfer(platform, t.onboard, room, t.mode === 'prioritario' ? 'prioritario' : undefined)
-    if (n > 0) emit({ type: 'sube', sev: 'bueno', train: t.id, station: st.id, n, left: count(platform) })
+    const before = countKind(platform, 'prioritario'), n = transfer(platform, t.onboard, room, t.mode === 'prioritario' ? 'prioritario' : undefined)
+    if (n > 0) emit({ type: 'sube', sev: 'bueno', train: t.id, station: st.id, n, first: before - countKind(platform, 'prioritario') || undefined, left: count(platform) })
   }
 }

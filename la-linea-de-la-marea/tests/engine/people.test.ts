@@ -20,6 +20,22 @@ describe('refugios', () => {
     expect(p.sheltered('R')).toBe(40)
   })
 
+  it('el aviso de refugio lleno no se repite mientras nada cambie', () => {
+    const p = new Play(scenario({ stations: [st('A', { waiting: [{ n: 50 }] }), refuge('R', 40)], tracks: [tk('ar', 'A', 'R')], trains: [tn('T', 'A')] }))
+    p.pass()
+    let seen = 0
+    for (const order of ['T R', '', '', 'T A', 'T R', '']) { if (order) p.turn(order); else p.pass(); seen += p.events('refugio-lleno').length }
+    expect(seen).toBe(2)
+  })
+
+  it('subidas y bajadas dicen cuánta gente del grupo prioritario va', () => {
+    const p = new Play(scenario({ stations: [st('A', { waiting: [{ n: 10 }, { n: 14, kind: 'prioritario' }] }), refuge('R', 90)], tracks: [tk('ar', 'A', 'R')], trains: [tn('T', 'A')] }))
+    p.pass()
+    expect(p.events('sube')).toMatchObject([{ n: 24, first: 14 }])
+    p.turn('T R')
+    expect(p.events('baja')).toMatchObject([{ n: 24, first: 14 }])
+  })
+
   it('dos trenes a la vez en el refugio: se llena por orden de prioridad y no se pasa del aforo', () => {
     const source = scenario({
       stations: [refuge('R', 50), st('A'), st('B')], tracks: [tk('ar', 'A', 'R'), tk('br', 'B', 'R')],
@@ -206,6 +222,16 @@ describe('aislamiento', () => {
     expect(isolated({ stations: [st('A', people), refuge('R', 50, { long: false })] }, { cls: 'evacuacion' }), 'refugio de andén corto').toEqual(['A'])
     expect(isolated({ stations: [st('A', { ...people, long: false }), refuge('R', 50)] }, { cls: 'evacuacion' }), 'estación de andén corto').toEqual(['A'])
     expect(isolated({ tracks: [tk('ar', 'A', 'R', { classes: ['ligero'] })] }), 'clase que no pasa').toEqual(['A'])
+  })
+
+  // Fallo corregido: una isla servida por un ligero y con relevo en un transbordo nacía «aislada».
+  it('un transbordo cuenta como salida mientras otro tren pueda llevar a la gente desde allí', () => {
+    const island = (transfer: boolean) => new Play(scenario({
+      stations: [st('Isla', { waiting: [{ n: 20 }], long: false }), st('X', { transfer, long: true, berths: 2 }), refuge('R', 50, { long: true })],
+      tracks: [tk('ix', 'Isla', 'X', { classes: ['ligero'] }), tk('xr', 'X', 'R', { classes: ['evacuacion'] })], trains: [tn('L', 'Isla', { cls: 'ligero' }), tn('E', 'R', { cls: 'evacuacion' })],
+    })).state.isolated
+    expect(island(true)).toEqual([])
+    expect(island(false)).toEqual(['Isla'])
   })
 
   it('un tren atrapado por el agua dentro de una vía no cuenta para sacar a nadie', () => {

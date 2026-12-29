@@ -127,7 +127,7 @@ function RouteChoice({ b, s, option: o, chosen, name, onPick }: { b: Board; s: G
     <label className={cx('opcion', chosen && 'elegida')}>
       <input type="radio" name={name} checked={chosen} onChange={onPick} />
       <span><b>{turns(o.turns)}</b> por {o.legs.slice(0, -1).map(l => stationName(b, l.to)).join(', ') || 'vía directa'}
-        <small className={cx(risk && 'grave')}>{risk ? `${trackName(b, risk.track)} se corta antes de que pase` : wait ? `Espera ${turns(wait)} a que se despeje la vía` : `Llega en T${o.arrive} · ${clockAt(b.scenario.clock, o.arrive)}`}{o.arrive > b.scenario.turns ? ' · fuera de plazo' : ''}</small></span>
+        <small className={cx(!o.safe && 'grave')}>{risk ? `${trackName(b, risk.track)} se corta antes de que pase` : !o.safe ? 'Hay un andén lleno en el camino y no se despeja a tiempo' : wait ? `Espera ${turns(wait)} a tener paso` : `Llega en T${o.arrive} · ${clockAt(b.scenario.clock, o.arrive)}`}{o.arrive > b.scenario.turns ? ' · fuera de plazo' : ''}</small></span>
       <span className="vh">{s.turn}</span>
     </label>
   )
@@ -269,7 +269,7 @@ function PumpRow({ session, state: s, id, onOrder }: { session: Session; state: 
 function FeederRow({ session, state: s, id, onOrder }: { session: Session; state: GameState; id: Id; onOrder: (o: Order) => boolean }) {
   const b = session.board, x = b.feeder.get(id)!, left = s.feeders[id]!.left
   return <div className="orden-campo"><Icon name="rayo" size={18} /><div><b>{x.name}</b>
-    <small>{left > 0 ? `Activa, quedan ${turns(left)}. Después, ${sectorName(b, x.to)} vuelve a su suministro.` : `${sectorName(b, x.to)} tendrá corriente ${turns(x.duration)}. Mientras, ${sectorName(b, x.from)} se queda a oscuras y sus trenes se paran.`}</small></div>
+    <small>{left > 0 ? `Activa, quedan ${turns(left)}. Después, ${sectorName(b, x.to)} ${sectorAlive(b, s, x.to) ? 'vuelve a su suministro' : 'se queda a oscuras'}.` : `${sectorName(b, x.to)} tendrá corriente ${turns(x.duration)}. Mientras, ${sectorName(b, x.from)} se queda a oscuras y sus trenes se paran.`}</small></div>
     {left === 0 && <FieldButton session={session} order={{ type: 'cesion', feeder: id }} label="Ceder" onOrder={onOrder} />}</div>
 }
 

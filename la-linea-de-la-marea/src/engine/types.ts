@@ -331,6 +331,8 @@ export interface GameEvent {
   /** Suceso programado del escenario que lo ha producido. */
   event?: Id
   n?: number
+  /** De esas personas, cuántas son del grupo prioritario. */
+  first?: number
   left?: number
   reason?: HoldReason | 'anden-corto' | 'inundada'
   win?: boolean

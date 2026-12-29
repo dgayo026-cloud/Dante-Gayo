@@ -4,6 +4,7 @@ import {
   type Alternative, type Board, type EventDef, type GameEvent, type HoldReason, type Id, type Order, type OrderIssue, type RouteFailure, type StopMode,
   type TrainStatus,
 } from '../engine/index.ts'
+import type { GameMode } from '../game/session.ts'
 
 export const people = (n: number): string => (n === 1 ? '1 persona' : `${n} personas`)
 export const turns = (n: number): string => (n === 1 ? '1 turno' : `${n} turnos`)
@@ -60,6 +61,7 @@ export function eventText(b: Board, e: GameEvent, future = false): string {
   const own = e.event ? b.event.get(e.event)?.text : undefined
   if (own && !future) return own
   const v = (past: string, next: string) => (future ? next : past)
+  const first = !e.first ? '' : e.first === n ? ', con prioridad' : `, ${e.first} con prioridad`
   switch (e.type) {
     case 'compuerta-orden': return `${name(b.gate, e.gate)}: cerrando. El agua se corta el próximo turno.`
     case 'compuerta-cerrada': return `${name(b.gate, e.gate)} ${v('cerrada', 'se cierra')}.${e.track ? ` ${tk} queda sin paso.` : ''}`
@@ -68,7 +70,7 @@ export function eventText(b: Board, e: GameEvent, future = false): string {
     case 'bomba-off': return `${name(b.pump, e.pump)} ${v('se ha parado', 'se parará')}: fin de la autonomía.`
     case 'cesion-on': return `${name(b.feeder, e.feeder)}: ${sectorName(b, e.sector)} tiene corriente durante ${turns(n)}.`
     case 'cesion-aviso': return `${name(b.feeder, e.feeder)}: queda un turno de corriente en ${sectorName(b, e.sector)}.`
-    case 'cesion-off': return `${name(b.feeder, e.feeder)} ${v('ha terminado', 'terminará')}. ${sectorName(b, e.sector)} vuelve a su suministro.`
+    case 'cesion-off': return `${name(b.feeder, e.feeder)} ${v('ha terminado', 'terminará')}. ${sectorName(b, e.sector)} ${v('deja', 'dejará')} de recibir corriente cedida.`
     case 'salida': return `${tr} ${v('ha salido', 'sale')} de ${st} hacia ${stationName(b, e.to)}.`
     case 'llegada': return `${tr} ${v('ha llegado', 'llega')} a ${st}.`
     case 'espera': return `${tr} ${v('espera', 'esperará')} en ${st}: ${HOLD[e.reason as HoldReason] ?? ''}${e.other ? ` (pasa antes ${trainName(b, e.other)})` : ''}.`
@@ -77,8 +79,8 @@ export function eventText(b: Board, e: GameEvent, future = false): string {
       : `${tr} ${v('se ha parado', 'se parará')} sin corriente entre ${tk.replace('–', ' y ')}${n ? ` con ${people(n)} a bordo` : ''}.`
     case 'reanuda': return `${tr} ${v('vuelve', 'volverá')} a moverse.`
     case 'puente-agotado': return `${tk} no ${v('aguanta', 'aguantará')} más cruces.`
-    case 'sube': return `${v('Suben', 'Subirán')} ${people(n)} a ${tr} en ${st}.${e.left ? ` Quedan ${e.left} en el andén.` : ''}`
-    case 'baja': return `${v('A salvo', 'Llegarán')} ${people(n)} en ${st} con ${tr}.`
+    case 'sube': return `${v('Suben', 'Subirán')} ${people(n)} a ${tr} en ${st}${first}.${e.left ? ` Quedan ${e.left} en el andén.` : ''}`
+    case 'baja': return `${v('A salvo', 'Llegarán')} ${people(n)} en ${st} con ${tr}${first}.`
     case 'transbordo': return `${tr} ${v('ha dejado', 'dejará')} ${people(n)} en el andén de ${st}.`
     case 'sin-puertas': return e.reason === 'anden-corto'
       ? `${tr} no ${v('puede', 'podrá')} abrir en ${st}: el andén es corto.`
@@ -175,9 +177,20 @@ export function alternativeText(b: Board, a: Alternative): string {
     case 'compuerta-sin-cerrar': return `Sin cerrar ${name(b.gate, a.gate)}, se habrían salvado ${more}.`
     case 'compuerta-cerrar': return `Cerrando ${name(b.gate, a.gate)} en el turno ${a.to}, se habrían salvado ${more}.`
     case 'bomba': return `Arrancando ${name(b.pump, a.pump)} en el turno ${a.to}, se habrían salvado ${more}.`
+    case 'cesion': return `Con ${name(b.feeder, a.feeder)} en el turno ${a.to}${a.from ? ` en vez del ${a.from}` : ''}, se habrían salvado ${more}.`
+    case 'parada': return `Con la ruta del turno ${a.turn}, si ${trainName(b, a.train)} ${{ para: 'hubiera recogido', pasa: 'hubiera pasado de largo', prioritario: 'hubiera subido solo al grupo prioritario', deja: 'hubiera dejado a su gente' }[a.mode]} en ${stationName(b, a.station)}, se habrían salvado ${more}.`
   }
 }
 /** Supuesto con el que se calculó la alternativa. */
 export const alternativeNote = (a: Alternative): string =>
   a.dropped ? `Supone repetir el resto de tus órdenes; ${a.dropped === 1 ? 'una ya no habría sido posible y se ha omitido' : `${a.dropped} ya no habrían sido posibles y se han omitido`}.`
     : 'Supone repetir exactamente el resto de tus órdenes.'
+
+export const GAME_MODE: Record<GameMode, string> = { campana: 'Campaña', libre: 'Turno libre', practica: 'Práctica', editor: 'Prueba del editor' }
+
+const DATE = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+/** Fecha guardada en un fichero, en hora local. */
+export function dateText(iso: string): string {
+  const t = Date.parse(iso)
+  return Number.isFinite(t) ? DATE.format(t) : 'sin fecha'
+}

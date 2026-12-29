@@ -55,7 +55,13 @@ export function resolveTurn(source: Scenario | Board, state: GameState, orders: 
 
   // 3 y 4. Trenes y viajeros.
   const moves = moveTrains(b, s, turn, emit)
-  exchange(b, s, emit, cessionActive)
+  // Un aviso que sigue igual desde que el tren llegó no se repite cada turno.
+  const told = (e: Omit<GameEvent, 'turn'>): boolean => {
+    if ((e.type !== 'refugio-lleno' && e.type !== 'sin-puertas') || events.some(x => x.type === 'llegada' && x.train === e.train)) return false
+    const last = state.log.findLast(x => x.train === e.train && (x.type === 'llegada' || x.type === e.type))
+    return last?.type === e.type && last.reason === e.reason && last.n === e.n
+  }
+  exchange(b, s, e => { if (!told(e)) emit(e) }, cessionActive)
 
   // 5. Agua. Las oleadas entran a la vez que el resto.
   const list = options.events ?? b.events

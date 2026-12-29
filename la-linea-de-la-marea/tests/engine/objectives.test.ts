@@ -86,7 +86,7 @@ describe('objetivos', () => {
     expect([run(20, true), run(19, true), run(20, false)]).toEqual(['cumplido', 'perdido', 'perdido'])
   })
 
-  it('las señales: una por ganar, dos con el 90 % o los secundarios, tres con el 95 % y los secundarios', () => {
+  it('las señales: una por ganar, otra por los secundarios y otra por pasar del objetivo en un quinto', () => {
     const signals = (safe: number, extra: number) => {
       const p = new Play(scenario({
         turns: 1, objective: 10, secondary: [{ id: 's', type: 'grupo-en-refugio', refuge: 'R', n: extra, text: '' }],
@@ -96,7 +96,7 @@ describe('objetivos', () => {
       return score(p.b, p.state).signals
     }
     const done = 1, missed = 2
-    expect([signals(9, done), signals(10, missed), signals(44, missed), signals(45, missed), signals(10, done), signals(47, done), signals(48, done), signals(48, missed)]).toEqual([0, 1, 1, 2, 2, 2, 3, 2])
+    expect([signals(9, done), signals(10, missed), signals(11, missed), signals(12, missed), signals(10, done), signals(11, done), signals(12, done), signals(48, missed)]).toEqual([0, 1, 1, 2, 2, 2, 3, 2])
   })
 
   it('cerrar el servicio antes de tiempo exige el objetivo y puntúa los turnos que sobran', () => {
@@ -135,5 +135,15 @@ describe('repetición y análisis', () => {
     expect(r.dropped).toBe(1)
     expect(rescued(r.state)).toBe(40)
     expect(bestAlternative(b, played)).toMatchObject({ type: 'compuerta-cerrar', gate: 'g', gain: 40, people: 40 })
+  })
+
+  it('la alternativa también mira las paradas', () => {
+    const board = compile(scenario({
+      turns: 3, objective: 10, stations: [st('A'), st('B', { waiting: [{ n: 24 }] }), refuge('R', 24)], tracks: [tk('ab', 'A', 'B'), tk('br', 'B', 'R')], trains: [tn('T', 'A', { cls: 'ligero', onboard: [{ n: 4 }] })],
+    }))
+    const go = route(board, initialState(board), 'T', ['B', 'R']) as Order & { type: 'ruta' }
+    const passing: Order[][] = [[{ ...go, legs: go.legs.map(l => (l.to === 'B' ? { ...l, mode: 'pasa' } : l)) }]]
+    expect(bestAlternative(board, passing)).toMatchObject({ type: 'parada', train: 'T', station: 'B', turn: 1, was: 'pasa', mode: 'para', gain: 20, people: 24 })
+    expect(bestAlternative(board, [[go]])).toBeNull()
   })
 })

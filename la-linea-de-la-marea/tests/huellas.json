@@ -88,5 +88,50 @@
   "1892f147",
   "64abff36",
   "a00b5f30"
+ ],
+ "hospital-norte/ganadora": [
+  "1bb892e1",
+  "1df31917",
+  "25c0b731",
+  "49c75e4d",
+  "d1cb1c4a",
+  "3552e8bc",
+  "f4e5c6ec",
+  "f91034d4",
+  "f79c81c2",
+  "177fc017",
+  "558ad49b",
+  "a7f0c289",
+  "41dd43b6"
+ ],
+ "hospital-norte/perdedora": [
+  "032bb477",
+  "3bdc1ee4",
+  "727223d5",
+  "0def7c77",
+  "83d9f1b5",
+  "78961730",
+  "1811baef",
+  "7ec04f07",
+  "37e22452",
+  "c65d1397",
+  "1db195d6",
+  "febe97d8",
+  "093d3d52"
+ ],
+ "hospital-norte/otra-victoria": [
+  "e93bc358",
+  "034b66fb",
+  "396579fb",
+  "c5bbaf2b",
+  "c8aedba7",
+  "a8f3014f",
+  "0c539f80",
+  "89b89baa",
+  "8842d81c",
+  "38779628",
+  "6fbc52ed",
+  "eec3a5d9",
+  "07ee1883"
  ]
 }
