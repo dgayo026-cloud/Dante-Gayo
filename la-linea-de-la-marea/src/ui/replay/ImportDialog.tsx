@@ -4,7 +4,7 @@ import {
   makeReplay, MAX_FILE_BYTES, parseFile, sessionFromSave, type FileError, type ParseFailure, type ParseResult, type ReplayFile, type SaveFile,
 } from '../../persistence/format.ts'
 import { MAX_REPLAYS } from '../../persistence/library.ts'
-import { MISSIONS } from '../../scenarios/campaign.ts'
+import { BUILT_IN } from '../../scenarios/campaign.ts'
 import { DIFFICULTIES, withDifficulty } from '../../scenarios/difficulty.ts'
 import type { ValidationIssue } from '../../scenarios/validate.ts'
 import { dateText, GAME_MODE, turns } from '../../text/es.ts'
@@ -21,7 +21,7 @@ export interface Incoming { name: string; result: Exclude<ParseResult, ParseFail
 /** Lee y comprueba un fichero. No guarda ni cambia nada. */
 export async function readIncoming(file: File): Promise<Incoming> {
   const r = await readText(file)
-  if (r.ok) return { name: file.name, result: parseFile(r.text, { missions: MISSIONS }) }
+  if (r.ok) return { name: file.name, result: parseFile(r.text, { missions: BUILT_IN }) }
   const big = file.size > MAX_FILE_BYTES
   return { name: file.name, result: { ok: false, error: big ? 'grande' : 'lectura', message: r.message, details: big ? [`Este ocupa ${(file.size / 1024 / 1024).toFixed(1).replace('.', ',')} MB.`] : [] } }
 }
@@ -46,7 +46,9 @@ export function ImportDialog({ incoming: { name, result }, onClose }: { incoming
   if (file.kind === 'marea-repeticion') return <OpenReplay file={file} warnings={warnings} onClose={onClose} />
   // Una partida acabada no tiene ningún turno por jugar: se abre como repetición.
   if (file.state.phase === 'terminada') return <OpenReplay file={makeReplay(sessionFromSave(file), file.scenario.name, new Date(file.savedAt))} warnings={warnings} ended onClose={onClose} />
-  return <OpenGame file={file} warnings={warnings} onClose={onClose} />
+  // Con la misión cambiada no se puede ganar la de la campaña ni dejar marca en ella.
+  const altered = issues.some(i => i.code === 'mision-distinta')
+  return <OpenGame file={altered ? { ...file, mode: 'practica' } : file} warnings={warnings} onClose={onClose} />
 }
 
 function List({ items, max = 5 }: { items: string[]; max?: number }) {

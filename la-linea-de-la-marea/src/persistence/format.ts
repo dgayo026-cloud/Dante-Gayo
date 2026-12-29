@@ -189,7 +189,7 @@ export function parseFile(text: string, options: ParseOptions = {}): ParseResult
   if ((mode === 'campana' || mode === 'reto') && options.missions) {
     const mission = options.missions.find(m => m.id === scenario.id)
     if (!mission) return fail('mision-desconocida', `No hay ninguna misión «${scenario.id}» en la campaña.`)
-    if (!sameScenario(mission, scenario)) issues.push({ level: 'aviso', code: 'mision-distinta', message: `La misión «${scenario.name}» de este fichero no es igual que la de la campaña.`, ref: { kind: 'general' } })
+    if (!sameScenario(mission, scenario)) issues.push({ level: 'aviso', code: 'mision-distinta', message: `La misión «${scenario.name}» de este fichero no es la misma que la del juego. Se abre como práctica y no cuenta para la campaña.`, ref: { kind: 'general' } })
   }
 
   const turns = readTurns(own(data, 'turns'), withDifficulty(scenario, difficulty))

@@ -17,6 +17,9 @@ export interface MapLayout {
 export const lineOf = (b: Board, t: TrackDef): Point[] => { const e = trackEnds(b.station, t); return e ? trackPolyline(e, t.bend) : [] }
 export const pointOn = (b: Board, t: TrackDef, p: number): Point => trackPoint(trackEnds(b.station, t)!, t.bend, p)
 
+/** Math.hypot es varias veces más lento y aquí se llama cientos de miles de veces. */
+const gap = (dx: number, dy: number): number => Math.sqrt(dx * dx + dy * dy)
+
 export function buildLayout(b: Board): MapLayout {
   const lines = b.tracks.map(t => ({ t, line: lineOf(b, t) }))
   const nearLine = (p: Point) => { let d = Infinity; for (const { line } of lines) for (let i = 1; i < line.length; i++) d = Math.min(d, distanceToSegment(p, line[i - 1]!, line[i]!)); return d }
@@ -81,6 +84,14 @@ export function buildLayout(b: Board): MapLayout {
   }
   for (const p of gate.values()) taken.push({ x: p.x, y: p.y + 22 }, p)
 
+  // Hueco hasta la vía más próxima. No depende de la zona, así que se calcula una sola vez por punto: era lo más lento de abrir un mapa.
+  const cleared = new Map<number, number>()
+  const clearance = (x: number, y: number): number => {
+    const key = y * 4096 + x
+    let d = cleared.get(key)
+    if (d === undefined) cleared.set(key, (d = Math.min(...[-60, -30, 0, 30, 60].map(dx => nearLine({ x: x + dx, y }))) * 1.25))
+    return d
+  }
   const zone = new Map<Id, Point>()
   for (const z of b.zones) {
     const own = b.stations.filter(s => s.zone === z.id), ownLines = lines.filter(l => l.t.zone === z.id)
@@ -88,15 +99,20 @@ export function buildLayout(b: Board): MapLayout {
     let best: Point = { x: own[0]?.x ?? 100, y: own[0]?.y ?? 100 }, top = -Infinity
     for (let y = 26; y <= PLAN.height - 10; y += 16) for (let x = 70; x <= PLAN.width - 70; x += 16) {
       const p = { x, y }
-      let free = Infinity
-      for (const o of [...taken, ...parked]) free = Math.min(free, Math.hypot((o.x - x) * 0.55, o.y - y))
-      for (const dx of [-60, -30, 0, 30, 60]) free = Math.min(free, nearLine({ x: x + dx, y }) * 1.25)
       let home = Infinity
-      for (const s of own) home = Math.min(home, Math.hypot(s.x - x, s.y - y))
+      for (const s of own) home = Math.min(home, gap(s.x - x, s.y - y))
       for (const l of ownLines) for (let i = 1; i < l.line.length; i++) home = Math.min(home, distanceToSegment(p, l.line[i - 1]!, l.line[i]!))
+      // Lo mejor que podría valer este sitio. Si ya no alcanza, se ahorra lo caro.
+      const far = Math.max(0, home - 60) * 0.55
+      if (52 - far <= top) continue
+      let free = Infinity
+      for (const o of taken) free = Math.min(free, gap((o.x - x) * 0.55, o.y - y))
+      for (const o of parked) free = Math.min(free, gap((o.x - x) * 0.55, o.y - y))
+      if (free - far <= top) continue
+      free = Math.min(free, clearance(x, y))
       let alien = Infinity
-      for (const s of b.stations) if (s.zone !== z.id) alien = Math.min(alien, Math.hypot(s.x - x, s.y - y))
-      const value = Math.min(free, 52) - Math.max(0, home - 60) * 0.55 - (alien < home ? 30 : 0)
+      for (const s of b.stations) if (s.zone !== z.id) alien = Math.min(alien, gap(s.x - x, s.y - y))
+      const value = Math.min(free, 52) - far - (alien < home ? 30 : 0)
       if (value > top) { top = value; best = p }
     }
     zone.set(z.id, best)
