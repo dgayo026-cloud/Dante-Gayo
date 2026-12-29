@@ -48,6 +48,8 @@ export function buildLayout(b: Board): MapLayout {
     const dx = s === 'e' ? 32 + half : s === 'o' ? -32 - half : 0, dy = s === 's' ? 40 : s === 'n' ? -40 : 0
     taken.push({ x: st.x + dx - half * 0.6, y: st.y + dy }, { x: st.x + dx + half * 0.6, y: st.y + dy })
   }
+  // Sitio de los trenes parados, con su nombre a la derecha: el rótulo de una zona no debe quedar debajo.
+  const parked = b.stations.flatMap(st => [0, 45, 90].map(dx => ({ x: st.x + dx, y: st.y + park.get(st.id)! * (st.refuge ? 46 : 34) })))
   const zone = new Map<Id, Point>()
   for (const z of b.zones) {
     const own = b.stations.filter(s => s.zone === z.id), ownLines = lines.filter(l => l.t.zone === z.id)
@@ -56,7 +58,7 @@ export function buildLayout(b: Board): MapLayout {
     for (let y = 26; y <= PLAN.height - 10; y += 16) for (let x = 70; x <= PLAN.width - 70; x += 16) {
       const p = { x, y }
       let free = Infinity
-      for (const o of taken) free = Math.min(free, Math.hypot((o.x - x) * 0.55, o.y - y))
+      for (const o of [...taken, ...parked]) free = Math.min(free, Math.hypot((o.x - x) * 0.55, o.y - y))
       for (const dx of [-60, -30, 0, 30, 60]) free = Math.min(free, nearLine({ x: x + dx, y }) * 1.25)
       let home = Infinity
       for (const s of own) home = Math.min(home, Math.hypot(s.x - x, s.y - y))

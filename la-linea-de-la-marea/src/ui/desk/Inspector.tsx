@@ -263,8 +263,8 @@ function GatePanel({ session, state: s, id, onSelect, onOrder }: InspectorProps 
 function PumpRow({ session, state: s, id, onOrder }: { session: Session; state: GameState; id: Id; onOrder: (o: Order) => boolean }) {
   const b = session.board, p = b.pump.get(id)!, st = s.pumps[id]!
   return <div className="orden-campo"><Icon name="bomba" size={18} /><div><b>{p.name}</b>
-    <small>{zoneName(b, p.zone)}: saca {p.rate} por turno durante {turns(p.duration)}. {st.left > 0 ? (pumpRunning(b, s, id) ? `En marcha, quedan ${turns(st.left)}.` : 'Parada: sin corriente.') : `${st.uses === 1 ? 'Queda un arranque' : `Quedan ${st.uses} arranques`}.`}</small></div>
-    {st.left === 0 && <FieldButton session={session} order={{ type: 'bomba', pump: id }} label="Arrancar" onOrder={onOrder} />}</div>
+    <small>{zoneName(b, p.zone)}: saca {p.rate} por turno durante {turns(p.duration)}. {st.left > 0 ? (pumpRunning(b, s, id) ? `En marcha, quedan ${turns(st.left)}.` : 'Parada: sin corriente.') : st.uses ? `${st.uses === 1 ? 'Queda un arranque' : `Quedan ${st.uses} arranques`}.` : 'Ya no se puede volver a arrancar.'}</small></div>
+    {st.left === 0 && st.uses > 0 && <FieldButton session={session} order={{ type: 'bomba', pump: id }} label="Arrancar" onOrder={onOrder} />}</div>
 }
 function FeederRow({ session, state: s, id, onOrder }: { session: Session; state: GameState; id: Id; onOrder: (o: Order) => boolean }) {
   const b = session.board, x = b.feeder.get(id)!, left = s.feeders[id]!.left
