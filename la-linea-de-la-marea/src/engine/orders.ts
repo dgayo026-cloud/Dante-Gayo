@@ -98,7 +98,8 @@ export function applyOrders(b: Board, s: GameState, orders: readonly Order[], em
         const t = s.trains[o.train]!
         t.route = [...o.legs]
         t.mode = o.here
-        t.hold = null
+        // Dentro de una vía sigue parado o en marcha igual que antes: la orden solo cambia lo que hará al llegar.
+        if (t.place.kind === 'station') t.hold = null
         t.since = null
         break
       }

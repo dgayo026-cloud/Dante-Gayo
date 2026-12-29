@@ -9,7 +9,7 @@ export async function instant(page) {
   await page.keyboard.press('Escape')
 }
 /** De la portada a la mesa de una misión de campaña. */
-export async function openMission(page, name = /Salinas/, { hard = false } = {}) {
+export async function openMission(page, name = /^Salinas/, { hard = false } = {}) {
   await page.getByRole('button', { name: /^Campaña/ }).click()
   await page.locator('.recorrido').getByRole('button', { name }).click()
   if (hard) await page.getByText('Temporal', { exact: true }).click()
@@ -59,4 +59,43 @@ export async function playSalinas(page, from = 0, to = SALINAS.length) {
 export async function noOverflow(page) {
   const [content, view] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth])
   assert.ok(content <= view, `La página mide ${content} px en una pantalla de ${view}`)
+}
+
+/** Da por la interfaz las mismas órdenes que una partida grabada. `scenario` sirve para traducir ids a nombres. */
+export async function giveOrders(page, scenario, orders) {
+  const name = (list, id) => scenario[list].find(x => x.id === id).name
+  const detail = page.locator('.panel.detalle')
+  for (const o of orders) {
+    if (o.type === 'ruta') {
+      const t = train(page, name('trains', o.train))
+      if (await t.getAttribute('aria-pressed') !== 'true') await t.click()
+      const wanted = o.legs.map(l => name('stations', l.to)), shown = () => detail.locator('.tramos .enlace').allTextContents()
+      if (!wanted.length) { const stop = detail.getByRole('button', { name: /Detener en la próxima|Quitar ruta/ }); if (await stop.count()) await stop.click() }
+      for (const [i, l] of o.legs.entries()) {
+        if (i) await detail.getByRole('button', { name: 'Añadir parada' }).click()
+        await station(page, l.to).click()
+        await detail.locator('.tramos').waitFor()
+        // Si el juego recomienda dar un rodeo, se elige la otra forma de llegar.
+        for (let k = 0, n = await detail.locator('.opcion').count(); (await shown()).join() !== wanted.slice(0, i + 1).join() && k < n; k++) await detail.locator('.opcion').nth(k).click()
+        assert.deepEqual(await shown(), wanted.slice(0, i + 1), `Ruta de ${o.train}`)
+      }
+      const selects = detail.locator('select')
+      if (await selects.count()) await selects.first().selectOption(o.here)
+      for (const [i, l] of o.legs.entries()) await detail.locator('.tramos select').nth(i).selectOption(l.mode)
+      continue
+    }
+    if (o.type === 'fin') { await page.getByRole('button', { name: 'Cerrar servicio' }).click(); continue }
+    if (o.type === 'compuerta') await page.locator('.marcas').getByRole('button', { name: name('gates', o.gate) }).click()
+    else await page.keyboard.press('Escape').then(async () => { if (await detail.locator('.ficha .icono').count()) await detail.locator('.ficha .icono').first().click() })
+    if (o.type === 'compuerta') await detail.getByRole('button', { name: o.action === 'cerrar' ? 'Cerrar la compuerta' : 'Volver a abrir' }).click()
+    else await detail.locator('.orden-campo', { hasText: o.type === 'bomba' ? name('pumps', o.pump) : name('feeders', o.feeder) }).getByRole('button').click()
+  }
+}
+export async function playGame(page, scenario, game) {
+  for (const orders of game.orders) {
+    if (!await page.locator('.mesa').count()) break
+    await giveOrders(page, scenario, orders)
+    await advance(page)
+  }
+  await page.locator('.informe').waitFor()
 }

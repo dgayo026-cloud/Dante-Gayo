@@ -15,7 +15,7 @@ export interface Forecast {
   issues: OrderIssue[]
   /** steps[0] es el próximo turno con las órdenes en cola; los demás, sin tocar nada más. */
   steps: ForecastStep[]
-  /** Estado que rige durante el movimiento de cada turno (compuertas y cesiones de la cola ya aplicadas). */
+  /** Estado que rige durante el movimiento de cada turno: con la cola ya aplicada y los trenes aún sin mover. */
   during: GameState[]
   /** Turnos con previsión fiable. Más allá solo se conocen los tiempos de viaje. */
   horizon: number
@@ -54,7 +54,7 @@ export function forecast(source: Scenario | Board, state: GameState, orders: rea
     const now = cloneState(s)
     for (const g of b.gates) if (now.gates[g.id] === 'cerrando') now.gates[g.id] = 'cerrada'
     const list = i === 0 ? queue : []
-    applyOrders(b, now, list.filter(o => o.type !== 'ruta'), () => {})
+    applyOrders(b, now, list, () => {})
     during.push(now)
     const r = resolveTurn(b, s, list, { events: known })
     if (!r.ok) break

@@ -1,6 +1,6 @@
 // Políticas sencillas de referencia. Juegan con lo mismo que ve una persona: la previsión y las rutas de la interfaz.
 import {
-  CLASSES, canOpenDoors, compile, count, fieldCount, forecast, initialState, must, planRoutes, rescued, resolveTurn, routeOrigin, score, stationFlooded,
+  CLASSES, canOpenDoors, compile, count, fieldCount, forecast, initialState, must, planRoutes, reachable, rescued, resolveTurn, routeOrigin, score, stationFlooded,
   toLegs, validateOrders,
   type Board, type Forecast, type GameState, type Id, type Order, type RouteOption, type Scenario,
 } from '../engine/index.ts'
@@ -67,10 +67,16 @@ function choose(b: Board, s: GameState, f: Forecast, train: Id, policy: PolicyNa
     .map(r => ({ r, o: route(r.id) })).filter((x): x is { r: typeof x.r; o: RouteOption } => !!x.o)
     .sort((p, q) => p.o.turns - q.o.turns || (p.r.id < q.r.id ? -1 : 1))
   const home = refuges[0]
+  // Nadie manda un tren adonde la previsión ya enseña que no habrá vuelta. Más allá del horizonte, la política no sabe nada.
+  const returns = (st: Id, turns: number): boolean => {
+    const seen = f.steps[Math.max(0, Math.min(turns, f.horizon) - 1)]?.state ?? s
+    const zone = reachable(b, seen, st, cls)
+    return b.refuges.some(r => zone.has(r.id) && canOpenDoors(r, cls) && !stationFlooded(b, seen, r.id))
+  }
   const pickups = room <= 0 ? [] : b.stations.filter(st => {
     const w = count(s.waiting[st.id] ?? [])
     return st.id !== from && w - (promised[st.id] ?? 0) > 0 && canOpenDoors(st, cls) && !stationFlooded(b, s, st.id)
-  }).map(st => ({ st, o: route(st.id) })).filter((x): x is { st: typeof x.st; o: RouteOption } => !!x.o && x.o.turns * 2 <= left + 2)
+  }).map(st => ({ st, o: route(st.id) })).filter((x): x is { st: typeof x.st; o: RouteOption } => !!x.o && x.o.turns * 2 <= left + 2 && returns(x.st.id, x.o.turns))
   // Con más de medio tren, a descargar; si no, a por la siguiente recogida.
   if (home && aboard > 0 && (aboard >= CLASSES[cls].capacity * 0.6 || !pickups.length || home.o.turns + 1 >= left - 1)) return home.o
   if (!pickups.length) return aboard > 0 ? home?.o ?? null : null

@@ -194,4 +194,27 @@ describe('aislamiento', () => {
     expect(bridge.where('T')).toBe('A')
     expect(bridge.state.isolated).toEqual(['A'])
   })
+
+  it('sirve quien puede ir, abrir las puertas allí y abrirlas también en un refugio en seco', () => {
+    const isolated = (parts: Partial<Scenario>, train: Partial<Scenario['trains'][number]> = {}) => new Play(scenario({
+      zones: [zone('z', 5)], stations: [st('A', { waiting: [{ n: 9 }] }), refuge('R', 50)], tracks: [tk('ar', 'A', 'R')], trains: [tn('T', 'R', train)], ...parts,
+    })).state.isolated
+    const people = { waiting: [{ n: 9 }] }
+    expect(isolated({})).toEqual([])
+    expect(isolated({ stations: [st('A', people), refuge('R', 50, { zone: 'z', cota: 5 })] }), 'refugio inundado').toEqual(['A'])
+    expect(isolated({ stations: [st('A', { ...people, zone: 'z', cota: 5 }), refuge('R', 50)] }), 'estación inundada').toEqual(['A'])
+    expect(isolated({ stations: [st('A', people), refuge('R', 50, { long: false })] }, { cls: 'evacuacion' }), 'refugio de andén corto').toEqual(['A'])
+    expect(isolated({ stations: [st('A', { ...people, long: false }), refuge('R', 50)] }, { cls: 'evacuacion' }), 'estación de andén corto').toEqual(['A'])
+    expect(isolated({ tracks: [tk('ar', 'A', 'R', { classes: ['ligero'] })] }), 'clase que no pasa').toEqual(['A'])
+  })
+
+  it('un tren atrapado por el agua dentro de una vía no cuenta para sacar a nadie', () => {
+    const p = new Play(scenario({
+      zones: [zone('z', 0, 1)], stations: [st('A', { waiting: [{ n: 9 }] }), st('B'), refuge('R', 50)], tracks: [tk('ar', 'A', 'R'), tk('ba', 'B', 'A', { time: 3, zone: 'z', cota: 2 })],
+      trains: [tn('T', 'B')], events: [{ id: 'o', type: 'oleada', amount: 2, turn: 1, notice: 1 }],
+    }))
+    p.turn('T A')
+    expect(p.where('T')).toBe('ba>A@1/3')
+    expect(p.state.isolated).toEqual(['A'])
+  })
 })

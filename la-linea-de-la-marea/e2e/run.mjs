@@ -21,7 +21,7 @@ await mkdir(shots, { recursive: true })
 
 const cases = []
 for (const f of (await readdir(new URL('casos/', import.meta.url))).filter(x => x.endsWith('.mjs')).sort())
-  for (const c of (await import(new URL(`casos/${f}`, import.meta.url))).default) if (`${f} ${c.name}`.toLowerCase().includes(filter)) cases.push({ file: f.replace('.mjs', ''), ...c })
+  for (const c of (await import(new URL(`casos/${f}`, import.meta.url))).default) if (`${f.replace('.mjs', '')}: ${c.name}`.toLowerCase().includes(filter)) cases.push({ file: f.replace('.mjs', ''), ...c })
 
 const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {})
 const started = Date.now(), failed = []

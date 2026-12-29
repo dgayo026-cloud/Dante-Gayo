@@ -1,10 +1,10 @@
 // Objetivos, recuento de personas y puntuación.
-import { must, type Board } from './board.ts'
+import type { Board } from './board.ts'
 import { SCORE } from './constants.ts'
 import { stationFlooded, trainStatus } from './network.ts'
 import { rescued } from './orders.ts'
 import { count } from './state.ts'
-import type { GameState, Id, SecondaryDef } from './types.ts'
+import type { GameState, Group, Id, SecondaryDef } from './types.ts'
 
 /** Dónde está cada persona. `total` es siempre la suma de las demás menos `pending`. */
 export interface Balance {
@@ -25,6 +25,10 @@ export const initialPeople = (b: Board): number =>
   b.stations.reduce((n, st) => n + (st.refuge ? 0 : st.waiting.reduce((m, g) => m + g.n, 0)), 0)
   + b.trains.reduce((n, t) => n + (t.onboard ?? []).reduce((m, g) => m + g.n, 0), 0)
 
+/** Llegadas por suceso que aún no han ocurrido. Una falsa alarma ya resuelta no cuenta: esa gente nunca existió. */
+const toCome = (b: Board, s: GameState, station?: Id): number =>
+  b.events.reduce((n, e) => n + (e.type === 'personas' && e.turn > s.turn && e.turn <= b.scenario.turns && (!station || e.station === station) ? e.n : 0), 0)
+
 export function balance(b: Board, s: GameState): Balance {
   let aboard = 0, aboardStalled = 0, waiting = 0, isolated = 0
   for (const t of b.trains) {
@@ -33,8 +37,7 @@ export function balance(b: Board, s: GameState): Balance {
   }
   for (const id in s.waiting) { const n = count(s.waiting[id]!); if (s.isolated.includes(id)) isolated += n; else waiting += n }
   const sheltered = rescued(s)
-  const pending = s.phase === 'terminada' ? 0
-    : b.events.reduce((n, e) => n + (e.type === 'personas' && e.turn > s.turn && e.turn <= b.scenario.turns ? e.n : 0), 0)
+  const pending = s.phase === 'terminada' ? 0 : toCome(b, s)
   return { initial: initialPeople(b), entered: s.entered, sheltered, aboard, aboardStalled, waiting, isolated, total: sheltered + aboard + aboardStalled + waiting + isolated, pending }
 }
 
@@ -82,13 +85,14 @@ export function secondaryStatus(b: Board, s: GameState, o: SecondaryDef): Second
   }
 }
 
-/** Personas de una estación que ya hay o habrá, y cuántas están en un refugio. */
+/** Personas de una estación que ha habido o habrá, y cuántas están en un refugio. */
 export function originTally(b: Board, s: GameState, station: Id): { here: number; safe: number } {
-  const here = must(b.station, station).waiting.reduce((n, g) => n + g.n, 0)
-    + b.events.reduce((n, e) => n + (e.type === 'personas' && e.station === station && e.turn <= b.scenario.turns ? e.n : 0), 0)
-  let safe = 0
-  for (const id in s.sheltered) for (const g of s.sheltered[id]!) if (g.origin === station) safe += g.n
-  return { here, safe }
+  const from = (groups: readonly Group[]) => count(groups.filter(g => g.origin === station))
+  let here = toCome(b, s, station), safe = 0
+  for (const id in s.waiting) here += from(s.waiting[id]!)
+  for (const id in s.trains) here += from(s.trains[id]!.onboard)
+  for (const id in s.sheltered) safe += from(s.sheltered[id]!)
+  return { here: here + safe, safe }
 }
 
 export interface Score {
@@ -108,7 +112,7 @@ export function score(b: Board, s: GameState): Score {
   })
   const people = safe * SCORE.person
   const turnsLeft = win && s.phase === 'terminada' ? (b.scenario.turns - s.turn) * SCORE.turnLeft : 0
-  const all = initialPeople(b) + b.events.reduce((n, e) => n + (e.type === 'personas' && e.turn <= b.scenario.turns ? e.n : 0), 0)
+  const all = initialPeople(b) + s.entered + toCome(b, s)
   const extras = secondary.every(x => x.done)
   const signals = !win ? 0 : extras && safe >= all * 0.95 ? 3 : extras || safe >= all * 0.9 ? 2 : 1
   return { people, secondary, turnsLeft, total: people + secondary.reduce((n, x) => n + x.points, 0) + turnsLeft, signals }

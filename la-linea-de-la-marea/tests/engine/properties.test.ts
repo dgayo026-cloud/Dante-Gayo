@@ -5,7 +5,7 @@ import {
   type Board, type GameState, type Order, type Scenario,
 } from '../../src/engine/index.ts'
 import { salinas } from '../../src/scenarios/salinas.ts'
-import { checkInvariants, deepFreeze, randomQueue, shuffled, VARIED } from './fixtures.ts'
+import { checkInvariants, close, deepFreeze, Play, randomQueue, refuge, scenario, shuffled, st, tk, tn, VARIED, zone } from './fixtures.ts'
 
 const GAMES = 50
 const ALL: readonly Scenario[] = [salinas, ...VARIED]
@@ -73,6 +73,33 @@ describe.each(ALL.map(s => [s.id, s] as const))('partidas al azar en %s', (id, s
     }) }
     expect(checked).toBeGreaterThan(100)
   })
+})
+
+// Los escenarios de arriba casi nunca hacen coincidir dos cosas del mismo tipo en un turno. Aquí coinciden todas.
+it('lo que pasa a la vez se anota siempre en el mismo orden, se den como se den los datos', () => {
+  const two = ['1', '2', '3'], zones = two.map(k => zone(`z${k}`, 3, 1))
+  const source = scenario({
+    turns: 6, interventions: 12, zones,
+    links: two.map(k => ({ id: `k${k}`, a: `z${k}`, b: 'seca', sill: 9, rate: 1 })), sources: two.map(k => ({ id: `f${k}`, name: k, zone: `z${k}`, flow: 1, every: 1 })),
+    sectors: two.flatMap(k => [{ id: `s${k}`, name: k, powered: true, substation: { zone: `z${k}`, cota: 6 } }, { id: `t${k}`, name: k, powered: false }]),
+    feeders: two.map(k => ({ id: `c${k}`, name: k, from: `s${k}`, to: `t${k}`, duration: 2 })), pumps: two.map(k => ({ id: `p${k}`, name: k, zone: `z${k}`, rate: 1, duration: 2, uses: 1 })),
+    stations: [...two.flatMap(k => [st(`A${k}`, { zone: `z${k}`, cota: 6, waiting: [{ n: 5 }] }), st(`B${k}`)]), refuge('R', 99)], tracks: two.map(k => tk(`v${k}`, `A${k}`, `B${k}`, { zone: `z${k}`, cota: 5 })),
+    gates: two.map(k => ({ id: `g${k}`, name: k, track: `v${k}`, delay: 1, reversible: true })), trains: two.map(k => tn(`T${k}`, `A${k}`)),
+    events: two.flatMap(k => [
+      { id: `o${k}`, type: 'oleada' as const, amount: 1, turn: 3, notice: 1, chance: 70 }, { id: `n${k}`, type: 'personas' as const, station: `A${k}`, n: 3, turn: 2, notice: 1 },
+      { id: `x${k}`, type: 'corte' as const, sector: `s${k}`, turn: 4, notice: 1 }, { id: `q${k}`, type: 'caudal' as const, source: `f${k}`, flow: 2, turn: 2, notice: 1 },
+    ]),
+  })
+  const run = (s: Scenario) => {
+    const p = new Play(s)
+    p.turn(...two.flatMap((k): Order[] => [close(`g${k}`), { type: 'bomba', pump: `p${k}` }, { type: 'cesion', feeder: `c${k}` }]))
+    return p.pass(5).state
+  }
+  const base = run(source)
+  for (const type of ['compuerta-cerrada', 'bomba-off', 'cesion-off', 'corte', 'caudal', 'personas', 'agua-sube', 'via-cortada', 'estacion-inundada', 'subestacion-inundada', 'aislada']) {
+    expect(base.log.filter(e => e.type === type).length, type).toBeGreaterThanOrEqual(3)
+  }
+  for (let k = 0; k < 8; k++) expect(run(shuffled(source, `gemelos-${k}`))).toEqual(base)
 })
 
 const EXPECTED: Record<string, string[]> = {

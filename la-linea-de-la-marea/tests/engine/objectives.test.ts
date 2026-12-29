@@ -65,6 +65,40 @@ describe('objetivos', () => {
     expect(p.state.outcome).toMatchObject({ win: true, early: true })
   })
 
+  it('evacuar una estación en la que nunca hubo nadie no se da por cumplido', () => {
+    const p = new Play(scenario({ stations: [st('A'), refuge('R', 99)], tracks: [tk('ar', 'A', 'R')], trains: [tn('T', 'A', { onboard: [{ n: 5 }] })] }))
+    p.turn('T R')
+    expect(p.state.phase).toBe('terminada')
+    expect(status(p, { type: 'evacuar-origen', station: 'A' } as SecondaryDef)).toBe('perdido')
+  })
+
+  it('una entrega solo cuenta para la cesión si llega de una vez y con ella en marcha', () => {
+    const run = (n: number, cede: boolean) => {
+      const p = new Play(scenario({
+        sectors: [{ id: 'x', name: 'x', powered: true }, { id: 'y', name: 'y', powered: false }], feeders: [{ id: 'f', name: 'f', from: 'x', to: 'y', duration: 2 }],
+        stations: [st('A'), refuge('R', 99)], tracks: [tk('ar', 'A', 'R')], trains: [tn('T', 'A', { onboard: [{ n }] }), tn('U', 'A', { onboard: [{ n: 7 }] })],
+      }))
+      if (cede) p.turn({ type: 'cesion', feeder: 'f' })
+      p.turn('T R')
+      p.turn('U R')
+      return status(p, { type: 'entrega-en-cesion', n: 20 } as SecondaryDef)
+    }
+    expect([run(20, true), run(19, true), run(20, false)]).toEqual(['cumplido', 'perdido', 'perdido'])
+  })
+
+  it('las señales: una por ganar, dos con el 90 % o los secundarios, tres con el 95 % y los secundarios', () => {
+    const signals = (safe: number, extra: number) => {
+      const p = new Play(scenario({
+        turns: 1, objective: 10, secondary: [{ id: 's', type: 'grupo-en-refugio', refuge: 'R', n: extra, text: '' }],
+        stations: [st('A', { waiting: [{ n: 50 - safe }] }), refuge('R', 99)], tracks: [tk('ar', 'A', 'R')], trains: [tn('T', 'A', { cls: 'metropolitano', onboard: [{ n: safe - 1 }, { n: 1, kind: 'prioritario' }] })],
+      }))
+      p.turn('T R')
+      return score(p.b, p.state).signals
+    }
+    const done = 1, missed = 2
+    expect([signals(9, done), signals(10, missed), signals(44, missed), signals(45, missed), signals(10, done), signals(47, done), signals(48, done), signals(48, missed)]).toEqual([0, 1, 1, 2, 2, 2, 3, 2])
+  })
+
   it('cerrar el servicio antes de tiempo exige el objetivo y puntúa los turnos que sobran', () => {
     const p = new Play(scenario({
       turns: 8, objective: 60, stations: [st('A', { waiting: [{ n: 70 }] }), refuge('R', 99)], tracks: [tk('ar', 'A', 'R')], trains: [tn('T', 'A')],

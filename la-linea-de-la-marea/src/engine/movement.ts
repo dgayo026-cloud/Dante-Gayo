@@ -15,6 +15,11 @@ const slot = (b: Board, track: Id, from: Id): string => {
   return t.double ? `${track}>${from}` : track
 }
 
+/** Tren en una estación con un tramo por delante. */
+type Waiting = TrainState & { place: { kind: 'station'; station: Id }; route: [Leg, ...Leg[]] }
+/** Hueco de vía que pide. */
+const slotOf = (b: Board, t: Waiting): string => slot(b, t.route[0].track, t.place.station)
+
 export function comparePriority(b: Board, p: TrainState, q: TrainState): number {
   const dp = must(b.train, p.id).priority - must(b.train, q.id).priority
   if (dp) return dp
@@ -23,9 +28,10 @@ export function comparePriority(b: Board, p: TrainState, q: TrainState): number 
   return p.id < q.id ? -1 : 1
 }
 
-export function moveTrains(b: Board, s: GameState, turn: number, emit: Emit): TrainMove[] {
+/** Reparto de vías y andenes de un turno: qué trenes salen y por qué esperan los demás. No modifica nada.
+ *  Con `eager`, ese tren pide salir aunque su tramo esté cortado: así se sabe si, aparte de eso, tendría paso. */
+export function departures(b: Board, s: GameState, eager?: Id): { leaving: ReadonlySet<Id>; held: ReadonlyMap<Id, { reason: HoldReason; by?: Id }> } {
   const all = b.trains.map(d => s.trains[d.id]!)
-  const moves: TrainMove[] = []
   const occupant = new Map<string, Id>()
   const taken = new Map<Id, number>() // andenes ocupados o reservados al final del turno
   const reserve = (station: Id, n: number) => taken.set(station, (taken.get(station) ?? 0) + n)
@@ -35,45 +41,84 @@ export function moveTrains(b: Board, s: GameState, turn: number, emit: Emit): Tr
   }
 
   // Los que quieren salir y nada se lo impide salvo, quizá, otro tren.
-  const ready: TrainState[] = []
+  const ready: Waiting[] = []
   const held = new Map<Id, { reason: HoldReason; by?: Id }>()
   for (const t of all) {
     if (t.place.kind !== 'station') continue
     const leg = t.route[0]
     if (!leg) { reserve(t.place.station, 1); continue }
-    const block = trackBlock(b, s, leg.track)
+    const block = t.id === eager ? null : trackBlock(b, s, leg.track)
     if (block) { held.set(t.id, { reason: block }); reserve(t.place.station, 1) }
-    else ready.push(t)
+    else ready.push(t as Waiting)
   }
   ready.sort((p, q) => comparePriority(b, p, q))
 
-  // Se parte de que salen todos y se va dejando en tierra a quien no cabe, hasta que el reparto cuadra.
-  let leaving: TrainState[] = []
-  for (;;) {
-    leaving = []
-    const claimed = new Map(occupant)
-    const next = new Map<Id, { reason: HoldReason; by?: Id }>()
-    for (const t of ready) {
-      if (held.has(t.id)) continue
-      const key = slot(b, t.route[0]!.track, (t.place as { station: Id }).station)
-      const by = claimed.get(key)
-      if (by) next.set(t.id, { reason: 'via-ocupada', by })
-      else { claimed.set(key, t.id); leaving.push(t) }
-    }
-    const load = new Map(taken)
-    for (const t of ready) {
-      const at = leaving.includes(t) ? t.route[0]!.to : (t.place as { station: Id }).station
-      load.set(at, (load.get(at) ?? 0) + 1)
-    }
-    // El último en prioridad cede el sitio en la primera estación desbordada.
-    const full = [...leaving].reverse().find(t => (load.get(t.route[0]!.to) ?? 0) > must(b.station, t.route[0]!.to).berths)
-    if (!full) { for (const [id, h] of next) held.set(id, h); break }
-    const station = full.route[0]!.to
-    const by = all.find(o => o !== full && ((o.place.kind === 'station' && o.place.station === station && !leaving.includes(o))
-      || (o.place.kind === 'track' && o.place.to === station)))?.id ?? leaving.find(o => o !== full && o.route[0]!.to === station)?.id
-    held.set(full.id, { reason: 'anden-lleno', by })
+  const goal = (t: Waiting): Id => t.route[0].to
+  /** Tren que tiene la vía que pide `t`: uno que ya va por ella o uno de los que salen. */
+  const rival = (t: Waiting, gone: readonly Waiting[]): Id | undefined =>
+    occupant.get(slotOf(b, t)) ?? gone.find(o => slotOf(b, o) === slotOf(b, t))?.id
+  /** Los cruces que le quedan al puente los gastan otros que salen a la vez, uno por sentido. */
+  const worn = (t: Waiting, gone: readonly Waiting[]): boolean => {
+    const { track } = t.route[0], left = s.tracks[track]!.crossings
+    return left !== null && gone.filter(o => o.route[0].track === track).length >= left
+  }
+  const fits = (t: Waiting, gone: readonly Waiting[]): boolean => {
+    let n = taken.get(goal(t)) ?? 0
+    for (const o of ready) if ((gone.includes(o) ? goal(o) : o.place.station) === goal(t)) n++
+    return n <= must(b.station, goal(t)).berths
   }
 
+  // Se parte de que salen todos y se va dejando en tierra a quien no cabe, hasta que el reparto cuadra.
+  let leaving: Waiting[] = []
+  const grounded = new Set<Id>()
+  for (;;) {
+    leaving = []
+    for (const t of ready) if (!grounded.has(t.id) && !rival(t, leaving) && !worn(t, leaving)) leaving.push(t)
+    // El último en prioridad cede el sitio en la primera estación desbordada.
+    const full = [...leaving].reverse().find(t => !fits(t, leaving))
+    if (!full) break
+    grounded.add(full.id)
+  }
+
+  // Dejar en tierra a uno puede haber soltado la vía o el andén que otro necesitaba, y dos trenes que solo caben si se
+  // cambian el sitio se quedarían así para siempre. Por eso se repasa a los que quedan: sale quien ya quepa, junto con
+  // los que tengan que salir a la vez para hacerle hueco.
+  const together = (add: Waiting[]): Waiting[] | null => {
+    const gone = [...leaving, ...add], full = add.find(t => !fits(t, gone))
+    if (!full) return add
+    for (const o of ready) {
+      if (o.place.station !== goal(full) || gone.includes(o) || rival(o, gone) || worn(o, gone)) continue
+      const all = together([...add, o])
+      if (all) return all
+    }
+    return null
+  }
+  for (let again = true; again;) {
+    again = false
+    for (const t of ready) {
+      if (leaving.includes(t) || rival(t, leaving) || worn(t, leaving)) continue
+      const add = together([t])
+      if (add) { leaving.push(...add); again = true }
+    }
+  }
+
+  const out = new Set(leaving.map(t => t.id))
+  for (const t of ready) {
+    if (out.has(t.id)) continue
+    const by = rival(t, leaving)
+    if (by) held.set(t.id, { reason: 'via-ocupada', by })
+    else if (worn(t, leaving)) held.set(t.id, { reason: 'aguante' })
+    else {
+      const there = all.find(o => (o.place.kind === 'track' ? o.place.to === goal(t) : o.place.station === goal(t) && !out.has(o.id)))
+      held.set(t.id, { reason: 'anden-lleno', by: (there ?? leaving.find(o => goal(o) === goal(t)))?.id })
+    }
+  }
+  return { leaving: out, held }
+}
+
+export function moveTrains(b: Board, s: GameState, turn: number, emit: Emit): TrainMove[] {
+  const { leaving, held } = departures(b, s)
+  const moves: TrainMove[] = []
   const advance = (t: TrainState) => {
     if (t.place.kind !== 'track') return
     const { track, from, to, total } = t.place
@@ -86,7 +131,8 @@ export function moveTrains(b: Board, s: GameState, turn: number, emit: Emit): Tr
     }
   }
 
-  for (const t of all) {
+  for (const { id } of b.trains) {
+    const t = s.trains[id]!
     if (t.place.kind === 'track') {
       const stall = trackStall(b, s, t.place.track)
       if (stall) {
@@ -97,7 +143,7 @@ export function moveTrains(b: Board, s: GameState, turn: number, emit: Emit): Tr
       if (t.hold) { t.hold = null; emit({ type: 'reanuda', sev: 'bueno', train: t.id, track: t.place.track }) }
       t.place.progress += 1
       advance(t)
-    } else if (leaving.includes(t)) {
+    } else if (leaving.has(id)) {
       const leg = t.route.shift() as Leg
       const def = must(b.track, leg.track), from = t.place.station
       t.hold = null
@@ -112,7 +158,7 @@ export function moveTrains(b: Board, s: GameState, turn: number, emit: Emit): Tr
       emit({ type: 'salida', sev: 'info', train: t.id, station: from, to: leg.to, track: leg.track })
       advance(t)
     } else if (t.route.length) {
-      const why = held.get(t.id)!
+      const why = held.get(id)!
       const track = t.route[0]!.track
       t.hold = { reason: why.reason, track, ...(why.by ? { by: why.by } : {}) }
       t.since ??= turn

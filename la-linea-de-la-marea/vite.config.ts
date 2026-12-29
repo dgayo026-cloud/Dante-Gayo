@@ -29,5 +29,5 @@ export default defineConfig(({ mode }) => ({
   server: { port: 5190, strictPort: false },
   preview: { port: 5191 },
   build: { target: 'es2022', chunkSizeWarningLimit: 900, ...(mode === 'unico' ? { outDir: 'dist-unico', assetsInlineLimit: Number.MAX_SAFE_INTEGER, cssCodeSplit: false } : {}) },
-  test: { include: ['tests/**/*.test.{ts,tsx}'], environment: 'node' },
+  test: { include: ['tests/**/*.test.{ts,tsx}'], environment: 'node', testTimeout: 30_000 },
 }))

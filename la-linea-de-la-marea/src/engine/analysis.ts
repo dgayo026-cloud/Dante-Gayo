@@ -1,6 +1,6 @@
 // Lectura de una partida terminada: el primer suceso que pesó y una alternativa comprobada con el motor.
 import type { Board } from './board.ts'
-import { rescued } from './orders.ts'
+import { isField, rescued } from './orders.ts'
 import { initialState } from './state.ts'
 import { resolveTurn } from './turn.ts'
 import type { GameEvent, GameState, Order } from './types.ts'
@@ -21,7 +21,9 @@ export function replayLenient(b: Board, turns: readonly (readonly Order[])[]): {
     let r = resolveTurn(b, s, queue)
     while (!r.ok) {
       const bad = new Set(r.issues.map(x => x.index))
-      const next = bad.has(-1) ? queue.slice(0, -1) : queue.filter((_, k) => !bad.has(k))
+      // Si sobran intervenciones se quita la última; las rutas no gastan y se quedan.
+      const spare = bad.has(-1) ? queue.map(isField).lastIndexOf(true) : -1
+      const next = queue.filter((_, k) => k !== spare && !bad.has(k))
       dropped += queue.length - next.length
       queue = next
       r = resolveTurn(b, s, queue)

@@ -86,6 +86,13 @@ describe('esperas conocidas', () => {
     }
   })
 
+  it('cuenta con su sitio en la cola: a igual prioridad pasa antes que quien se ponga a esperar después', () => {
+    const p = new Play(pair({ trains: [tn('S', 'C'), tn('T', 'A'), tn('U', 'B', { priority: 0 })], tracks: [tk('ab', 'A', 'B', { time: 3 }), tk('ca', 'C', 'A')] }, 4))
+    const { options, real } = plan(p, 'T', 'B', [route(p.b, p.state, 'U', ['A']), route(p.b, p.state, 'S', ['A', 'B'])])
+    expect(options[0]).toMatchObject({ arrive: 6, legs: [{ enter: 4, wait: 3 }] })
+    expect(real(options[0]!)).toBe(6)
+  })
+
   // Fallo corregido: se reservaba la vía entera y se anunciaba una espera que el motor no hace.
   it('no espera por un tren que entraría después de él', () => {
     const p = new Play(pair({ trains: [tn('T', 'A'), tn('U', 'C')] }))
@@ -234,6 +241,21 @@ describe('sin ruta, con su motivo', () => {
       turns: 3, stations: ['A', 'B', 'C', 'D'].map(id => st(id)), tracks: [tk('ab', 'A', 'B', { time: 6 }), tk('bc', 'B', 'C', { time: 6 }), tk('cd', 'C', 'D', { time: 6 })], trains: [tn('T', 'A')],
     }))
     expect(plan(p, 'T', 'D').options[0]!.arrive).toBe(18)
+  })
+
+  it('un tren que seguirá en marcha al acabar el plazo no cierra la vía para siempre ni se da por parado', () => {
+    const p = new Play(only({ turns: 4, zones: [zone('z', 3)], tracks: [tk('ab', 'A', 'B', { time: 6 }), tk('bz', 'B', 'Z', { zone: 'z', cota: 3 })] }))
+    p.turn('U A')
+    expect(plan(p, 'T', 'B').options[0]).toMatchObject({ legs: [{ track: 'ab', enter: 5 }], arrive: 10 })
+    expect(why(p, 'T', 'Z'), 'lo que falla es lo de más allá').toEqual({ reason: 'agua', track: 'bz' })
+  })
+
+  it('con la vía sin corriente hasta una fecha y el andén ocupado, ofrece la ruta con aviso en vez de negarla', () => {
+    const p = new Play(only({
+      stations: [st('A'), st('B', { berths: 1 })], sectors: [{ id: 'x', name: 'x', powered: false }], tracks: [tk('ab', 'A', 'B', { sector: 'x' })],
+      events: [{ id: 'v', type: 'restablece', sector: 'x', turn: 2, notice: 4 }],
+    }))
+    expect(plan(p, 'T', 'B').options).toMatchObject([{ safe: false, arrive: 3, legs: [{ risk: null }] }])
   })
 })
 

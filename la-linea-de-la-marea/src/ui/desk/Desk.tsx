@@ -199,9 +199,9 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
         </div>
         <div className="cola">
           <div className="cola-cabeza">
-            <span className="fichas-campo" title="Intervenciones de campo por turno: compuertas, bombas y cesiones. Mover trenes no gasta.">
+            {sc.interventions === 0 ? <span className="fichas-campo">Órdenes de este turno</span> : <span className="fichas-campo" title="Intervenciones de campo por turno: compuertas, bombas y cesiones. Mover trenes no gasta.">
               Intervenciones {Array.from({ length: sc.interventions }, (_, i) => <i key={i} className={cx(i < used && 'gastada')} />)}<span className="vh">{used} de {sc.interventions} usadas</span>
-            </span>
+            </span>}
           </div>
           <ul>
             {session.queue.map(o => (

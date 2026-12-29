@@ -58,7 +58,7 @@ export default [
       await page.goto(url)
       assert.equal(await page.getByRole('button', { name: /Continuar/ }).count(), 0)
       await page.getByRole('button', { name: /^Campaña/ }).click()
-      await page.locator('.recorrido').getByRole('button', { name: /Salinas/ }).click()
+      await page.locator('.recorrido').getByRole('button', { name: /^Salinas/ }).click()
       await page.locator('.datos', { hasText: '126 a salvo' }).waitFor()
     },
   },

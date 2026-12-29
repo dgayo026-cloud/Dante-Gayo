@@ -36,12 +36,15 @@ describe('agua', () => {
   })
 
   it('una zona no reparte más agua de la que tenía, aunque tenga muchas salidas', () => {
-    const p = new Play(basin({
+    const source = basin({
       zones: [zone('alta', 2), ...['a', 'b', 'c', 'd'].map(id => zone(id))], links: ['a', 'b', 'c', 'd'].map(id => link(`k${id}`, 'alta', id)),
-    }))
-    p.pass()
-    expect(p.state.levels).toMatchObject({ alta: 0, a: 1, b: 1, c: 0, d: 0 })
-    expect(sum(p)).toBe(2)
+    })
+    for (const s of [source, ...['1', '2', '3', '4'].map(seed => shuffled(source, seed))]) {
+      const p = new Play(s)
+      p.pass()
+      expect(p.state.levels, 'si no llega para todos, por ID del paso').toMatchObject({ alta: 0, a: 1, b: 1, c: 0, d: 0 })
+      expect(sum(p)).toBe(2)
+    }
   })
 
   it('respeta el umbral, el caudal del paso y el punto medio', () => {

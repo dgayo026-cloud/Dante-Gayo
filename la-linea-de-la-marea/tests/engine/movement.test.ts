@@ -277,4 +277,19 @@ describe('puentes y obstáculos', () => {
     p.pass()
     expect(p.where('T2')).toBe('ab>A@1/3')
   })
+
+  it('dos obstáculos que se solapan no se suman ni se acortan', () => {
+    const p = new Play({
+      ...line({}, [tn('T', 'A')]),
+      events: [{ id: 'largo', type: 'obstaculo', track: 'ab', turns: 4, turn: 1, notice: 0 }, { id: 'corto', type: 'obstaculo', track: 'ab', turns: 1, turn: 2, notice: 0 }],
+    })
+    p.pass(2)
+    expect(p.state.tracks.ab!.blocked).toBe(3)
+    p.turn('T B')
+    p.pass(2)
+    expect(p.events('obstaculo-fin')).toHaveLength(1)
+    expect(p.where('T')).toBe('A')
+    p.pass()
+    expect(p.where('T')).toBe('B')
+  })
 })
