@@ -430,7 +430,7 @@ export interface Job {
   result: Record<string, unknown> | null; error: (ApiErrorBody & { trace?: string }) | null
   created_at: Iso; started_at: Iso | null; finished_at: Iso | null
 }
-export interface Health { ok: boolean; version: string; schema: number; workers: { lane: string; alive: boolean; busy: boolean }[]; data_dir: string; free_gb: number }
+export interface Health { ok: boolean; version: string; code: number; schema: number; /** «cd» a la carpeta del programa, listo para pegar en un terminal. */ program_cd: string; workers: { lane: string; alive: boolean; busy: boolean }[]; data_dir: string; free_gb: number }
 export interface Storage { originals_bytes: number; derived_bytes: number; exports_bytes: number; db_bytes: number; free_bytes: number
   matches: { match_id: Id; title: string; originals_bytes: number; derived_bytes: number; exports_bytes: number }[] }
 /** `fixed`: viene de la configuración del equipo y no se quita desde Ajustes. `exists`: la carpeta está ahora mismo (un disco externo puede faltar). */

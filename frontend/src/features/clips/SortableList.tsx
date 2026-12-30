@@ -35,7 +35,7 @@ export function SortableList<X extends { id: string }>({ items, label, nameOf, o
       <ol ref={list} className="so" aria-label={label}>
         {items.map((x, i) => (
           <li key={x.id} className={cx('so-row', drag?.from === i && 'moving', drag && drag.to !== drag.from && drag.to === i && (drag.to > drag.from ? 'after' : 'before'))}>
-            <button type="button" className="so-grip" aria-label={t('informes.mover', { nombre: nameOf(x), n: i + 1, total: items.length })} title={t('informes.mover_ayuda')}
+            <button type="button" tabIndex={0 /* Safari: que el clic lo enfoque */} className="so-grip" aria-label={t('informes.mover', { nombre: nameOf(x), n: i + 1, total: items.length })} title={t('informes.mover_ayuda')}
               onPointerDown={(e) => start(e, i)} onPointerMove={over} onPointerUp={drop} onPointerCancel={() => setDrag(null)} onKeyDown={(e) => onKeyDown(e, i)}><GripVertical size={16} aria-hidden /></button>
             <span className="num so-n">{i + 1}</span>
             {children(x, i)}

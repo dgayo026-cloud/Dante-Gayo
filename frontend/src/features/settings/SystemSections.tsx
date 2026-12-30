@@ -48,6 +48,8 @@ export function ModelsSection() {
   )
 }
 
+/** Un nombre de archivo, listo para pegar en el terminal: «copia (1).zip» sin comillas no llega al programa. */
+const shellWord = (name: string) => (/^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`)
 const Command = ({ children }: { children: string }) => (
   <span className="row wrap aj-command"><code>{children}</code>
     <Button size="sm" onClick={() => void navigator.clipboard.writeText(children).then(() => toast(t('biblioteca.copiado')), () => toast(t('biblioteca.copiar_no'), { tone: 'warn' }))}>{t('comun.copiar')}</Button></span>
@@ -81,6 +83,7 @@ export function StorageSection() {
 
 export function BackupsSection() {
   const q = useQuery({ queryKey: ['backups'], queryFn: api.backups })
+  const health = useQuery({ queryKey: ['health'], queryFn: api.health })
   const storage = useQuery({ queryKey: ['storage'], queryFn: api.storage })
   const [video, setVideo] = useState(false)
   // La copia se hace en segundo plano: se puede salir de aquí y, al volver, sigue contando por dónde va.
@@ -91,6 +94,7 @@ export function BackupsSection() {
     if (running) making.current = job.id
     else if (making.current && jobs.find((j) => j.id === making.current)?.status === 'done') { making.current = null; refresh(['backups'], ['storage']); toast(t('biblioteca.copia_hecha')) }
   })
+  const restore = `${health.data?.program_cd ?? 'cd ~/Dante-Gayo'}/backend && uv run entrelineas restaurar`, last = q.data?.[0]?.name
   const extra = storage.data ? storage.data.originals_bytes + storage.data.derived_bytes + storage.data.exports_bytes : null
   return (
     <div className="col">
@@ -112,7 +116,8 @@ export function BackupsSection() {
         </table></div>
       )}
       <h3>{t('biblioteca.restaurar_titulo')}</h3>
-      <ol className="aj-steps"><li>{t('biblioteca.restaurar_1')}</li><li>{t('biblioteca.restaurar_2')} <Command>uv run entrelineas restaurar copia.zip</Command></li><li>{t('biblioteca.restaurar_3')} <Command>uv run entrelineas restaurar copia.zip --forzar</Command></li></ol>
+      <ol className="aj-steps"><li>{t('biblioteca.restaurar_1')}</li><li>{t(last ? 'biblioteca.restaurar_2' : 'biblioteca.restaurar_2_otro')} <Command>{`${restore} ${last ? shellWord(last) : ''}`}</Command></li>
+        <li>{t('biblioteca.restaurar_3')} <Command>{`${restore} --forzar ${last ? shellWord(last) : ''}`}</Command></li></ol>
     </div>
   )
 }

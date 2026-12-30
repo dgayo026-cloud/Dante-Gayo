@@ -158,10 +158,12 @@ export function belongsToFocus(target: EventTarget | null, combo: string): boole
 
 const NAMES: Record<string, TextKey> = { Space: 'editor.tecla_espacio', Escape: 'editor.tecla_escape', Enter: 'editor.tecla_intro', Delete: 'editor.tecla_supr', Tab: 'editor.tecla_tab' }
 const ARROWS: Record<string, string> = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Shift: '⇧' }
+const MAC: Record<string, string> = { Ctrl: '⌘', Delete: '⌫' }
 /** Tecla para leer en pantalla: "⇧ 1", "Espacio", "R". */
 export function keyLabel(combo: string | undefined): string {
   if (!combo) return ''
   // "Ctrl++" y "+" llevan el propio símbolo de unión.
   const parts = combo === '+' ? ['+'] : combo.endsWith('++') ? [...combo.slice(0, -2).split('+'), '+'] : combo.split('+')
-  return parts.map((p) => (NAMES[p] ? t(NAMES[p]) : ARROWS[p] ?? (p.length === 1 ? p.toUpperCase() : p))).join(' ')
+  const mac = navigator.platform.startsWith('Mac')
+  return parts.map((p) => mac && MAC[p] ? MAC[p] : (NAMES[p] ? t(NAMES[p]) : ARROWS[p] ?? (p.length === 1 ? p.toUpperCase() : p))).join(' ')
 }

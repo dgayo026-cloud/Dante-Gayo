@@ -30,8 +30,10 @@ function Library({ projectId }: { projectId: string }) {
   const nav = useNavigate()
   const filter = useLibraryFilters()
   const query = { project_id: projectId, ...filter.filters }
-  const all = useQuery({ queryKey: keys.matches({ project_id: projectId }), queryFn: () => api.matches({ project_id: projectId }) })
+  const all = useQuery({ queryKey: keys.matches({ project_id: projectId }), queryFn: () => api.matches({ project_id: projectId }),
+    refetchInterval: (q) => (q.state.data?.length ? false : 5_000) })       // la demostración se crea desde el terminal: que aparezca sola
   const found = useQuery({ queryKey: keys.matches(query), queryFn: () => api.matches(query), placeholderData: (old) => old })
+  const health = useQuery({ queryKey: ['health'], queryFn: api.health })
   const jobs = useJobs({ limit: 200 })
   const uploads = useUploads()
   const [order, setOrder] = useState<Order>('recent')
@@ -58,7 +60,7 @@ function Library({ projectId }: { projectId: string }) {
           {!all.data.length && (
             <Empty title={t('biblioteca.vacio_titulo')} action={<Button variant="primary" icon={<UploadIcon size={16} />} onClick={() => openImport()}>{t('biblioteca.importar_boton')}</Button>}>
               <p>{t('biblioteca.vacio_texto')}</p>
-              <p className="small">{t('biblioteca.demo_crear')} <code>uv run entrelineas demo</code></p>
+              <p className="small">{t('biblioteca.demo_crear')} <code>{`${health.data?.program_cd ?? 'cd ~/Dante-Gayo'} && make demo`}</code></p>
             </Empty>
           )}
           {all.data.length > 0 && (

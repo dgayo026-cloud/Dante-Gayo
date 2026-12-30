@@ -187,7 +187,7 @@ def run_job(ctx: JobContext) -> dict[str, Any]:
     path = create(include_video=ctx.payload["include_video"], settings=ctx.settings, on_progress=ctx.progress)
     try:
         made = describe(path)
-        ctx.check(force=True)
+        ctx.check_canceled()
     except Canceled:
         path.unlink(missing_ok=True)
         raise
@@ -284,7 +284,7 @@ def _check_names(archive: zipfile.ZipFile, manifest: dict[str, Any], db_name: st
         raise _broken("El contenido de la copia no coincide con su manifiesto.")
     for info in archive.infolist():
         parts = PurePosixPath(info.filename).parts
-        unsafe = info.filename.startswith("/") or "\\" in info.filename or ":" in info.filename or ".." in parts or stat.S_ISLNK(info.external_attr >> 16)
+        unsafe = info.filename.startswith("/") or "\\" in info.filename or (os.name == "nt" and ":" in info.filename) or ".." in parts or stat.S_ISLNK(info.external_attr >> 16)
         if unsafe or (info.filename not in (db_name, MANIFEST) and (len(parts) < 2 or parts[0] not in ROOTS)):
             raise _broken("La copia contiene una ruta no permitida y no se ha restaurado nada.")
 
@@ -329,10 +329,10 @@ def _in_use(settings: Settings) -> tuple[bool, bool]:
             if not db.schema_version(conn):
                 return files, False
             rows = any(db.one(conn, f"SELECT 1 AS x FROM {t} LIMIT 1") for t in ("matches", "players", "teams"))
-            busy = db.one(conn, "SELECT 1 AS x FROM jobs WHERE status='running' AND heartbeat_at > ?", (time.time() - STALE_AFTER_S,))
+            beating = db.rows(conn, "SELECT worker_id FROM jobs WHERE status='running' AND heartbeat_at > ?", (time.time() - STALE_AFTER_S,))
     except sqlite3.DatabaseError:
         return True, False  # una base estropeada es justo cuando hace falta restaurar, pero se aparta igual
-    return files or rows, busy is not None
+    return files or rows, any(not core.gone(r["worker_id"]) for r in beating)
 
 
 def restore(archivo: Path, force: bool = False, *, settings: Settings | None = None) -> Restored:

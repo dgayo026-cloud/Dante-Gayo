@@ -51,6 +51,12 @@ describe('lectura del teclado', () => {
     expect(keyLabel('Shift+ArrowLeft')).toBe('⇧ ←')
     expect(keyLabel('+')).toBe('+')
   })
+  it('en un Mac se enseñan sus teclas: no tiene Supr, y deshacer es con Comando', () => {
+    expect(['Ctrl+Shift+Z', 'Delete'].map(keyLabel)).toEqual(['Ctrl ⇧ Z', 'Supr'])
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    expect(['Ctrl+Shift+Z', 'Ctrl++', 'Delete', 'Space'].map(keyLabel)).toEqual(['⌘ ⇧ Z', '⌘ +', '⌫', 'Espacio'])
+    platform.mockRestore()
+  })
 })
 
 describe('dónde actúan', () => {

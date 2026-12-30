@@ -6,12 +6,13 @@ import argparse
 import importlib
 import logging
 import os
+import shlex
 import sqlite3
 import sys
 import tempfile
 from pathlib import Path
 
-from .errors import AppError, from_system
+from .errors import AppError, command, from_system
 from .jobs.core import LANES
 
 
@@ -24,16 +25,24 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     except (sqlite3.DatabaseError, OSError) as exc:
-        message = from_system(exc).message if from_system(exc) else DAMAGED if type(exc) is sqlite3.DatabaseError else None
+        message = from_system(exc).message if from_system(exc) else damaged() if type(exc) is sqlite3.DatabaseError else None
         if message is None:
             raise
         print(message, file=sys.stderr)
         return 1
 
 
-DAMAGED = """La base de datos está dañada o no es de Entre Líneas, así que no se ha abierto ni cambiado nada.
-Para volver a una copia: uv run entrelineas restaurar <nombre de la copia>.zip --forzar
-Lo que hay ahora se aparta en otra carpeta, no se borra. Las copias están en la carpeta «copias» de los datos."""
+def damaged() -> str:
+    from . import backup
+    from .config import get_settings
+    copies = get_settings().backups_dir
+    text = "La base de datos está dañada o no es de Entre Líneas, así que no se ha abierto ni cambiado nada.\n"
+    if found := backup.listing(get_settings()):
+        text += "Para volver a la última copia, pega: " + command(f"restaurar --forzar {shlex.quote(found[0]['name'])}") + f"\nLas copias están en {copies}."
+    else:
+        text += f"No hay ninguna copia en {copies}. Si guardaste una en otro sitio, escribe esto, deja un espacio y arrastra el archivo .zip a esta ventana: "
+        text += command("restaurar --forzar")
+    return text + "\nLo que hay ahora se aparta en otra carpeta, no se borra."
 
 
 def _run(argv: list[str] | None) -> int:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import json
 import os
 import signal
 import socket
@@ -12,8 +13,10 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import ClassVar
 
 import pytest
+from media_ayudas import until
 
 from entrelineas import cli, db, server
 from entrelineas.config import Settings
@@ -93,6 +96,82 @@ def test_abre_el_navegador_cuando_ya_responde(tmp_path):
     assert f"Entra con el navegador en  {url}" in out and "Traceback" not in out
 
 
+def test_puerto_de_otro_programa_o_version_anterior_abierta(tmp_path, monkeypatch):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("x")
+    data, seen, served = tmp_path / "datos", [], []
+    monkeypatch.setattr(server, "get_settings", lambda: Settings(data_dir=data, frontend_dist=dist))
+    monkeypatch.setattr(server.webbrowser, "open", seen.append)
+    monkeypatch.setattr(server.Server, "run", lambda self: served.append(self.config.port))
+
+    class Other(BaseHTTPRequestHandler):
+        body: ClassVar[bytes] = b"<h1>otra cosa</h1>"
+
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(self.body)
+
+        def log_message(self, *a):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Other) as busy:
+        threading.Thread(target=busy.serve_forever, daemon=True).start()
+        port = busy.server_address[1]
+        assert server.serve(port=port, browser=True, with_worker=False) == 0
+        assert len(served) == 1 and port < served[0] <= port + 9, "se abre en uno de los siguientes sin que nadie tenga que elegirlo"
+        with pytest.raises(AppError, match="uv run entrelineas serve --navegador --port"):
+            server.serve(port=port, with_worker=False)
+
+        def say(**kw):
+            Other.body = json.dumps({"workers": [], "data_dir": str(data), **kw}).encode()
+
+        say(code=server.LOADED)
+        assert server.serve(port=port, browser=True) == 0 and seen == [f"http://127.0.0.1:{port}"]
+        for old in ({}, {"code": server.LOADED - 60}):
+            say(**old)
+            with pytest.raises(AppError, match="sigue abierta la versión anterior"):
+                server.serve(port=port, browser=True)
+        assert len(seen) == 1 and len(served) == 1
+        busy.shutdown()
+
+
+@pytest.mark.lento
+def test_en_pausa_con_ctrl_z_no_se_abre_otra_encima(tmp_path, monkeypatch):
+    """La que está en pausa tiene el puerto y no contesta: abrir otra en el siguiente pondría dos juegos de procesos sobre los mismos datos."""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("x")
+    settings = Settings(data_dir=tmp_path / "datos", frontend_dist=dist)
+    settings.ensure_dirs()
+    with db.connect(settings.db_path) as conn:
+        db.migrate(conn)
+    monkeypatch.setattr(server, "get_settings", lambda: settings)
+    served = []
+    monkeypatch.setattr(server.Server, "run", lambda self: served.append(self.config.port))
+    worker = subprocess.Popen([sys.executable, "-m", "entrelineas.cli", "worker", "--lane", "media"], env={**os.environ, "ENTRELINEAS_DATOS": str(settings.data_dir)}, stderr=subprocess.DEVNULL)
+    try:
+        with socket.socket() as mute:
+            mute.bind(("127.0.0.1", 0))
+            mute.listen()
+            port = mute.getsockname()[1]
+            until(core.alive_file(settings, "media").is_file)
+            worker.send_signal(signal.SIGSTOP)
+            old = time.time() - 3600
+            os.utime(core.alive_file(settings, "media"), (old, old))
+            with pytest.raises(AppError, match="no responde") as e:
+                server.serve(port=port, browser=True, with_worker=False)
+            assert "make abrir" in e.value.message and served == []
+            worker.kill()
+            worker.wait()
+            core.alive_file(settings, "media").write_text(f"media-{os.getpid()}")      # el PID ahora es de otro programa
+            assert server.serve(port=port, browser=True, with_worker=False) == 0 and len(served) == 1
+    finally:
+        worker.kill()
+        worker.wait()
+
+
 def test_sin_interfaz_compilada_lo_dice_y_no_abre_nada(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "get_settings", lambda: Settings(data_dir=tmp_path / "datos", frontend_dist=None))
     monkeypatch.setattr(server.webbrowser, "open", lambda url: pytest.fail("no hay nada que enseñar"))
@@ -161,7 +240,7 @@ def test_cerrar_con_ctrl_c_no_cuenta_errores(tmp_path):
                              stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         deadline = time.time() + 30
-        while (log.read_text().count("listo") < 2 or not server._is_us("127.0.0.1", port)) and time.time() < deadline:
+        while (log.read_text().count("listo") < 2 or not server._health("127.0.0.1", port)) and time.time() < deadline:
             time.sleep(0.2)
         open_tab = socket.create_connection(("127.0.0.1", port))       # una petición que nadie termina, como un vídeo en pausa
         open_tab.sendall(b"POST /api/matches/x/assets?filename=v.mp4 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 9\r\n\r\nx")

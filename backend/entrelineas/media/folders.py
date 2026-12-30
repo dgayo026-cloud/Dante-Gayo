@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -42,12 +44,29 @@ def save(settings: Settings, paths: list[str]) -> dict[str, Any]:
     return listing(settings)
 
 
+HOW_TO_COPY = " Para no escribir la ruta: en el Finder, selecciona el vídeo, pulsa Opción + Comando + C y pégala aquí." if sys.platform == "darwin" else ""
+# El Finder traduce estos nombres; en el disco están en inglés.
+MAC_NAMES = {"Descargas": "Downloads", "Películas": "Movies", "Vídeos": "Movies", "Escritorio": "Desktop", "Documentos": "Documents"}
+
+
+def _written(text: str) -> Path:
+    """La ruta que ha escrito la persona. En Mac, `~/Descargas` es la carpeta que ve en el Finder, aunque en el disco se llame `Downloads`."""
+    path = Path(clean(text)).expanduser()
+    home = Path.home()
+    if sys.platform == "darwin" and path != home and path.is_relative_to(home):
+        first, *rest = path.relative_to(home).parts
+        real = MAC_NAMES.get(unicodedata.normalize("NFC", first))
+        if real and not os.path.exists(home / first):
+            return home.joinpath(real, *rest)
+    return path
+
+
 def _folder(settings: Settings, text: str) -> Path:
     def bad(message: str) -> AppError:
         return AppError("carpeta_no_valida", message, {"path": text}, status=422)
 
     try:
-        path = Path(clean(text)).expanduser()
+        path = _written(text)
         real = path.resolve()
     except (RuntimeError, ValueError, OSError) as exc:
         raise bad("Esa ruta no es de ninguna carpeta de este equipo.") from exc
@@ -71,7 +90,7 @@ def allowed(settings: Settings, text: str) -> Path:
     """Ruta real, siguiendo enlaces simbólicos, y solo si acaba dentro de una carpeta de importación."""
     missing = AppError("ruta_no_encontrada", "No hay ningún archivo de vídeo en esa ruta. Revisa el nombre y la extensión.", status=404)
     try:
-        real = Path(clean(text)).expanduser().resolve()
+        real = _written(text).resolve()
     except (RuntimeError, ValueError, OSError) as exc:      # «~alguien» que no existe, un byte nulo, un nombre demasiado largo
         raise missing from exc
     if real.is_relative_to(settings.data_dir.resolve()):    # aunque cuelgue de una permitida: un vídeo enlazado de ahí se borraría con el partido del que es
@@ -79,6 +98,8 @@ def allowed(settings: Settings, text: str) -> Path:
                        {"suggested": None}, status=403)
     if not any(real.is_relative_to(d) for d in (*fixed(settings), *added(settings))):
         suggested = _suggested(settings, real)
+        if suggested is None and not os.path.isdir(real.parent):    # permitirla no serviría de nada: no está
+            raise AppError("ruta_no_encontrada", f"No encuentro la carpeta {real.parent}. Si está en un disco externo, conéctalo.{HOW_TO_COPY}", {"suggested": None}, status=404)
         where = f"en {suggested}, y esa carpeta no está" if suggested else "en una carpeta que no está"
         raise AppError("ruta_no_permitida", f"El vídeo está {where} entre las que puedo usar. Añádela en Ajustes y vuelve a intentarlo, o sube el archivo.",
                        {"suggested": suggested}, status=403)

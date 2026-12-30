@@ -12,14 +12,15 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from collections.abc import Callable
 
 import uvicorn
 
 from . import db
-from .config import get_settings
-from .errors import AppError
+from .config import LOADED, Settings, get_settings
+from .errors import OPEN_AGAIN, AppError, command
 from .jobs import core
 from .jobs.core import LANES
 
@@ -45,7 +46,7 @@ class Workers:
     """Supervisa un proceso por carril y lo relanza si cae."""
 
     def __init__(self) -> None:
-        self.stop_event = threading.Event()
+        self.stop_event = core.Flag()
         self.procs: dict[str, subprocess.Popen] = {}
         self.threads = [threading.Thread(target=self._watch, args=(lane,), daemon=True) for lane in LANES]
 
@@ -60,7 +61,7 @@ class Workers:
             code = proc.wait()
             if not self.stop_event.is_set():
                 log.warning("el proceso %s terminó con código %s; se relanza", lane, code)
-                self.stop_event.wait(1.5)
+                time.sleep(1.5)
 
     def stop(self) -> None:
         self.stop_event.set()
@@ -76,7 +77,7 @@ class Workers:
 class Server(uvicorn.Server):
     """Avisa cuando ya responde. Y avisa a los procesos en cuanto se pide cerrar: Ctrl+C les llega a la vez, y que acaben entonces no es que se hayan caído."""
 
-    def __init__(self, config: uvicorn.Config, stopping: threading.Event, on_ready: Callable[[], None]):
+    def __init__(self, config: uvicorn.Config, stopping: core.Flag, on_ready: Callable[[], None]):
         super().__init__(config)
         self.stopping, self.on_ready = stopping, on_ready
 
@@ -108,22 +109,47 @@ def check_port(host: str, port: int) -> None:
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.bind(address)
     except (OSError, OverflowError) as exc:
+        other = command(f"serve --navegador --port {port + 1 if 0 < port < 65535 else 8766}")
         if getattr(exc, "errno", None) != errno.EADDRINUSE:
-            raise AppError("direccion_no_valida", f"No se puede abrir la aplicación en {host}:{port}. Prueba con otro puerto: uv run entrelineas serve --port 8766") from exc
-        if _is_us(host, port):
+            raise AppError("direccion_no_valida", f"No se puede abrir la aplicación en {host}:{port}. Prueba con otro puerto: {other}") from exc
+        if _health(host, port):
             raise AppError("ya_abierta", f"Entre Líneas ya está abierta en http://{host}:{port}. Ábrela en el navegador.") from exc
-        raise AppError("puerto_ocupado", f"Otro programa está usando el puerto {port}. Abre Entre Líneas en otro: uv run entrelineas serve --port {port + 1}") from exc
+        raise AppError("puerto_ocupado", f"Otro programa está usando el puerto {port}. Abre Entre Líneas en otro: {other}") from exc
 
 
-def _is_us(host: str, port: int) -> bool:
+def _health(host: str, port: int) -> dict | None:
+    """Lo que dice de sí misma la aplicación que atiende ahí. None si no hay nadie o no es Entre Líneas."""
     link = http.client.HTTPConnection(host, port, timeout=2)
     try:
         link.request("GET", "/api/health")
-        return "workers" in json.loads(link.getresponse().read(100_000))
-    except (OSError, ValueError, TypeError, http.client.HTTPException):
-        return False
+        said = json.loads(link.getresponse().read(100_000))
+        return said if isinstance(said, dict) and "workers" in said else None
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
     finally:
         link.close()
+
+
+def _show_open(url: str, open_: dict) -> int:
+    if open_.get("code") != LOADED:
+        raise AppError("version_anterior", "Entre Líneas se ha actualizado, pero sigue abierta la versión anterior. Ciérrala con Ctrl C en su ventana del Terminal "
+                       f"(o cierra esa ventana) y pega aquí: {OPEN_AGAIN}")
+    print(f"Entre Líneas ya estaba abierta en {url}. La enseño en el navegador.", flush=True)
+    webbrowser.open(url)
+    return 0
+
+
+def _paused(settings: Settings) -> bool:
+    """¿Quedan procesos nuestros con esta carpeta de datos, aunque nadie conteste? Así deja la aplicación Ctrl Z. Un PID se reutiliza: se mira qué es."""
+    for lane in LANES:
+        try:
+            pid = core.alive_file(settings, lane).read_text(encoding="ascii").rpartition("-")[2]
+            said = subprocess.run(["ps", "-o", "command=", "-p", str(int(pid))], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            continue
+        if "entrelineas" in said and f"--lane {lane}" in said:
+            return True
+    return False
 
 
 def show(url: str) -> None:
@@ -131,20 +157,33 @@ def show(url: str) -> None:
     threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
 
 
+def _free(host: str, port: int) -> bool:
+    try:
+        check_port(host, port)
+    except AppError as exc:
+        if exc.code == "direccion_no_valida":
+            raise
+        return False
+    return True
+
+
 def serve(host: str | None = None, port: int | None = None, with_worker: bool = True, browser: bool = False) -> int:
     settings = get_settings()
     h, p = host or settings.host, port or settings.port
-    url = f"http://{h}:{p}"
     if browser and not (settings.frontend_dist and (settings.frontend_dist / "index.html").is_file()):
         raise AppError("sin_interfaz", "La aplicación está a medio instalar: falta la interfaz. Ejecuta antes «make instalar» y mira que acabe sin errores.")
-    try:
-        check_port(h, p)
-    except AppError as exc:
-        if not browser or exc.code != "ya_abierta":
-            raise
-        print(f"Entre Líneas ya estaba abierta en {url}. La enseño en el navegador.", flush=True)
-        webbrowser.open(url)
-        return 0
+    if browser:     # quien la abre así no tiene por qué saber de puertos: si el suyo lo usa otro programa, vale uno de los siguientes
+        ports = range(p, min(p + 10, 65536))
+        for port_ in ports:
+            open_ = _health(h, port_)
+            if open_ and open_.get("data_dir") == str(settings.data_dir):
+                return _show_open(f"http://{h}:{port_}", open_)
+        if not _free(h, p) and _paused(settings):
+            raise AppError("no_responde", "Entre Líneas ya está abierta, pero no responde. Cierra la ventana del Terminal donde la abriste (es esta misma si pulsaste Ctrl Z), "
+                           f"abre otra y pega: {OPEN_AGAIN}")
+        p = next((port_ for port_ in ports if _free(h, port_)), p)
+    check_port(h, p)
+    url = f"http://{h}:{p}"
     for name in prepare():
         log.info("migración aplicada: %s", name)
     workers = Workers() if with_worker else None
@@ -160,7 +199,7 @@ def serve(host: str | None = None, port: int | None = None, with_worker: bool = 
         # Un vídeo abierto en el navegador mantiene su conexión: se le dan unos segundos y se cierra igual.
         config = uvicorn.Config("entrelineas.api.app:create_app", factory=True, host=h, port=p, log_level="warning", access_log=False, timeout_graceful_shutdown=3)
         logging.getLogger("uvicorn.error").addFilter(_HideCanceled())
-        Server(config, workers.stop_event if workers else threading.Event(), ready).run()
+        Server(config, workers.stop_event if workers else core.Flag(), ready).run()
     finally:
         if workers:
             workers.stop()

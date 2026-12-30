@@ -121,7 +121,8 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
       const { view: v, width: w, model: m } = live.current
       const sideways = e.shiftKey ? e.deltaY || e.deltaX : Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0
       if (sideways) setView(clampView({ span: v.span, start: v.start + (sideways / w) * v.span }, m.duration))
-      else zoom(Math.exp(-e.deltaY * 0.0022), tOf(v, w, e.clientX - el.getBoundingClientRect().left))
+      else zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022)),   // pellizcar en el trackpad llega como rueda con Ctrl y pasos pequeños
+        tOf(v, w, e.clientX - el.getBoundingClientRect().left))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)

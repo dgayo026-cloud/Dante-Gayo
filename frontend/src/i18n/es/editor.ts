@@ -26,7 +26,7 @@ export const editor = {
   at_aceptar: 'Aceptar', at_corregir: 'Corregir', at_fusionar: 'Fusionar', at_rechazar: 'Rechazar', at_aplazar: 'Dejar para luego', at_elemento_anterior: 'Pendiente anterior', at_elemento_siguiente: 'Pendiente siguiente', at_candidato: 'Aceptar el candidato {n}',
   at_recepcion_siguiente: 'Recepción siguiente', at_recepcion_anterior: 'Recepción anterior', at_instante: 'Ir al instante de recibir', at_marcar_seleccion: 'Añadir o quitar de la selección', at_pregunta_siguiente: 'Pregunta siguiente', at_pregunta_anterior: 'Pregunta anterior', at_respuesta: 'Respuesta {n}',
   tecla_espacio: 'Espacio', tecla_intro: 'Intro', tecla_supr: 'Supr', tecla_escape: 'Esc', tecla_tab: 'Tab',
-  guia_titulo: 'Atajos de teclado', guia_ayuda: 'Pulsa una tecla de la lista para cambiarla. Supr la deja sin atajo y Esc cancela. Los cambios valen para todo el proyecto.',
+  guia_titulo: 'Atajos de teclado', guia_ayuda: 'Pulsa una tecla de la lista para cambiarla. La tecla de borrar (Supr o ⌫) la deja sin atajo y Esc cancela. Los cambios valen para todo el proyecto.',
   guia_cambiar_tecla: 'Cambiar la tecla de «{x}», ahora {tecla}', guia_sin_tecla: 'sin tecla', guia_sin_tecla_lista: 'Sin tecla: {n}. Se usan desde el buscador', guia_pulsa: 'Pulsa la tecla…', guia_serie: 'Responder con la opción 1 a 9', guia_restaurar: 'Volver a las teclas de origen',
   guia_conflicto: 'La tecla {tecla} está repetida: funciona «{gana}» y se queda sin ella {pierde}.',
   grupo_video: 'Vídeo', grupo_etiquetar: 'Etiquetar', grupo_matizar: 'Completar lo último', grupo_rangos: 'Entrada y salida', grupo_cronologia: 'Cronología', grupo_jugador: 'Jugador', grupo_general: 'General', grupo_revision: 'Revisión', grupo_recibir: 'Antes de recibir',

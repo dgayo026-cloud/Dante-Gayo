@@ -77,6 +77,26 @@ describe('copia de seguridad en segundo plano', () => {
     expect(api.backups).toHaveBeenCalledTimes(2)
     expect(screen.getByRole('button', { name: 'Crear copia' })).toBeTruthy()
   })
+  it('la orden de recuperar se puede pegar tal cual, con la última copia y desde cualquier carpeta', async () => {
+    setJobs([])
+    vi.spyOn(api, 'health').mockResolvedValue({ program_cd: "cd '/Users/u/Mis cosas/Dante-Gayo'" } as Awaited<ReturnType<typeof api.health>>)
+    vi.spyOn(api, 'backups').mockResolvedValue([{ name: 'entrelineas-2.zip', url: '/b/2', created_at: '2026-12-30T10:00:00Z', size_bytes: 1, includes_video: true }] as Awaited<ReturnType<typeof api.backups>>)
+    show(<BackupsSection />)
+    const order = "cd '/Users/u/Mis cosas/Dante-Gayo'/backend && uv run entrelineas restaurar entrelineas-2.zip"
+    expect(await screen.findByText(order)).toBeTruthy()
+    expect(screen.getByText(order.replace('restaurar', 'restaurar --forzar'))).toBeTruthy()
+  })
+  it('un nombre con espacios va entre comillas, y sin copias se pide el archivo en vez de inventar uno', async () => {
+    setJobs([])
+    vi.spyOn(api, 'health').mockResolvedValue({ program_cd: 'cd /u/Dante-Gayo' } as Awaited<ReturnType<typeof api.health>>)
+    const list = vi.spyOn(api, 'backups').mockResolvedValue([{ name: 'de Ana\'s (1).zip', url: '/b/2', created_at: '2026-12-30T10:00:00Z', size_bytes: 1, includes_video: true }] as Awaited<ReturnType<typeof api.backups>>)
+    const { unmount } = show(<BackupsSection />)
+    expect(await screen.findByText("cd /u/Dante-Gayo/backend && uv run entrelineas restaurar 'de Ana'\\''s (1).zip'")).toBeTruthy()
+    unmount(); queryClient.clear(); list.mockResolvedValue([])
+    show(<BackupsSection />)
+    expect(await screen.findByText(/arrastra detrás tu archivo/)).toBeTruthy()
+    expect(document.body.textContent).not.toContain('copia.zip')
+  })
   it('una copia que ya estaba hecha al entrar no se anuncia', async () => {
     setJobs([job('done', 1)])
     show(<BackupsSection />)

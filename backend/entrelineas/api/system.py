@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import sqlite3
 import time
@@ -12,10 +13,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .. import __version__, backup, db, geometry
-from ..config import Settings
+from ..config import LOADED, Settings
 from ..domain import sharing
 from ..domain.matches import job_view
-from ..errors import NotFound
+from ..errors import PROGRAM, NotFound
 from ..jobs import core
 from ..media import folders
 from .deps import Cfg, Conn
@@ -27,7 +28,8 @@ WAITING_LIMIT_S = 20.0  # un proceso vivo mira la cola cada medio segundo
 @router.get("/health")
 def health(conn: Conn, cfg: Cfg) -> dict:
     return {
-        "ok": True, "version": __version__, "schema": db.schema_version(conn), "data_dir": str(cfg.data_dir),
+        "ok": True, "version": __version__, "code": LOADED, "schema": db.schema_version(conn), "data_dir": str(cfg.data_dir),
+        "program_cd": f"cd {shlex.quote(str(PROGRAM))}",      # para enseñar órdenes que se puedan pegar tal cual
         "free_gb": round(shutil.disk_usage(cfg.data_dir).free / 1024**3, 1),
         "workers": [_worker(conn, cfg, lane, kinds) for lane, kinds in core.LANES.items()],
     }

@@ -5,12 +5,22 @@ dice cuál es. El código está en `backend/entrelineas/backup.py`.
 
 ## Hacer una copia
 
-Desde Ajustes › Copias de seguridad, o en un terminal, dentro de la carpeta `backend`:
+Desde Ajustes › Copias de seguridad, o en un terminal. Con los vídeos, en la carpeta `copias` de los datos:
 
 ```sh
-uv run entrelineas copia                           # con vídeos, en la carpeta «copias» de los datos
-uv run entrelineas copia ~/Desktop                 # en otra carpeta
-uv run entrelineas copia ~/Desktop/liga.zip --sin-video
+cd ~/Dante-Gayo/backend && uv run entrelineas copia
+```
+
+En otra carpeta:
+
+```sh
+cd ~/Dante-Gayo/backend && uv run entrelineas copia ~/Desktop
+```
+
+Sin los vídeos y con el nombre que quieras:
+
+```sh
+cd ~/Dante-Gayo/backend && uv run entrelineas copia ~/Desktop/liga.zip --sin-video
 ```
 
 Se puede hacer con la aplicación abierta: es una tarea más, con su progreso, y se puede cancelar. Guarda el archivo **en otro disco**: una copia en el mismo ordenador no protege de perderlo.
@@ -33,18 +43,18 @@ Lo que has borrado no va en las copias que hagas después: ni nombres, ni notas,
 ## Restaurar
 
 1. Cierra Entre Líneas. Con ella abierta, restaurar se niega y no toca nada.
-2. En un terminal, dentro de `backend`:
+2. En un terminal:
 
 ```sh
-uv run entrelineas restaurar ~/Desktop/liga.zip
+cd ~/Dante-Gayo/backend && uv run entrelineas restaurar ~/Desktop/liga.zip
 ```
 
-Si la copia está en la carpeta `copias` de los datos, basta el nombre que sale en Ajustes: `uv run entrelineas restaurar entrelineas-20260301-101500.zip`.
+Si la copia está en la carpeta `copias` de los datos, basta el nombre que sale en Ajustes, y allí está la orden ya escrita.
 
 Si ya hay partidos en la carpeta de datos, se detiene. Para poner los de la copia en su lugar:
 
 ```sh
-uv run entrelineas restaurar ~/Desktop/liga.zip --forzar
+cd ~/Dante-Gayo/backend && uv run entrelineas restaurar ~/Desktop/liga.zip --forzar
 ```
 
 **Restaurar nunca borra.** Lo que había se aparta en una carpeta al lado, `EntreLineas-anterior-<fecha>`, y el comando dice cuál es.

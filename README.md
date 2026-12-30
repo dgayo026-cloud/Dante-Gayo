@@ -59,23 +59,30 @@ cd ~/Dante-Gayo && make abrir
 Se abre sola en el navegador, en <http://127.0.0.1:8765>. La primera vez, y cuando se actualiza, prepara antes la interfaz y tarda un poco más. Deja el terminal abierto mientras la uses. Para cerrar, `Ctrl C` en el terminal; al volver a abrir está todo como
 lo dejaste.
 
-**Probar sin vídeo propio.** Crea un partido sintético de tres minutos, ya etiquetado y analizado. Tarda unos cuatro minutos:
+Para actualizarla, ciérrala antes con `Ctrl C` y pega:
 
 ```sh
-make demo
+cd ~/Dante-Gayo && git pull && make abrir
+```
+
+**Probar sin vídeo propio.** Crea un partido sintético de tres minutos, ya etiquetado y analizado. Tarda unos cuatro minutos. Si la
+aplicación está abierta, hazlo en otra ventana del Terminal (`Comando + N`):
+
+```sh
+cd ~/Dante-Gayo && make demo
 ```
 
 **Detectar jugadores mejor.** Hazlo antes del primer análisis: en vídeo real el detector básico se deja a muchos jugadores. Pulsa
 **Descargar** en **Ajustes › Modelos y equipo** (56 MB, una sola vez) o, en el terminal:
 
 ```sh
-make modelos
+cd ~/Dante-Gayo && make modelos
 ```
 
 ## Un partido, paso a paso
 
-1. **Importar** el vídeo (MP4, MOV, MKV, AVI o MTS; varios archivos si la grabación se cortó). Si está en `Vídeos` o `Descargas` se
-   puede enlazar sin copiarlo; otra carpeta o un disco externo se permiten al importar, o en **Ajustes › Carpetas de tus vídeos**.
+1. **Importar** el vídeo (MP4, MOV, MKV, AVI o MTS; varios archivos si la grabación se cortó). Si está en `Películas` o `Descargas` se
+   puede enlazar sin copiarlo (en el Finder, Opción + Comando + C copia su ruta); otra carpeta o un disco externo se permiten al importar, o en **Ajustes › Carpetas de tus vídeos**.
 2. **Configurar**: dónde empieza cada parte, equipos y quién eres. Todo lo demás es opcional.
 3. **Editor**: reproduce y pulsa una tecla en cada jugada (`R` recepción, `P` pase, `X` pérdida…; `?` enseña todas). Con el
    resultado basta; los detalles se añaden después.
@@ -97,7 +104,8 @@ y lo que confirmas o corriges no lo cambia ningún análisis posterior.
 - Distancias y velocidades necesitan situar el campo en la imagen y las medidas reales. Son estimaciones y así aparecen.
 - «No disponible» no es cero: significa que falta algo para calcularlo, y se dice qué.
 - Los modelos funcionan en el procesador. No hace falta tarjeta gráfica, pero un partido entero son horas: entre tres y seis con el
-  Rápido en un ordenador de cuatro núcleos. Empieza por los diez minutos que más te interesen.
+  Rápido en un ordenador de cuatro núcleos. Empieza por los diez minutos que más te interesen, y para algo largo deja el Mac enchufado y con la
+  tapa abierta: cerrada, se duerme y el análisis espera.
 
 Resultados medidos: [`docs/BENCHMARK.md`](docs/BENCHMARK.md) · Modelos y licencias: [`docs/MODELOS.md`](docs/MODELOS.md)
 

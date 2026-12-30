@@ -45,7 +45,7 @@ export function ShortcutsSection() {
                 <li key={d.id}>
                   <span className="grow">{d.label}</span>
                   {clashing.has(d.id) && <Status tone="warn">{t('biblioteca.atajo_repetido')}</Status>}
-                  <button type="button" className="aj-key" data-teclas-propias aria-pressed={waiting} aria-label={t('biblioteca.atajo_cambiar', { accion: d.label, tecla: keyLabel(key) || t('biblioteca.atajo_ninguno') })}
+                  <button type="button" tabIndex={0 /* Safari: que el clic lo enfoque */} className="aj-key" data-teclas-propias aria-pressed={waiting} aria-label={t('biblioteca.atajo_cambiar', { accion: d.label, tecla: keyLabel(key) || t('biblioteca.atajo_ninguno') })}
                     onClick={() => { setPending(null); setListening(waiting ? null : d.id) }} onBlur={() => setListening((x) => (x === d.id ? null : x))}
                     onKeyDown={(e) => {
                       if (!waiting || e.key === 'Tab') return

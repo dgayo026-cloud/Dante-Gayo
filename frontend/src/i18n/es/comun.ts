@@ -1,5 +1,6 @@
 export const comun = {
   app: 'Entre Líneas',
+  video_pulsa: 'El navegador ha parado el vídeo. Pulsa reproducir para seguir.',
   cargando: 'Cargando…', guardar: 'Guardar', cancelar: 'Cancelar', cerrar: 'Cerrar', reintentar: 'Reintentar', borrar: 'Borrar', editar: 'Editar', anadir: 'Añadir', quitar: 'Quitar',
   volver: 'Volver', continuar: 'Continuar', saltar: 'Saltar este paso', buscar: 'Buscar', todos: 'Todos', ninguno: 'Ninguno', si: 'Sí', no: 'No', opcional: 'opcional',
   deshacer: 'Deshacer', rehacer: 'Rehacer', ver: 'Ver', descargar: 'Descargar', exportar: 'Exportar', copiar: 'Copiar',

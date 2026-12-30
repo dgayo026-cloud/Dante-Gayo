@@ -99,6 +99,16 @@ def settings_from_env() -> Settings:
     )
 
 
+def newest_code() -> float:
+    """Fecha del archivo de programa más nuevo. Dice si lo que está abierto es lo que hay ahora en el disco."""
+    here = Path(__file__).parent
+    files = [p for p in here.rglob("*") if p.suffix in (".py", ".sql", ".json")]
+    return max(p.stat().st_mtime for p in (*files, here.parent / "uv.lock") if p.is_file())
+
+
+LOADED = newest_code()      # al arrancar
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return settings_from_env()

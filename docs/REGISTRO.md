@@ -53,10 +53,10 @@ convierte también sin el filtro `zscale`, que el FFmpeg de Homebrew no trae, y 
 | Orden | Qué comprueba | Resultado |
 |---|---|---|
 | `cd backend && uv run ruff check .` | Estilo y errores estáticos | Sin avisos |
-| `cd backend && uv run pytest -q` | Backend | 796 pasan, 2 se omiten (las que piden los pesos descargados), en unos 5 minutos |
+| `cd backend && uv run pytest -q` | Backend | 818 pasan, 2 se omiten (las que piden los pesos descargados), en unos 5 minutos |
 | `cd frontend && npx tsc --noEmit -p . && npx oxlint` | Tipos y estilo | Sin avisos |
-| `cd frontend && npx vitest run` | Interfaz | 321 pasan |
-| `make e2e` | Recorrido completo en Chromium, 18 pasos | 18 de 18, en 92 s |
+| `cd frontend && npx vitest run` | Interfaz | 325 pasan |
+| `make e2e` | Recorrido completo en Chromium, 18 pasos | 18 de 18, en 77 s |
 | `make bench` | Medidas | [`BENCHMARK.md`](BENCHMARK.md) |
 
 Además se ha revisado a mano:
@@ -100,6 +100,21 @@ como toque un balón aéreo cerca del cuerpo (Linz seguía en cero).
 
 **Dos revisiones buscando fallos a propósito**, usando la aplicación y no solo leyendo el código. La primera encontró 88 (4 críticos) y la segunda, 31
 (ninguno crítico). Casi todos están corregidos; los que quedan están abajo.
+
+**Una tercera, solo de lo que en un Mac va de otra manera**, hecha en Linux imitándolo (disco sin mayúsculas, sin `setpriv`, FFmpeg 9.1, regla de Safari).
+Confirmó 26 fallos y todos están corregidos. Los que de verdad estorbaban, casi todos con su prueba en
+`tests/test_mac.py` y `tests/test_arranque.py`:
+
+| Fallo | Ahora |
+|---|---|
+| Un vídeo de iPhone con audio espacial (APAC) no se podía preparar: FFmpeg no lee esa pista y se elegía la primera | Se usa la otra pista de audio, la normal |
+| Al cerrar con un trabajo en marcha, FFmpeg seguía solo: macOS no tiene cómo pararlo con su padre | El trabajo lo para, vuelve a la cola y no gasta un intento |
+| Con la tapa abierta pero sin tocarlo, el Mac se dormía a mitad de un análisis, y al despertar los trabajos se daban por muertos | No se duerme mientras trabaja, y al despertar se espera a que todos vuelvan a dar señales |
+| Con el puerto ocupado, la orden que se enseñaba no valía en la carpeta en la que se está | `make abrir` prueba solo con los siguientes; las órdenes que se enseñan llevan delante su `cd` |
+| Tras actualizar sin cerrar, `make abrir` enseñaba la versión anterior sin decirlo | Lo dice y explica cómo cerrarla |
+| `~/Descargas` o `~/Películas`, como las llama el Finder, «no estaban permitidas» | Se entienden: en el disco son `Downloads` y `Movies` |
+| `make demo` con la aplicación abierta dejaba la demostración a medias y decía «Listo» | Espera a los procesos de la aplicación, y repetirlo termina la que quedó a medias |
+| ONNX Runtime trae activado el envío de datos de uso a Microsoft (sistema, procesador y memoria; no vídeos) | Desactivado antes de cargarlo: `ORT_DISABLE_TELEMETRY` en `entrelineas/__init__.py` |
 
 ## Material de prueba y su origen
 

@@ -159,12 +159,14 @@ function FrameOverlay({ url, points, active, lines, label, onPlace, onMove, onAc
   const zoomed = points.find((p) => p.name === lens)
   return (
     <StageOverlay>
-      <div ref={area} className="cfg-frame" onPointerDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).tagName === 'IMG') onPlace(...at(e)) }}>
+      <div ref={area} className="cfg-frame" onPointerDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).tagName === 'IMG') onPlace(...at(e)) }}
+        // El clic quitaría el foco al punto recién puesto, y las flechas no lo moverían.
+        onMouseDown={(e) => { if (!(e.target as HTMLElement).closest('button')) { e.preventDefault(); area.current?.querySelector<HTMLElement>('.cfg-point.active')?.focus({ preventScroll: true }) } }}>
         <img src={url} alt="" draggable={false} onLoad={() => setState('ready')} onError={() => setState('error')} />
         {state !== 'ready' && <div className="cfg-frame-state">{state === 'loading' ? <Status tone="busy">{t('biblioteca.fotograma_cargando')}</Status> : <Status tone="bad">{t('biblioteca.fotograma_error')}</Status>}</div>}
         {lines && <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>{lines.map((l, i) => { const d = l.map((p) => p.join(',')).join(' '); return <g key={i}><polyline className="casing" points={d} /><polyline points={d} /></g> })}</svg>}
         {points.map((p) => (
-          <button key={p.name} type="button" ref={focusNew} data-teclas-propias className={cx('cfg-point', p.use, p.name === active && 'active')} style={{ left: `${p.img[0] * 100}%`, top: `${p.img[1] * 100}%` }}
+          <button key={p.name} type="button" tabIndex={0 /* Safari no enfoca un botón al hacer clic si no lo lleva */} ref={focusNew} data-teclas-propias className={cx('cfg-point', p.use, p.name === active && 'active')} style={{ left: `${p.img[0] * 100}%`, top: `${p.img[1] * 100}%` }}
             aria-label={t('biblioteca.calibrar_punto', { nombre: label(p.name) })} title={label(p.name)}
             onFocus={() => { onActive(p.name); setLens(p.name) }} onBlur={() => setLens(null)}
             onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId) }}

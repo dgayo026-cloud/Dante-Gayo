@@ -260,11 +260,14 @@ def _proxy(ctx: JobContext, asset: db.Row, src: Path, times: np.ndarray, folder:
 def _drop_unreadable(ctx: JobContext, asset: db.Row, times: np.ndarray, lost: int) -> db.Row:
     """Fotogramas dañados que ningún reproductor enseña: salen del índice para que siga siendo uno a uno."""
     facts = index.describe(times, asset["time_base_num"] / asset["time_base_den"])
+    if asset["probe"]["interlaced"]:    # cada imagen puede venir en dos paquetes, uno por campo: solo falta algo si queda un hueco
+        lost = int((np.rint(np.diff(times) / index.frame_step(times)) - 1).clip(0).sum())
+    notices = asset["probe"]["notices"]
     notice = {"code": "fotogramas_danados", "message": ("Hay un fotograma dañado que no se puede ver." if lost == 1 else f"Hay {lost} fotogramas dañados que no se pueden ver.")
               + " El resto conserva su instante."}
     return db.update(ctx.conn, "video_assets", asset["id"], {
         **facts, "usable_until_s": facts["duration_s"] if asset["usable_until_s"] is not None else None,
-        "probe": {**asset["probe"], "notices": [*asset["probe"]["notices"], notice]}})
+        "probe": {**asset["probe"], "notices": [*notices, notice] if lost else notices}})
 
 
 def _pending(ctx: JobContext, asset: db.Row, problem: dict[str, str]) -> db.Row:

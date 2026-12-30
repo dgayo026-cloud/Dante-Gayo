@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import av
@@ -42,6 +43,13 @@ def ingest(conn, settings, path: Path, match_id: str | None = None, *, expect: s
     job = next(j for j in core.run_pending(conn, settings) if j["kind"] == "ingest")
     assert job["status"] == expect, job["error"]
     return db.get(conn, "video_assets", row["id"])
+
+
+def until(ready, seconds: float = 20) -> None:
+    deadline = time.time() + seconds
+    while not ready():
+        assert time.time() < deadline, "no llega"
+        time.sleep(.05)
 
 
 def codes(path: Path) -> list[int | None]:

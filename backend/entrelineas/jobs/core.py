@@ -12,10 +12,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -37,6 +40,29 @@ QUIET_S = 300.0         # sin escribir en este tiempo, un archivo a medias es de
 
 class Canceled(Exception):
     pass
+
+
+class Closing(BaseException):
+    """La aplicación se cierra. No hereda de Exception: ningún trabajo debe tomarlo por un fallo suyo y marcar el vídeo como estropeado."""
+
+
+class Flag:
+    """Como `threading.Event`, pero sin cerrojo: la activa un manejador de señales, y dos señales seguidas se bloquearían entre sí."""
+
+    def __init__(self) -> None:
+        self.on = False
+
+    def set(self) -> None:
+        self.on = True
+
+    def clear(self) -> None:
+        self.on = False
+
+    def is_set(self) -> bool:
+        return self.on
+
+
+closing = Flag()        # lo activa el proceso de trabajo cuando le piden cerrar
 
 
 @dataclass(frozen=True)
@@ -100,11 +126,17 @@ class JobContext:
         return path
 
     def check(self, force: bool = False) -> None:
-        """Llamar con frecuencia dentro de los bucles. Lanza Canceled si la persona ha cancelado."""
+        """Llamar con frecuencia dentro de los bucles. Lanza Canceled si la persona ha cancelado, y Closing si se cierra la aplicación."""
+        if closing.is_set():
+            raise Closing()
         now = time.monotonic()
         if not force and now - self._last_check < 0.4:
             return
         self._last_check = now
+        self.check_canceled()
+
+    def check_canceled(self) -> None:
+        """Solo si lo han cancelado. Con el resultado ya publicado, cerrar la aplicación no es motivo para repetirlo."""
         r = db.one(self.conn, "SELECT cancel_requested FROM jobs WHERE id=?", (self.id,))
         if r is None or r["cancel_requested"]:
             raise Canceled()
@@ -190,7 +222,7 @@ def retry(conn: sqlite3.Connection, job_id: str) -> db.Row:
 # ── Proceso de trabajo ───────────────────────────────────────────────────────────────────────
 
 
-def _gone(worker_id: str | None) -> bool:
+def gone(worker_id: str | None) -> bool:
     """¿Sabemos con certeza que el proceso ya no existe? `worker_id` acaba en su PID."""
     pid = (worker_id or "").rpartition("-")[2]
     if not pid.isdigit():
@@ -210,7 +242,7 @@ def recover_stale(conn: sqlite3.Connection, now: float | None = None) -> int:
     n = 0
     with db.tx(conn):
         for r in db.rows(conn, "SELECT * FROM jobs WHERE status='running'"):
-            if (r["heartbeat_at"] or 0) >= limit and not _gone(r["worker_id"]):
+            if (r["heartbeat_at"] or 0) >= limit and not gone(r["worker_id"]):
                 continue
             n += 1
             if r["cancel_requested"]:
@@ -266,6 +298,21 @@ def heartbeat(settings: Settings, job_id: str) -> Iterator[None]:
         thread.join(timeout=2)
 
 
+@contextmanager
+def awake() -> Iterator[None]:
+    """Un Mac se duerme por inactividad aunque esté calculando, y el análisis de horas se quedaría a medias. Con la tapa cerrada se duerme igual."""
+    keeper = None
+    if sys.platform == "darwin":
+        with contextlib.suppress(OSError):
+            keeper = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())], stdin=subprocess.DEVNULL)
+    try:
+        yield
+    finally:
+        if keeper:
+            keeper.terminate()
+            keeper.wait()
+
+
 def alive_file(settings: Settings, lane: str) -> Path:
     """Señal de vida de un proceso, también cuando no tiene trabajo."""
     return settings.tmp_dir / f"proceso-{lane}.vivo"
@@ -281,7 +328,7 @@ def running_lanes(settings: Settings) -> list[str]:
     for lane in LANES:
         try:
             path = alive_file(settings, lane)
-            if time.time() - path.stat().st_mtime < STALE_AFTER_S and not _gone(path.read_text(encoding="ascii")):
+            if time.time() - path.stat().st_mtime < STALE_AFTER_S and not gone(path.read_text(encoding="ascii")):
                 out.append(lane)
         except (OSError, ValueError):       # sin archivo, o borrado mientras se miraba
             continue
@@ -303,7 +350,7 @@ def sweep(conn: sqlite3.Connection, settings: Settings) -> None:
 
 def run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> db.Row:
     """Ejecuta un trabajo ya reclamado y deja su estado final. No propaga errores del trabajo."""
-    with heartbeat(settings, row["id"]):
+    with awake(), heartbeat(settings, row["id"]):
         return _run_claimed(conn, settings, row)
 
 
@@ -315,7 +362,13 @@ def _run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> d
         if spec is None:
             raise AppError("tipo_desconocido", f"No hay código para el trabajo «{row['kind']}».")
         result = spec.func(ctx) or {}
-        ctx.check(force=True)
+        ctx.check_canceled()
+    except Closing:     # vuelve a la cola con sus etapas hechas y sin gastar un intento
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        conn.execute("UPDATE jobs SET status='queued', worker_id=NULL, attempts=max(0, attempts-1), message='En cola', updated_at=? WHERE id=? AND status='running'",
+                     (now_iso(), row["id"]))
+        return db.find(conn, "jobs", row["id"]) or {**row, "status": "queued"}
     except Canceled:
         status, message = "canceled", "Cancelado"
     except AppError as exc:
@@ -343,3 +396,17 @@ def run_pending(conn: sqlite3.Connection, settings: Settings, lane: str | None =
     while len(out) < limit and (row := claim_next(conn, f"inline-{os.getpid()}", kinds)):
         out.append(run_claimed(conn, settings, row))
     return out
+
+
+def finish_match(conn: sqlite3.Connection, settings: Settings, match_id: str) -> None:
+    """Espera a que acaben los trabajos de un partido. Con la aplicación abierta los hacen sus procesos; los de un carril sin proceso, este."""
+    while True:
+        attended = running_lanes(settings)
+        if not attended:
+            recover_stale(conn)
+        for lane in LANES:
+            if lane not in attended:
+                run_pending(conn, settings, lane)
+        if not db.one(conn, "SELECT 1 AS x FROM jobs WHERE match_id=? AND status IN ('queued','running')", (match_id,)):
+            return
+        time.sleep(.5)

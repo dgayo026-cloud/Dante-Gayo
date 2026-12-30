@@ -43,7 +43,8 @@ def inspect(path: Path) -> dict[str, Any]:
         # El contenedor solo numera las imágenes según se guardaron. Si no van en su orden, cada versión de FFmpeg les pone un instante distinto.
         raise NotUsable("avi_sin_instantes", "Este AVI no dice en qué instante va cada imagen, así que las etiquetas no caerían en su sitio. "
                         "Conviértelo a MP4 (H.264) y vuelve a importarlo.")
-    audio = next((s for s in streams if s.get("codec_type") == "audio" and s.get("codec_name") not in (None, "none", "unknown")), None)
+    # Los iPhone recientes graban además una pista de audio espacial (APAC), a veces la primera, que FFmpeg reconoce y no sabe leer.
+    audio = next((s for s in streams if s.get("codec_type") == "audio" and s.get("codec_name") not in (None, "none", "unknown", "apple_apac")), None)
     fmt = data.get("format", {})
     rotation, sar = _rotation(v), _sar(v)
     seen = (round(v["width"] * sar), v["height"])

@@ -7,7 +7,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
 import type { VideoAsset } from '@/api/types'
+import { t } from '@/i18n'
 import { frameAt, seekPoint } from '@/lib/time'
+import { toast } from '@/ui'
 import { VideoTrouble } from './VideoTrouble'
 
 export interface PlayerHandle {
@@ -127,7 +129,8 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     if (!v) return
     // Al final de un rango, reproducir es volver a verlo: si no, se pararía en el mismo fotograma.
     if (range && shown.current >= range.end - 0.05) seek(range.start)
-    void v.play().catch(() => undefined)
+    // Safari no deja seguir solo con un vídeo en el que nadie ha pulsado todavía: se dice, en vez de parecer que se ha roto.
+    void v.play().catch((e: unknown) => { if (e instanceof DOMException && e.name === 'NotAllowedError') toast(t('comun.video_pulsa'), { tone: 'warn' }) })
   }, [seek])
 
   const handle = useCallback((): PlayerHandle => ({

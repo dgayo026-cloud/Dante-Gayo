@@ -164,21 +164,32 @@ def create_demo(settings: Settings | None = None, analyse: bool = True) -> int:
     settings.ensure_dirs()
     conn = db.connect(settings.db_path)
     db.migrate(conn)
-    if db.one(conn, "SELECT id FROM matches WHERE tags LIKE ?", (f'%"{TAG}"%',)):
-        print("La demostración ya existe. Ábrela desde Partidos o bórrala para volver a crearla.")
+    if made := db.one(conn, "SELECT id FROM matches WHERE tags LIKE ?", (f'%"{TAG}"%',)):
+        if not analyse or _analysed(conn, made["id"]):
+            print("La demostración ya existe. Ábrela desde Partidos o bórrala para volver a crearla.")
+            return 0
+        print("La demostración se quedó a medias. La termino: tarda un par de minutos…", flush=True)
+        core.finish_match(conn, settings, made["id"])
+        seed_analysis(conn, settings, made["id"])
+        print("Listo. Ábrela desde Partidos.")
         return 0
     print("Generando el partido de demostración. Dura unos minutos: crea el vídeo y luego lo analiza como si fuera tuyo…", flush=True)
     source = Path(__file__).with_name("render.py").read_bytes() + Path(__file__).with_name("world.py").read_bytes()
     video = render_video(settings.data_dir / "demo" / f"partido-sintetico-{hashlib.sha256(source).hexdigest()[:8]}.mp4")
     match_id = seed_match(conn, settings, video)
     print("Preparando el vídeo…", flush=True)
-    core.run_pending(conn, settings)
+    core.finish_match(conn, settings, match_id)
     if analyse:
         print("Siguiendo jugadores con el detector básico…", flush=True)
         seed_analysis(conn, settings, match_id)
     print(f"Listo. Partido {match_id}. Ejecuta `make abrir` y entra en http://127.0.0.1:{settings.port}")
     conn.close()
     return 0
+
+
+def _analysed(conn, match_id: str) -> bool:
+    """Lo último que se hace antes de proponer jugadas es decir quién es el jugador en el seguimiento."""
+    return bool(db.one(conn, "SELECT 1 AS x FROM identity_links l JOIN tracks t ON t.id=l.track_id JOIN video_assets a ON a.id=t.asset_id WHERE a.match_id=? LIMIT 1", (match_id,)))
 
 
 def seed_match(conn, settings: Settings, video: Path) -> str:
@@ -259,13 +270,16 @@ def seed_analysis(conn, settings: Settings, match_id: str) -> None:
     asset = db.one(conn, "SELECT * FROM video_assets WHERE match_id=?", (match_id,))
     aid, me = asset["id"], match["main_player_id"]
     for half, start in enumerate(tr.starts):
+        if db.one(conn, "SELECT 1 AS x FROM calibrations WHERE asset_id=? AND t_start=?", (aid, start)):
+            continue        # se está terminando una que quedó a medias
         t_ref = start + HALF_S / 2
         calibration.create(conn, settings, aid, {"t_ref": t_ref, "t_start": start, "t_end": start + HALF_S, "compensate_motion": True,
                                                  "points": calibration_points(frame_truth(tr, half, t_ref), tr.halves[half]), "notes": "Referencias de demostración"})
-    core.enqueue(conn, "tracking", {"asset_id": aid, "profile": "basico", "t_start": tr.starts[0], "t_end": tr.duration}, match_id=match_id, asset_id=aid)
-    for row in core.run_pending(conn, settings, "analysis"):
-        if row["status"] != "done":
-            print(f"  aviso: {row['kind']} terminó en {row['status']}: {row['message']}")
+    if not db.one(conn, "SELECT 1 AS x FROM tracks WHERE asset_id=? LIMIT 1", (aid,)):
+        core.enqueue(conn, "tracking", {"asset_id": aid, "profile": "basico", "t_start": tr.starts[0], "t_end": tr.duration}, match_id=match_id, asset_id=aid)
+    core.finish_match(conn, settings, match_id)
+    for row in db.rows(conn, "SELECT kind, status, message FROM jobs WHERE match_id=? AND status<>'done'", (match_id,)):
+        print(f"  aviso: {row['kind']} terminó en {row['status']}: {row['message']}")
     start = tr.starts[1]
     for t in np.arange(start + 1, start + HALF_S - 1, 12.0):
         ft = frame_truth(tr, 1, float(t))
@@ -280,4 +294,4 @@ def seed_analysis(conn, settings: Settings, match_id: str) -> None:
     for track_id, a, b in _true_spans(conn, aid, tr, 0):
         identity.link(conn, aid, {"track_id": track_id, "player_id": me, "t_start": a, "t_end": b})
     core.enqueue(conn, "proposals", {"asset_id": aid}, match_id=match_id, asset_id=aid)
-    core.run_pending(conn, settings, "analysis")
+    core.finish_match(conn, settings, match_id)
