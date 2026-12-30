@@ -47,7 +47,7 @@ make instalar
 
 ### En Linux
 
-Instala [FFmpeg](https://ffmpeg.org) 6 o posterior, [uv](https://docs.astral.sh/uv/) y [Node.js](https://nodejs.org) 22 o posterior, descarga el proyecto y ejecuta
+Instala [FFmpeg](https://ffmpeg.org) 6 o posterior, [uv](https://docs.astral.sh/uv/) y [Node.js](https://nodejs.org) 22.22 o posterior, descarga el proyecto y ejecuta
 `make instalar` en su carpeta. De Python se encarga uv.
 
 ## Abrir
@@ -56,7 +56,7 @@ Instala [FFmpeg](https://ffmpeg.org) 6 o posterior, [uv](https://docs.astral.sh/
 cd ~/Dante-Gayo && make abrir
 ```
 
-Se abre sola en el navegador, en <http://127.0.0.1:8765>. Deja el terminal abierto mientras la uses. Para cerrar, `Ctrl C` en el terminal; al volver a abrir está todo como
+Se abre sola en el navegador, en <http://127.0.0.1:8765>. La primera vez, y cuando se actualiza, prepara antes la interfaz y tarda un poco más. Deja el terminal abierto mientras la uses. Para cerrar, `Ctrl C` en el terminal; al volver a abrir está todo como
 lo dejaste.
 
 **Probar sin vídeo propio.** Crea un partido sintético de tres minutos, ya etiquetado y analizado. Tarda unos cuatro minutos:

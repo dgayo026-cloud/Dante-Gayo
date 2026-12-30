@@ -44,8 +44,8 @@ Decisiones, órdenes comprobadas, resultados y siguiente hito. Lo que no aparece
 
 ## Pruebas ejecutadas
 
-En Linux, CPU de 4 núcleos y 15 GB de memoria, sin tarjeta gráfica. **En un Mac con chip de Apple se ha instalado y arranca** con sus cuatro procesos; las pruebas
-no se han ejecutado allí. En Linux se ha probado además, desde una copia limpia, con las versiones que
+En Linux, CPU de 4 núcleos y 15 GB de memoria, sin tarjeta gráfica. **En un Mac con chip de Apple arrancan el servidor y sus cuatro procesos**, pero la interfaz
+todavía no se ha visto allí: la primera instalación quedó sin compilarla, y desde entonces `make abrir` lo hace solo. Las pruebas no se han ejecutado en Mac. En Linux se ha probado además, desde una copia limpia, con las versiones que
 instala hoy Homebrew: FFmpeg 9.1 y Node 26. De ahí salieron estos arreglos: Python queda fijado en 3.13 (ONNX Runtime no tiene versión para 3.15), el HDR del iPhone se
 convierte también sin el filtro `zscale`, que el FFmpeg de Homebrew no trae, y `make instalar` avisa si el Mac es Intel o tiene un macOS anterior al 15.
 
@@ -125,7 +125,7 @@ como toque un balón aéreo cerca del cuerpo (Linz seguía en cero).
 - Al deshacer una recalibración, el movimiento de cámara se calcula otra vez y ese trozo se queda sin posiciones hasta que acaba.
 - Traer un vídeo perdido solo lo reconecta dentro de su mismo partido.
 - La primera consulta de un partido entero tarda unos 2 s, y comparar dos, unos 3 s.
-- En Mac solo se sabe que se instala y arranca. Sin probar: Windows, CoreML y CUDA, archivos reales de una videocámara AVCHD y un lector de pantalla.
+- En Mac solo se sabe que arranca el servidor. Sin probar: Windows, CoreML y CUDA, archivos reales de una videocámara AVCHD y un lector de pantalla.
 
 ## Siguiente hito
 

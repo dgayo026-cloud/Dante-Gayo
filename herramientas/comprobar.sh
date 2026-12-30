@@ -14,8 +14,13 @@ else
 fi
 
 ausentes=""
-for programa in ffmpeg ffprobe uv npm; do
+for programa in ffmpeg ffprobe uv node npm; do
     command -v "$programa" >/dev/null 2>&1 || ausentes="$ausentes $programa"
 done
 [ -z "$ausentes" ] || falta "Falta por instalar:$ausentes
+$como"
+
+# Con un Node anterior la interfaz no se puede compilar, y el error que sale no lo explica.
+node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 22) ? 0 : 1)' 2>/dev/null ||
+    falta "Tienes Node $(node -v 2>/dev/null) y hace falta el 22.22 o posterior.
 $como"
