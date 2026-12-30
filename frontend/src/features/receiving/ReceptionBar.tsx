@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useAtTime, type TimeSource } from '@/features/player/timeSource'
 import { t } from '@/i18n'
 import { cx } from '@/ui'
-import type { ReceptionWindow } from './receiving'
+import type { ReceptionWindow } from './reception'
 
 /** Cuenta atrás sobre el vídeo. Negativo antes de recibir, positivo después. */
 export function Countdown({ time, at }: { time: TimeSource; at: number }) {

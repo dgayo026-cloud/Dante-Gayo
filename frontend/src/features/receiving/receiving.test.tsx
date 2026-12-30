@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import { queryClient } from '@/api/queries'
 import { event, match, tax } from '@/features/editor/pruebas'
 import { refineSteps } from '@/features/editor/tagging'
-import { crosses, matches, receptionWindow, tally, toggleFilter } from './receiving'
+import { crosses, matches, receptionWindow, tally, toggleFilter } from './reception'
 import { Receiving, Summary } from './Receiving'
 
 const steps = refineSteps(tax, tax.types[0]), scan = steps.find((s) => s.id === 'scan')!, turned = steps.find((s) => s.id === 'turned')!

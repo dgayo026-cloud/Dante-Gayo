@@ -30,7 +30,7 @@ import { byMatchOrder, mapTime } from '@/features/player/matchClock'
 import { fmtNumber, t, tn } from '@/i18n'
 import { usePlace } from '@/lib/session'
 import { Button, Chip, cx, Empty, Field, Kbd, Modal, Notice, Segmented, Select, Status, toast } from '@/ui'
-import { BLANK, crosses, matches, receptionWindow, tally, toggleFilter, writtenAttributes, type Filter } from './receiving'
+import { BLANK, crosses, matches, receptionWindow, tally, toggleFilter, writtenAttributes, type Filter } from './reception'
 import { Countdown, ReceptionBar } from './ReceptionBar'
 import './receiving.css'
 
