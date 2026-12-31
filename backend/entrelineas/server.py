@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import http.client
 import json
 import logging
 import os
+import re
+import signal
 import socket
 import subprocess
 import sys
@@ -130,31 +133,51 @@ def _health(host: str, port: int) -> dict | None:
         link.close()
 
 
-def _show_open(url: str, open_: dict) -> int:
-    if open_.get("code") != LOADED:
-        raise AppError("version_anterior", "Entre Líneas se ha actualizado, pero sigue abierta la versión anterior. Ciérrala con Ctrl C en su ventana del Terminal "
-                       f"(o cierra esa ventana) y pega aquí: {OPEN_AGAIN}")
-    print(f"Entre Líneas ya estaba abierta en {url}. La enseño en el navegador.", flush=True)
-    webbrowser.open(url)
-    return 0
-
-
-def _paused(settings: Settings) -> bool:
-    """¿Quedan procesos nuestros con esta carpeta de datos, aunque nadie conteste? Así deja la aplicación Ctrl Z. Un PID se reutiliza: se mira qué es."""
+def _ours(settings: Settings) -> int | None:
+    """PID de la aplicación que tiene esta carpeta de datos, responda o no. Lo dicen sus procesos. Un PID se reutiliza: se mira qué es."""
     for lane in LANES:
         try:
             pid = core.alive_file(settings, lane).read_text(encoding="ascii").rpartition("-")[2]
-            said = subprocess.run(["ps", "-o", "command=", "-p", str(int(pid))], capture_output=True, text=True, timeout=5).stdout
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+            found = re.search(rf"entrelineas.* --lane {lane} --parent-pid (\d+)", _command(int(pid)))
+        except (OSError, ValueError):
             continue
-        if "entrelineas" in said and f"--lane {lane}" in said:
-            return True
-    return False
+        if found and re.search(r"entrelineas serve\b", _command(int(found[1]))):
+            return int(found[1])
+    return None
+
+
+def _command(pid: int) -> str:
+    try:
+        return subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _close_open(settings: Settings, host: str, port: int) -> None:
+    """Cierra la que ya estaba, como lo haría Ctrl C: lo que tuviera a medias vuelve a la cola y lo sigue la nueva."""
+    pid = _ours(settings)
+    if pid:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGTERM)
+            os.killpg(os.getpgid(pid), signal.SIGCONT)      # si la dejaron en pausa con Ctrl Z, lo están también sus procesos
+        until = time.monotonic() + 15
+        while time.monotonic() < until and ("entrelineas" in _command(pid) or core.running_lanes(settings)):
+            time.sleep(.2)
+        if _free(host, port):
+            return
+    raise AppError("sigue_abierta", "No he podido cerrar la Entre Líneas que ya estaba abierta. Cierra su ventana del Terminal (es esta misma si pulsaste Ctrl Z), "
+                   f"abre otra y pega: {OPEN_AGAIN}")
+
+
+def _browse(url: str) -> None:
+    # `webbrowser` pasa en Mac por AppleScript, y si falla no lo dice. `open` es lo que usa el propio sistema.
+    if sys.platform != "darwin" or subprocess.run(["/usr/bin/open", url], check=False).returncode:
+        webbrowser.open(url)
 
 
 def show(url: str) -> None:
     """Aparte: algún navegador no devuelve el control hasta que se cierra."""
-    threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+    threading.Thread(target=_browse, args=(url,), daemon=True).start()
 
 
 def _free(host: str, port: int) -> bool:
@@ -176,11 +199,19 @@ def serve(host: str | None = None, port: int | None = None, with_worker: bool = 
         ports = range(p, min(p + 10, 65536))
         for port_ in ports:
             open_ = _health(h, port_)
-            if open_ and open_.get("data_dir") == str(settings.data_dir):
-                return _show_open(f"http://{h}:{port_}", open_)
-        if not _free(h, p) and _paused(settings):
-            raise AppError("no_responde", "Entre Líneas ya está abierta, pero no responde. Cierra la ventana del Terminal donde la abriste (es esta misma si pulsaste Ctrl Z), "
-                           f"abre otra y pega: {OPEN_AGAIN}")
+            if not open_ or open_.get("data_dir") != str(settings.data_dir):
+                continue
+            if open_.get("code") == LOADED:
+                print(f"Entre Líneas ya estaba abierta en http://{h}:{port_}. La enseño en el navegador.", flush=True)
+                _browse(f"http://{h}:{port_}")
+                return 0
+            print("Entre Líneas se ha actualizado y seguía abierta la versión anterior. La cierro y abro la nueva.", flush=True)
+            _close_open(settings, h, port_)
+            break
+        else:
+            if not _free(h, p) and _ours(settings):
+                print("Entre Líneas ya estaba abierta, pero no responde. La cierro y la vuelvo a abrir.", flush=True)
+                _close_open(settings, h, p)
         p = next((port_ for port_ in ports if _free(h, port_)), p)
     check_port(h, p)
     url = f"http://{h}:{p}"

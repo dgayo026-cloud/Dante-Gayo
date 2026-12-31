@@ -59,7 +59,7 @@ cd ~/Dante-Gayo && make abrir
 Se abre sola en el navegador, en <http://127.0.0.1:8765>. La primera vez, y cuando se actualiza, prepara antes la interfaz y tarda un poco más. Deja el terminal abierto mientras la uses. Para cerrar, `Ctrl C` en el terminal; al volver a abrir está todo como
 lo dejaste.
 
-Para actualizarla, ciérrala antes con `Ctrl C` y pega:
+Para actualizarla, pega esto. Si estaba abierta, la cierra y abre la nueva:
 
 ```sh
 cd ~/Dante-Gayo && git pull && make abrir

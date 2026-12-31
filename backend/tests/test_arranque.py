@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -131,45 +132,39 @@ def test_puerto_de_otro_programa_o_version_anterior_abierta(tmp_path, monkeypatc
         assert server.serve(port=port, browser=True) == 0 and seen == [f"http://127.0.0.1:{port}"]
         for old in ({}, {"code": server.LOADED - 60}):
             say(**old)
-            with pytest.raises(AppError, match="sigue abierta la versión anterior"):
+            with pytest.raises(AppError, match="No he podido cerrar"):
                 server.serve(port=port, browser=True)
         assert len(seen) == 1 and len(served) == 1
         busy.shutdown()
 
 
 @pytest.mark.lento
-def test_en_pausa_con_ctrl_z_no_se_abre_otra_encima(tmp_path, monkeypatch):
-    """La que está en pausa tiene el puerto y no contesta: abrir otra en el siguiente pondría dos juegos de procesos sobre los mismos datos."""
+@pytest.mark.parametrize("paused", [False, True], ids=["versión anterior", "en pausa con Ctrl Z"])
+def test_si_ya_estaba_abierta_y_no_vale_la_cierra_y_abre_la_nueva(tmp_path, monkeypatch, capsys, paused):
+    """Dos juegos de procesos sobre los mismos datos no, y pedirle a la persona que busque la otra ventana, tampoco."""
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "index.html").write_text("x")
     settings = Settings(data_dir=tmp_path / "datos", frontend_dist=dist)
-    settings.ensure_dirs()
-    with db.connect(settings.db_path) as conn:
-        db.migrate(conn)
     monkeypatch.setattr(server, "get_settings", lambda: settings)
-    served = []
+    served, port = [], _free_port()
     monkeypatch.setattr(server.Server, "run", lambda self: served.append(self.config.port))
-    worker = subprocess.Popen([sys.executable, "-m", "entrelineas.cli", "worker", "--lane", "media"], env={**os.environ, "ENTRELINEAS_DATOS": str(settings.data_dir)}, stderr=subprocess.DEVNULL)
+    code = "import entrelineas.config as c; c.LOADED = 1; from entrelineas.server import serve; import sys; sys.exit(serve(port=int(sys.argv[2])))"
+    old = subprocess.Popen([sys.executable, "-c", code, "entrelineas serve", str(port)], env={**os.environ, "ENTRELINEAS_DATOS": str(settings.data_dir)},
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
-        with socket.socket() as mute:
-            mute.bind(("127.0.0.1", 0))
-            mute.listen()
-            port = mute.getsockname()[1]
-            until(core.alive_file(settings, "media").is_file)
-            worker.send_signal(signal.SIGSTOP)
-            old = time.time() - 3600
-            os.utime(core.alive_file(settings, "media"), (old, old))
-            with pytest.raises(AppError, match="no responde") as e:
-                server.serve(port=port, browser=True, with_worker=False)
-            assert "make abrir" in e.value.message and served == []
-            worker.kill()
-            worker.wait()
-            core.alive_file(settings, "media").write_text(f"media-{os.getpid()}")      # el PID ahora es de otro programa
-            assert server.serve(port=port, browser=True, with_worker=False) == 0 and len(served) == 1
+        until(lambda: server._health("127.0.0.1", port) and len(core.running_lanes(settings)) == len(core.LANES))
+        if paused:
+            os.killpg(old.pid, signal.SIGSTOP)
+        assert server.serve(port=port, browser=True, with_worker=False) == 0
+        assert served == [port] and ("no responde" if paused else "versión anterior") in capsys.readouterr().out
+        assert old.wait(5) is not None and core.running_lanes(settings) == []
     finally:
-        worker.kill()
-        worker.wait()
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(old.pid, signal.SIGKILL)
+        old.wait()
+    core.alive_file(settings, "media").write_text(f"media-{os.getpid()}")
+    assert server._ours(settings) is None, "un PID reutilizado por otro programa no se toca"
 
 
 def test_sin_interfaz_compilada_lo_dice_y_no_abre_nada(tmp_path, monkeypatch):
