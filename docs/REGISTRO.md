@@ -44,8 +44,8 @@ Decisiones, órdenes comprobadas, resultados y siguiente hito. Lo que no aparece
 
 ## Pruebas ejecutadas
 
-En Linux, CPU de 4 núcleos y 15 GB de memoria, sin tarjeta gráfica. **En un Mac con chip de Apple arrancan el servidor y sus cuatro procesos**, pero la interfaz
-todavía no se ha visto allí: no compilaba porque dos módulos, `receiving.ts` y `Receiving.tsx`, solo se distinguían por la mayúscula y el disco de un Mac
+En Linux, CPU de 4 núcleos y 15 GB de memoria, sin tarjeta gráfica. **En un Mac con chip de Apple la aplicación se instala y se abre
+en el navegador**; importar, etiquetar y analizar un partido propio allí está por ver. Al principio la interfaz no compilaba porque dos módulos, `receiving.ts` y `Receiving.tsx`, solo se distinguían por la mayúscula y el disco de un Mac
 no la distingue. Está corregido y probado en Linux sobre un disco que tampoco la distingue (ciopfs), donde antes daba el mismo error; `nombres.test.ts` evita que se repita. Las pruebas no se han ejecutado en Mac. En Linux se ha probado además, desde una copia limpia, con las versiones que
 instala hoy Homebrew: FFmpeg 9.1 y Node 26. De ahí salieron estos arreglos: Python queda fijado en 3.13 (ONNX Runtime no tiene versión para 3.15), el HDR del iPhone se
 convierte también sin el filtro `zscale`, que el FFmpeg de Homebrew no trae, y `make instalar` avisa si el Mac es Intel o tiene un macOS anterior al 15.
