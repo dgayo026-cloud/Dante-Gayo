@@ -9,7 +9,7 @@ import { Icon } from '../icons.tsx'
 import type { Playback } from '../playback.ts'
 import type { RouteOverlay } from './draw.ts'
 import { buildLayout, labelSides } from './layout.ts'
-import { piles } from './trains.ts'
+import { LENGTH, piles } from './trains.ts'
 import { attachKeys, attachPointer } from './view3d/gestures.ts'
 import { canDo3d } from './view3d/support.ts'
 import { Stage, type View } from './stage.ts'
@@ -49,34 +49,54 @@ const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).jo
 /** Hacia dónde se aparta el nivel de una zona, de más cerca a más lejos. */
 const ASIDE = [16, 24, 32, 42, 54, 68].flatMap(r => Array.from({ length: 16 }, (_, i) => [r * Math.sin((i * Math.PI) / 8), r * Math.cos((i * Math.PI) / 8)] as const))
 
+const CLASS_LENGTH = Object.entries(LENGTH)
 /** Sitios del nombre de un tren cuando a su derecha no cabe. */
 const PLACES = ['a-la-izquierda', 'a-los-pies', 'encima']
 
 /** Aparta el nombre de los trenes que, a la derecha, taparía el de una estación u otro tren. Con el plano lejos los
  *  símbolos se juntan, y en 3D las estaciones se levantan sobre lo que tienen detrás: el nivel de cada zona, que es lo
- *  que menos ocupa, busca al lado un sitio donde se lea. */
-function dodge(marks: HTMLElement, lines: DOMRect[]) {
+ *  que menos ocupa, busca al lado un sitio donde se lea.
+ *  `stay`: estaciones cuyo nombre no se cambia de lado, porque al otro tapaba el número de un tren. */
+function dodge(marks: HTMLElement, lines: DOMRect[], stay = new Set<HTMLElement>()) {
   const trains = [...marks.querySelectorAll<HTMLElement>('[data-tren]')]
   for (const el of trains) el.classList.remove(...PLACES)
   // En 3D cada tren se dibuja con su tamaño en la escena: el número de uno no puede caer sobre los vagones de otro.
   const solid = !!marks.closest('.plano-3d'), shared = (r: DOMRect, o: DOMRect) => Math.max(0, Math.min(r.right, o.right) - Math.max(r.left, o.left)) * Math.max(0, Math.min(r.bottom, o.bottom) - Math.max(r.top, o.top))
-  const bodies = trains.map(el => { const r = el.getBoundingClientRect(), half = Math.max(0, (parseFloat(el.style.getPropertyValue('--medio')) || 0) - 8); return new DOMRect(r.left + 30 - half, r.top + r.height / 2 - 7, solid ? half * 2 : 0, 14) })
+  const bodies = trains.map(el => {
+    const r = el.getBoundingClientRect(), half = solid ? Math.max(0, (parseFloat(el.style.getPropertyValue('--medio')) || 0) - 8) : CLASS_LENGTH.find(([c]) => el.classList.contains(c))![1] / 2
+    return new DOMRect(r.left + 30 - half, r.top + r.height / 2 - 7, half * 2, 14)
+  })
+  const flipped: { el: HTMLElement; r: DOMRect }[] = []
   if (marks.classList.contains('lejos')) {
     // Con las estaciones tan juntas, un nombre puede caer sobre la gente que espera en la de al lado: se pone al otro lado de la suya.
     const all = [...marks.querySelectorAll<HTMLElement>('.estacion')].map(el => ({ el, name: el.querySelector('.rotulo')!, node: el.querySelector('.nodo')!.getBoundingClientRect() })), put: DOMRect[] = []
-    for (const q of all) q.el.classList.remove('nombre-encima', 'nombre-debajo')
+    for (const q of all) q.el.classList.remove('nombre-encima', 'nombre-debajo', 'aviso-breve', 'cede', 'cede-mas')
+    const beneath = new Map<HTMLElement, HTMLElement[]>()
     for (const q of all) {
-      const cost = (r: DOMRect) => all.reduce((n, o) => n + (o === q ? 0 : 3 * shared(r, o.node)), 0) + put.reduce((n, o) => n + shared(r, o), 0) + bodies.reduce((n, o) => n + shared(r, o), 0)
+      const cost = (r: DOMRect) => all.reduce((n, o) => n + (o === q ? 0 : 3 * shared(r, o.node)), 0) + put.reduce((n, o) => n + shared(r, o), 0) + bodies.reduce((n, o) => n + 3 * shared(r, o), 0)
       let r = q.name.getBoundingClientRect()
       const n = r.width ? cost(r) : 0
-      if (n > 30) {
+      if (n > 30 && !stay.has(q.el)) {
         const other = r.top < q.node.top ? 'nombre-debajo' : 'nombre-encima'
         q.el.classList.add(other)
         const moved = q.name.getBoundingClientRect()
-        if (cost(moved) < n * 0.6) r = moved; else q.el.classList.remove(other)
+        if (cost(moved) < n * 0.6) { r = moved; flipped.push({ el: q.el, r }) } else q.el.classList.remove(other)
       }
       put.push(r)
+      // Lo que aún pise la cuenta de otra estación pasa por debajo de ella, y el aviso se queda en el icono y el número.
+      const onto = (r: DOMRect) => all.reduce((n, o) => n + (o === q ? 0 : shared(r, o.node)), 0), note = q.name.querySelector<HTMLElement>('.estado')
+      if (note) {
+        note.style.translate = ''
+        const bad = (dx = 0) => { const r = note.getBoundingClientRect(); return onto(new DOMRect(r.x + dx, r.y, r.width, r.height)) / (r.width * r.height) }
+        if (bad() > 0.15) {
+          q.el.classList.add('aviso-breve')
+          const dx = [0, 12, -12, 20, -20, 28, -28, 36, -36].reduce((a, b) => (bad(b) < bad(a) - 0.05 ? b : a), 0)
+          if (dx) note.style.translate = `${dx}px 0`
+        }
+      }
+      beneath.set(q.el, all.filter(o => o !== q && shared(r, o.node) > 12).map(o => o.el))
     }
+    for (const [el, over] of beneath) if (over.length) el.classList.add(over.some(o => beneath.get(o)!.length && !beneath.get(o)!.includes(el)) ? 'cede-mas' : 'cede')
   }
   const taken = [...marks.querySelectorAll('.estacion .rotulo, .estacion .nodo, .nota')].map(x => x.getBoundingClientRect())
   // El tejado de un refugio sobresale de su cartel.
@@ -94,7 +114,7 @@ function dodge(marks: HTMLElement, lines: DOMRect[]) {
   // Las estaciones van por encima: detrás de una, el número no se ve.
   const nodes = [...marks.querySelectorAll('.estacion .nodo')].map(x => x.getBoundingClientRect())
   for (const [i, el] of trains.entries()) {
-    const over = (r: DOMRect) => bodies.reduce((n, o, k) => n + (k === i ? 0 : 3 * shared(r, o)), nodes.reduce((n, o) => n + 2 * shared(r, o), 0))
+    const over = (r: DOMRect) => bodies.reduce((n, o, k) => n + (k === i || !solid ? 0 : 3 * shared(r, o)), nodes.reduce((n, o) => n + 2 * shared(r, o), 0))
     let box = text(el), least = covered(box) + over(box), chosen = ''
     for (const place of PLACES) {
       if (least <= 20) break
@@ -106,6 +126,8 @@ function dodge(marks: HTMLElement, lines: DOMRect[]) {
     el.classList.remove(...PLACES)
     if (chosen) el.classList.add(chosen)
     taken.push(box)
+    const hit = flipped.filter(q => shared(q.r, box) > box.width * box.height * 0.25)
+    if (hit.length) { for (const q of hit) stay.add(q.el); return dodge(marks, lines, stay) }
   }
   // Las estaciones llevan reborde y los trenes se dibujan en el lienzo, dentro de la parte vacía de su botón.
   const pad = (el: Element, x: number, y: number) => { const r = el.getBoundingClientRect(); taken.push(new DOMRect(r.x - x, r.y - y, r.width + x * 2, r.height + y * 2)) }
@@ -268,9 +290,9 @@ export function CityMap(props: CityMapProps) {
               : <span className="nodo" style={{ '--n': Math.min(1, waiting / 90) } as CSSProperties}>{waiting > 0 && <b>{waiting}</b>}{first > 0 && <i className="cruz"><Icon name="prioritario" size={9} />{first}</i>}</span>}
             <span className="rotulo">
               <span className="nombre">{st.name}</span>
-              {danger === 'cortada' ? <span className="estado grave"><Icon name="ola" size={11} />inundada</span>
-                : isolated ? <span className="estado grave"><Icon name="candado" size={11} />aislada</span>
-                  : soon ? <span className="estado riesgo"><Icon name="ola" size={11} />en {soon}</span> : null}
+              {danger === 'cortada' ? <span className="estado grave"><Icon name="ola" size={11} /><i>inundada</i></span>
+                : isolated ? <span className="estado grave"><Icon name="candado" size={11} /><i>aislada</i></span>
+                  : soon ? <span className="estado riesgo"><Icon name="ola" size={11} /><i>en </i>{soon}</span> : null}
               {etas[st.id] && <span className="estado llegada"><Icon name="bandera" size={11} />{etas[st.id]}</span>}
             </span>
           </button>

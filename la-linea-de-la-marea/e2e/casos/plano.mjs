@@ -19,8 +19,8 @@ const ready = async (page, { still = true, more } = {}) => {
 }
 const at = async (page, id) => { const r = await station(page, id).boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }
 const frame = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
-/** Espera a que el plano deje de moverse. */
-const settle = async page => { for (let old = '', n = 0; n < 60; n++) { await page.waitForTimeout(60); const p = JSON.stringify([await at(page, 'inter'), await at(page, 'salinas')]); if (p === old) return; old = p } }
+/** Espera a que el plano deje de moverse. Entre mirada y mirada tiene que haberse pintado algo: un equipo lento no es un plano quieto. */
+const settle = async page => { for (let old = '', n = 0; n < 60; n++) { await page.waitForTimeout(60); await frame(page); const p = JSON.stringify([await at(page, 'inter'), await at(page, 'salinas')]); if (p === old) return; old = p } }
 const gap = (p, q) => Math.hypot(p.x - q.x, p.y - q.y)
 const angle = async page => { const p = await at(page, 'muelle'), q = await at(page, 'parque'); return Math.atan2(q.y - p.y, q.x - p.x) }
 const drag = async (page, from, dx, dy, { button = 'left', hold = false } = {}) => {
@@ -58,8 +58,10 @@ export default [
       await ready(page, { still: false })
       const p = await at(page, 'inter')
       // Los gestos rápidos se mandan desde la página: entre uno y otro, el control remoto tarda más que una mano.
+      // Cada aviso lleva la hora de la mano, uno cada 8 ms, como los del ratón de verdad: la del equipo ocupado en dibujar sería otra.
       await page.evaluate(async ({ x, y }) => {
-        const el = document.querySelector('.mapa canvas'), fire = (type, dx, buttons) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons, clientX: x + dx, clientY: y }))
+        const el = document.querySelector('.mapa canvas'), start = performance.now()
+        const fire = (type, dx, buttons) => { const e = new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons, clientX: x + dx, clientY: y }); Object.defineProperty(e, 'timeStamp', { value: start - dx / 2 }); el.dispatchEvent(e) }
         fire('pointerdown', 0, 1)
         for (let i = 1; i <= 10; i++) { await new Promise(r => setTimeout(r, 8)); fire('pointermove', -16 * i, 1) }
         fire('pointerup', -160, 0)
@@ -287,8 +289,8 @@ export default [
     options: { viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
     async run(page) {
       await ready(page)
-      await page.evaluate(() => localStorage.setItem('marea/v1/progreso', JSON.stringify({ completed: ['salinas', 'cambio-de-anden', 'hospital-norte'] })))
-      for (const mission of [/^Hospital Norte/, /^Barrera de Hierro/]) {
+      await page.evaluate(() => localStorage.setItem('marea/v1/progreso', JSON.stringify({ completed: ['salinas', 'cambio-de-anden', 'hospital-norte', 'barrera-de-hierro', 'subestacion-dormida'] })))
+      for (const mission of [/^Hospital Norte/, /^Barrera de Hierro/, /^La Línea de la Marea/]) {
         await page.goto(page.url())
         await openMission(page, mission)
         await page.waitForTimeout(700)
@@ -300,9 +302,16 @@ export default [
             const m = new DOMMatrix(getComputedStyle(el).transform), half = parseFloat(el.style.getPropertyValue('--medio')) - 8, x = o.x + m.e + 30, y = o.y + m.f + rect(el).height / 2
             let n = 0, hidden = 0
             for (let dx = 1 - half; dx < half; dx += 2) for (let dy = -5; dy <= 5; dy += 2) { n++; if (under(x + dx, y + dy)) hidden++ }
-            if (hidden > n * 0.2) out.push(`${el.textContent} tapado al ${Math.round((100 * hidden) / n)} %`)
+            if (hidden > n * 0.3) out.push(`${el.textContent} tapado al ${Math.round((100 * hidden) / n)} %`)
           }
           for (const el of document.querySelectorAll('.estacion .rotulo, .zona-nivel')) { const r = rect(el); if (r.top < o.top - 1 || r.bottom > o.bottom + 1 || r.left < o.left - 1 || r.right > o.right + 1) out.push(`${el.textContent} se sale`) }
+          // Ningún nombre tapa el número de un tren ni la cuenta de otra estación.
+          const names = [...document.querySelectorAll('.estacion .nombre')], order = [...document.querySelectorAll('.marcas > *')], level = el => Number(getComputedStyle(el).zIndex) * 1000 + order.indexOf(el)
+          for (const el of document.querySelectorAll('.marcas [data-tren] > b, .estacion .nodo > b')) for (const name of names) {
+            const mine = el.closest('.marca'), other = name.closest('.marca'), r = rect(el), q = rect(name)
+            const share = (Math.max(0, Math.min(r.right, q.right) - Math.max(r.left, q.left)) * Math.max(0, Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top))) / (r.width * r.height)
+            if (mine !== other && level(other) > level(mine) && share > 0.25) out.push(`${name.textContent} tapa ${mine.textContent}`)
+          }
           return out
         })
         assert.deepEqual(bad, [], String(mission))

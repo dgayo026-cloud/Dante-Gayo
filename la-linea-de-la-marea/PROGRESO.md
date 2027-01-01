@@ -6,8 +6,8 @@ Punto de reanudación, no documento de diseño.
 
 ## Órdenes comprobadas
 - `npm run dev` abre el juego en http://localhost:5190
-- `npm test` (560 pruebas) · `npm run typecheck` · `npm run build` · `npm run build:unico`
-- `npm run e2e` juega en Chromium 74 casos (necesita Playwright instalado aparte). Admite un filtro: `npm run e2e -- editor`
+- `npm test` (566 pruebas) · `npm run typecheck` · `npm run build` · `npm run build:unico`
+- `npm run e2e` juega en Chromium 75 casos (necesita Playwright instalado aparte). Admite un filtro: `npm run e2e -- editor`
 - `node e2e/fichero.mjs` prueba la versión de un solo fichero, después de `npm run build:unico`
 - `npm run catalogo` repite las partidas de referencia y señala el primer turno que no cuadre. Con `-- fijar` guarda las huellas nuevas
 - `npm run simular` rehace `docs/SIMULACION.md`

@@ -78,10 +78,10 @@ describe('cámara 3D', () => {
     expect(r.now.yaw).toBe(0)
   })
   it('soltar en marcha sigue un poco, y se para; parar antes de soltar no', () => {
-    const go = (pause: number) => {
+    const go = (pause: number, painted = false) => {
       const r = rig()
       r.hold(600, 350)
-      for (let i = 1; i <= 8; i++) r.drag(600 + i * 15, 350, i * 16)
+      for (let i = 1; i <= 8; i++) { r.drag(600 + i * 15, 350, i * 16); if (painted) r.step(16, i * 16) }
       const x = r.now.x
       r.release(8 * 16 + pause)
       const time = settle(r)
@@ -91,7 +91,17 @@ describe('cámara 3D', () => {
     expect(fling.run).toBeGreaterThan(60)
     expect(fling.run).toBeLessThan(400)
     expect(fling.time).toBeLessThan(2000)
+    expect(go(5, true).run).toBeCloseTo(fling.run)
     expect(go(150).run).toBeLessThan(0.5)
+  })
+  it('en un equipo a siete imágenes por segundo también sigue al soltar', () => {
+    const r = rig()
+    r.hold(600, 350)
+    for (let i = 1; i <= 4; i++) { r.drag(600 + i * 70, 350, i * 140); r.step(140, i * 140) }
+    const x = r.now.x
+    r.release(565)
+    settle(r)
+    expect((x - r.now.x) * r.scaleOf()).toBeGreaterThan(50)
   })
   it('se comporta igual a 30 que a 144 imágenes por segundo', () => {
     const run = (dt: number) => {
@@ -172,6 +182,40 @@ describe('cámara 3D', () => {
       const s = r.project(held)
       expect(Math.hypot(s.x - 192, s.y - 540)).toBeLessThan(3)
     }
+  })
+  it('mover la cámara con el teclado mientras se tiene cogido el plano tampoco, ni lo lanza al soltar', () => {
+    for (const keys of [{ yaw: 1 }, { pitch: -1 }, { x: -1 }, { zoom: 1 }]) for (const still of [false, true]) {
+      const r = rig({ still })
+      r.hold(150, 560)
+      for (let i = 1; i <= 4; i++) r.drag(150 + i * 10, 560 - i * 5, i * 16)
+      r.steer(keys, 64)
+      for (let t = 80; t <= 700; t += 16) r.step(16, t)
+      r.steer({ yaw: 0, pitch: 0, x: 0, zoom: 0 }, 700)
+      settle(r)
+      const spot = { x: 500, y: 0, z: 320 }, before = r.project(spot), at = { x: before.x, y: before.y }
+      r.drag(192, 540, 1400)
+      r.release(1410)
+      settle(r)
+      const after = r.project(spot)
+      expect(Math.hypot(after.x - at.x, after.y - at.y)).toBeLessThan(6)
+    }
+  })
+  it('acercar justo antes de soltar en marcha no da un impulso de más', () => {
+    const go = (zoom: boolean) => {
+      const r = rig(), spot = () => { const s = r.project({ x: 500, y: 0, z: 320 }); return { x: s.x, y: s.y } }
+      r.hold(200, 520)
+      for (let i = 1; i <= 10; i++) { if (zoom && i === 8) r.zoom(1.2); r.drag(200 + i * 6, 520, i * 16) }
+      const a = spot()
+      r.release(165)
+      settle(r)
+      const b = spot()
+      return { x: b.x - a.x, y: b.y - a.y }
+    }
+    const plain = go(false), zoomed = go(true)
+    expect(plain.x).toBeGreaterThan(20)
+    expect(Math.abs(zoomed.y)).toBeLessThan(5)
+    expect(zoomed.x).toBeGreaterThan(-1)
+    expect(zoomed.x).toBeLessThan(plain.x * 1.6)
   })
   it('posar dos dedos quietos durante un viaje tampoco lo deja a medias', () => {
     const r = rig()

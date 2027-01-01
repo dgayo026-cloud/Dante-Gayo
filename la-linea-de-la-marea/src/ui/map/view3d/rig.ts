@@ -58,6 +58,8 @@ export class Rig {
   private slip = 0
   /** Dónde está el cursor mientras hay algo cogido. */
   private at = { x: 0, y: 0 }
+  /** Cómo quedó la cámara tras el último gesto. Si ya no está así, la ha movido otra cosa: una tecla, la rueda, un viaje. */
+  private seat: Pose | null = null
   /** Adónde iba la cámara cuando el botón la paró. Si al final era un clic, termina el viaje. */
   private pending: Pose | null = null
 
@@ -136,11 +138,21 @@ export class Rig {
     this.halt()
     this.pending = trip
     this.held = true
+    this.grip(px, py)
+  }
+  private grip(px: number, py: number): void {
     this.at = { x: px, y: py }
     // Desde el horizonte se coge el suelo de algo más abajo: si no, un gesto corto tiraría la ciudad entera de lado.
     this.slip = Math.max(0, this.horizon() - py)
     this.anchor = this.surface(px, py + this.slip)
     this.pivot = null
+    this.trail = []
+    this.seat = { ...this.now }
+  }
+  /** Si algo ha movido la cámara con el plano cogido, se vuelve a coger bajo el cursor. Si no, el plano saltaría, o saldría lanzado al soltar. */
+  private regrip(): void {
+    const s = this.seat, n = this.now
+    if (s && (s.x !== n.x || s.z !== n.z || s.dist !== n.dist || s.yaw !== n.yaw || s.pitch !== n.pitch)) this.grip(this.at.x, this.at.y)
   }
   /** Se suelta sin haber arrastrado. */
   drop(): void {
@@ -152,24 +164,28 @@ export class Rig {
   /** El punto cogido vuelve a quedar bajo el cursor. Uno a uno: no hay sensibilidad que valga. */
   drag(px: number, py: number, t: number): void {
     if (!this.anchor) return
-    const top = this.horizon(), row = py + this.slip, level = this.anchor.y, p = this.ground(px, Math.max(row, top), level), reach = this.now.dist * 1.2
+    this.regrip()
+    const top = this.horizon(), row = py + this.slip, level = this.anchor!.y, p = this.ground(px, Math.max(row, top), level), reach = this.now.dist * 1.2
     // Más arriba de esa fila se sigue tirando al ritmo de justo debajo. Se mide en la columna del centro para no ir de lado.
     if (row < top) { const a = this.ground(this.cx, top, level), b = this.ground(this.cx, 2 * top - row, level); p.x += a.x - b.x; p.z += a.z - b.z }
     this.at = { x: px, y: py }
-    this.now.x += clamp(this.anchor.x - p.x, -reach, reach)
-    this.now.z += clamp(this.anchor.z - p.z, -reach, reach)
+    this.now.x += clamp(this.anchor!.x - p.x, -reach, reach)
+    this.now.z += clamp(this.anchor!.z - p.z, -reach, reach)
     this.goal.x = this.now.x
     this.goal.z = this.now.z
     this.confine(this.now)
     this.confine(this.goal)
+    this.seat = { ...this.now }
     this.mark(t)
   }
   /** Gira e inclina con el ratón alrededor de lo que hay en el centro. `dx` y `dy` en píxeles. */
   orbit(dx: number, dy: number, t: number): void {
     if (this.flat) return
+    this.regrip()
     this.pivot ??= this.surface(this.cx, this.cy, this.goal)
     this.turn(-dx * 0.0055 * this.sense, dy * 0.0042 * this.sense, this.pivot)
     this.now = { ...this.goal }
+    this.seat = { ...this.now }
     this.mark(t)
   }
   /** Cambia giro e inclinación sin que se mueva de su sitio en pantalla el punto `about`, o lo que haya en el centro. */
@@ -198,7 +214,6 @@ export class Rig {
     this.moved = true
     if (direct || this.still || this.held) this.now = { ...g }
     this.pending = null
-    if (this.held) { this.slip = row - py; this.anchor = this.surface(px, row) }
   }
   /** Dos dedos: arrastra, acerca y gira a la vez, con el punto medio cogido. `turn` es lo que han girado los dedos. */
   pinch(from: { x: number; y: number }, to: { x: number; y: number }, factor: number, turn: number, t: number): void {
@@ -219,8 +234,9 @@ export class Rig {
     this.held = false
     this.anchor = null
     this.pivot = null
-    const last = this.trail.at(-1), first = this.trail.find(p => t - p.t < 110)
-    if (!this.still && last && first && last !== first && t - last.t < FRESH) {
+    // A pocas imágenes por segundo puede haber un solo aviso reciente: entonces cuenta desde el anterior.
+    const last = this.trail.at(-1), prior = this.trail.at(-2), first = this.trail.find(p => p !== last && t - p.t < 110) ?? (last && prior && last.t - prior.t < 250 ? prior : null)
+    if (!this.still && last && first && t - last.t < FRESH) {
       const dt = Math.max(16, last.t - first.t), top = this.now.dist * 0.0022
       const v = { x: (last.x - first.x) / dt, z: (last.z - first.z) / dt, yaw: (last.yaw - first.yaw) / dt, pitch: (last.pitch - first.pitch) / dt }
       const speed = Math.hypot(v.x, v.z), k = speed > top ? top / speed : 1
