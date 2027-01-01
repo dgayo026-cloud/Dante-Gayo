@@ -1,35 +1,38 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, ArrowLeftRight, ArrowRight } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from '@/api/client'
 import { keys, refresh, useFormats } from '@/api/queries'
-import type { Team } from '@/api/types'
-import { ColorField } from '@/features/library/ColorField'
+import type { Id, Team } from '@/api/types'
 import { t } from '@/i18n'
-import { Button, Field, Input, Notice, Segmented } from '@/ui'
+import { Button, Field, Notice, Segmented, toastError } from '@/ui'
 import { AttackPitch } from './AttackPitch'
 import { useMatchAction, useSetup } from './context'
+import { NameBox } from './NameBox'
+import { namesakes, teamOption, type Known } from './names'
 import { homeAttacks, opposite, ownAttacks, periodSlots, proposedSide, type PeriodSlot, type Side } from './periods'
+import { SameName } from './SameName'
+import { ShirtsPanel } from './ShirtsPanel'
 
 export function TeamsStep() {
   const { match } = useSetup()
-  const teams = useQuery({ queryKey: keys.teams(match.project_id), queryFn: () => api.teams(match.project_id) })
-  const refreshTeams = () => refresh(['teams'])
   const setOwn = useMatchAction(async (side: 'home' | 'away' | 'none') => {
     const own_side = side === 'none' ? null : side
     await api.updateMatch(match.id, { own_side })
     const id = side === 'home' ? match.home_team_id : side === 'away' ? match.away_team_id : null
     if (id) await api.updateTeam(id, { is_own: true })
-  }, refreshTeams)
+  }, () => refresh(['teams']))
   // Los dos a la vez: de uno en uno, el servidor vería un equipo jugando contra sí mismo. Cada uno conserva sus jugadas y sus jugadores.
-  const swap = useMatchAction(() => api.updateMatch(match.id, { home_team_id: match.away_team_id, away_team_id: match.home_team_id }))
+  const swap = useMatchAction(() => {
+    const { home, away } = match.kits       // cada equipo se lleva su camiseta al otro lado
+    return api.updateMatch(match.id, { home_team_id: match.away_team_id, away_team_id: match.home_team_id, ...((home || away) && { kits: { home: away ?? {}, away: home ?? {} } }) })
+  })
   const names = { home: match.home_team_name || t('biblioteca.campo_home'), away: match.away_team_name || t('biblioteca.campo_away') }
 
   return (
     <div className="col">
-      <p className="muted small">{t(match.kind === 'match' ? 'biblioteca.equipos_intro' : 'biblioteca.equipos_intro_libre')}</p>
-      <TeamSide side="home" teams={teams.data ?? []} onSaved={refreshTeams} />
-      <TeamSide side="away" teams={teams.data ?? []} onSaved={refreshTeams} />
+      <p className="muted small">{t(match.kind === 'match' ? 'preparar.equipos_intro' : 'biblioteca.equipos_intro_libre')}</p>
+      <div className="cfg-grid cfg-teams"><TeamSide side="home" /><TeamSide side="away" /></div>
       {match.home_team_id && match.away_team_id && (
         <div className="row"><Button size="sm" icon={<ArrowLeftRight size={14} />} busy={swap.isPending} onClick={() => swap.mutate()}>{t('biblioteca.equipos_intercambiar')}</Button><span className="small muted">{t('biblioteca.equipos_intercambiar_texto')}</span></div>
       )}
@@ -38,6 +41,7 @@ export function TeamsStep() {
         <Segmented label={t('biblioteca.equipos_cual')} value={match.own_side ?? 'none'} onChange={(v) => setOwn.mutate(v)}
           options={[{ value: 'home', label: names.home }, { value: 'away', label: names.away }, { value: 'none', label: t('biblioteca.equipos_ninguno') }]} />
       </div>
+      {(match.kind === 'match' || match.home_team_id || match.away_team_id) && <ShirtsPanel />}
       <Directions />
     </div>
   )
@@ -45,36 +49,32 @@ export function TeamsStep() {
 
 const sideName = (side: Side) => t(side === 'left' ? 'biblioteca.izquierda' : 'biblioteca.derecha').toLowerCase()
 
-/** Escribir un nombre elige el equipo si ya existe y lo crea si no. */
-function TeamSide({ side, teams, onSaved }: { side: 'home' | 'away'; teams: Team[]; onSaved: () => void }) {
+/** Elegir de la lista pone ese equipo. Escribir un nombre nuevo lo crea; si ya hay uno que se llama igual, se pregunta. */
+function TeamSide({ side }: { side: 'home' | 'away' }) {
   const { match } = useSetup()
-  const id = side === 'home' ? match.home_team_id : match.away_team_id
-  const saved = (side === 'home' ? match.home_team_name : match.away_team_name) ?? ''
-  const team = teams.find((x) => x.id === id) ?? match.teams.find((x) => x.id === id)
-  const [name, setName] = useState(saved)
-  useEffect(() => setName(saved), [saved])
-  const key = side === 'home' ? 'home_team_id' : 'away_team_id'
-  const assign = useMatchAction(async (text: string) => {
-    if (!text) return api.updateMatch(match.id, { [key]: null })
-    const existing = teams.find((x) => x.name.toLocaleLowerCase() === text.toLocaleLowerCase())
-    const target = existing ?? (await api.createTeam({ project_id: match.project_id, name: text }))
-    return api.updateMatch(match.id, { [key]: target.id })
-  }, onSaved)
-  const color = useMatchAction((b: Partial<Team>) => api.updateTeam(id!, b), onSaved)
-  const commit = () => { const text = name.trim(); if (text !== saved) assign.mutate(text) }
+  const teams = useQuery({ queryKey: keys.teams(match.project_id), queryFn: () => api.teams(match.project_id) })
+  const [saved, other] = side === 'home' ? [match.home_team_name ?? '', match.away_team_id] : [match.away_team_name ?? '', match.home_team_id]
+  const [ask, setAsk] = useState<{ name: string; same: Known[] } | null>(null)
+  const [round, setRound] = useState(0)
+  const options = (list: Team[]) => list.map((x) => (x.id === other ? { ...teamOption(x), blocked: t('preparar.equipo_es_el_otro') } : teamOption(x)))
+  const assign = useMatchAction(async (to: { id: Id | null } | { name: string }) => {
+    const id = 'name' in to ? (await api.createTeam({ project_id: match.project_id, name: to.name })).id : to.id
+    return api.updateMatch(match.id, side === 'home' ? { home_team_id: id } : { away_team_id: id })
+  }, () => { setAsk(null); refresh(['teams']) })
+  const typed = async (name: string) => {
+    if (!name) return assign.mutate({ id: null })
+    const q = teams.data ? teams : await teams.refetch()      // sin la lista no se sabe si ya existe
+    if (!q.data) return toastError(q.error)
+    const same = namesakes(name, options(q.data))
+    if (same.length) setAsk({ name, same }); else assign.mutate({ name })
+  }
   return (
-    <div className="cfg-team">
+    <>
       <Field label={t(side === 'home' ? 'biblioteca.campo_home' : 'biblioteca.campo_away')}>
-        {(p) => <Input {...p} value={name} list="cfg-teams" placeholder={t('biblioteca.equipo_nombre_ejemplo')} onChange={(e) => setName(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit() }} />}
+        {(p) => <NameBox key={round} id={p.id} eager value={saved} known={options(teams.data ?? [])} placeholder={t('biblioteca.equipo_nombre_ejemplo')} onPick={(k) => assign.mutate({ id: k.id })} onText={(x) => void typed(x)} />}
       </Field>
-      {side === 'home' && <datalist id="cfg-teams">{teams.map((x) => <option key={x.id} value={x.name} />)}</datalist>}
-      {team && (
-        <>
-          <ColorField label={t('biblioteca.equipo_color')} value={team.color_primary} onChange={(color_primary) => color.mutate({ color_primary })} />
-          {team.color_primary && <ColorField label={t('biblioteca.equipo_color_2')} value={team.color_secondary} onChange={(color_secondary) => color.mutate({ color_secondary })} />}
-        </>
-      )}
-    </div>
+      {ask && <SameName kind="equipo" name={ask.name} options={ask.same} busy={assign.isPending} onSame={(k) => assign.mutate({ id: k.id })} onOther={() => assign.mutate({ name: ask.name })} onClose={() => { setAsk(null); setRound((n) => n + 1) }} />}
+    </>
   )
 }
 

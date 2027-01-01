@@ -9,10 +9,10 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field, FiniteFloat
 
 from .. import db
-from ..domain import locations
+from ..domain import locations, matches
 from ..errors import AppError
 from ..jobs import core
-from ..vision import calibration, identity, paths, review
+from ..vision import calibration, identity, paths, review, summary
 from .deps import Cfg, Conn, Read
 from .events import EventPatch
 
@@ -122,6 +122,61 @@ def update_track(conn: Conn, track_id: str, body: TrackPatch) -> dict:
         teams.remap(conn, out["run_id"])
     _settle(conn, out["asset_id"])
     return out
+
+
+# ── Camisetas ────────────────────────────────────────────────────────────────────────────────
+
+
+HEX = r"^#[0-9a-fA-F]{6}$"
+
+
+class ShirtSide(BaseModel):
+    """Un null quita el dato; lo que no llega se queda como está."""
+
+    group: str | None = None
+    shirt: str | None = Field(None, pattern=HEX)
+    keeper: str | None = Field(None, pattern=HEX)
+
+
+class ShirtExample(BaseModel):
+    asset_id: str
+    t: FiniteFloat = Field(ge=0)
+    x: FiniteFloat = Field(ge=0, le=1)
+    y: FiniteFloat = Field(ge=0, le=1)
+    side: Literal["home", "away"]
+
+
+class ShirtsInput(BaseModel):
+    home: ShirtSide | None = None
+    away: ShirtSide | None = None
+    examples: list[ShirtExample] | None = Field(None, max_length=24)
+
+
+@router.get("/matches/{match_id}/shirts")
+def get_shirts(conn: Read, match_id: str) -> dict:
+    from ..vision import shirts
+    return shirts.view(conn, match_id)
+
+
+@router.post("/matches/{match_id}/shirts/sample", status_code=201)
+def sample_shirts(conn: Conn, match_id: str) -> dict:
+    from ..clocks import Timeline
+    from ..vision import shirts
+    shirts.instants(Timeline.load(conn, match_id))      # si todavía no hay vídeo donde mirar, se dice ya
+    return matches.job_view(core.enqueue(conn, "shirts", {"match_id": match_id}, match_id=match_id, dedupe_key=f"shirts:{match_id}"))
+
+
+@router.put("/matches/{match_id}/shirts")
+def confirm_shirts(conn: Conn, cfg: Cfg, match_id: str, body: ShirtsInput) -> dict:
+    from ..vision import shirts
+    sides = {s: side.model_dump(exclude_unset=True) for s in ("home", "away") if (side := getattr(body, s))}
+    return shirts.confirm(conn, cfg, match_id, sides, None if body.examples is None else [e.model_dump() for e in body.examples])
+
+
+@router.post("/matches/{match_id}/shirts/swap")
+def swap_shirts(conn: Conn, match_id: str) -> dict:
+    from ..vision import shirts
+    return shirts.swap(conn, match_id)
 
 
 # ── Identidad ────────────────────────────────────────────────────────────────────────────────
@@ -274,6 +329,11 @@ class Resolution(BaseModel):
 @router.get("/matches/{match_id}/review")
 def review_items(conn: Conn, match_id: str, status: Literal["open", "resolved", "dismissed", "deferred"] | None = None, kind: str | None = None) -> list[dict]:
     return review.items(conn, match_id, status, kind)
+
+
+@router.get("/matches/{match_id}/review/summary")
+def review_summary(conn: Conn, cfg: Cfg, match_id: str, player_id: str | None = None) -> dict:
+    return summary.summary(conn, cfg, match_id, player_id)
 
 
 @router.post("/review/{item_id}/resolve")

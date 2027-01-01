@@ -5,9 +5,12 @@
  */
 import { analisis } from './es/analisis'
 import { biblioteca } from './es/biblioteca'
+import { calendario } from './es/calendario'
 import { comun } from './es/comun'
 import { editor } from './es/editor'
 import { informes } from './es/informes'
+import { preparar } from './es/preparar'
+import { temporada } from './es/temporada'
 
 const flatten = <P extends string, D extends Record<string, string>>(prefix: P, d: D) =>
   Object.fromEntries(Object.entries(d).map(([k, v]) => [`${prefix}.${k}`, v])) as { [K in keyof D & string as `${P}.${K}`]: string }
@@ -15,6 +18,7 @@ const flatten = <P extends string, D extends Record<string, string>>(prefix: P, 
 export const es = {
   ...flatten('comun', comun), ...flatten('biblioteca', biblioteca), ...flatten('editor', editor),
   ...flatten('analisis', analisis), ...flatten('informes', informes),
+  ...flatten('calendario', calendario), ...flatten('preparar', preparar), ...flatten('temporada', temporada),
 }
 export type TextKey = keyof typeof es
 export type Locale = 'es' | 'ca' | 'en'

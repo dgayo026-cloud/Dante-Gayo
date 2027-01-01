@@ -48,9 +48,9 @@ export const SHORTCUTS: ShortcutDef[] = [
   })),
   def('matiz.saltar', 'editor.at_matiz_saltar', 'Shift+0', 'matizar', ['editor']),
 
-  def('rango.inicio', 'editor.at_rango_inicio', '[', 'rangos', ['editor']),
-  def('rango.fin', 'editor.at_rango_fin', ']', 'rangos', ['editor']),
-  def('rango.quitar', 'editor.at_rango_quitar', 'Escape', 'rangos', ['editor']),
+  def('rango.inicio', 'editor.at_rango_inicio', '[', 'rangos', ['editor', 'revision']),
+  def('rango.fin', 'editor.at_rango_fin', ']', 'rangos', ['editor', 'revision']),
+  def('rango.quitar', 'editor.at_rango_quitar', 'Escape', 'rangos', ['editor', 'revision']),
   def('rango.clip', 'editor.at_rango_clip', 'Shift+C', 'rangos', ['editor']),
   def('rango.revisado', 'editor.at_rango_revisado', 'Shift+R', 'rangos', ['editor']),
 
@@ -69,11 +69,14 @@ export const SHORTCUTS: ShortcutDef[] = [
 
   def('revision.aceptar', 'editor.at_aceptar', 'a', 'revision', ['revision']),
   def('revision.corregir', 'editor.at_corregir', 'c', 'revision', ['revision']),
+  def('revision.tramo', 'editor.at_tramo', 't', 'revision', ['revision']),
   def('revision.fusionar', 'editor.at_fusionar', 'f', 'revision', ['revision']),
   def('revision.rechazar', 'editor.at_rechazar', 'r', 'revision', ['revision']),
   def('revision.aplazar', 'editor.at_aplazar', 'd', 'revision', ['revision']),
-  def('revision.anterior', 'editor.at_elemento_anterior', 'ArrowUp', 'revision', ['revision'], true),
-  def('revision.siguiente', 'editor.at_elemento_siguiente', 'ArrowDown', 'revision', ['revision'], true),
+  def('revision.abrir', 'editor.at_abrir_momento', 'e', 'revision', ['revision']),
+  // Sin repetición: cada pendiente hay que mirarlo, y con la tecla un poco pulsada se pasarían dos.
+  def('revision.anterior', 'editor.at_elemento_anterior', 'ArrowUp', 'revision', ['revision']),
+  def('revision.siguiente', 'editor.at_elemento_siguiente', 'ArrowDown', 'revision', ['revision']),
   ...Array.from({ length: 9 }, (_, i): ShortcutDef => ({
     id: `candidato.${i + 1}`, get label() { return t('editor.at_candidato', { n: i + 1 }) }, key: String(i + 1), group: 'revision', scopes: ['revision'],
   })),

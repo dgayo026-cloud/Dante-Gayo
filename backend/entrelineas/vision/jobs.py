@@ -1,8 +1,11 @@
 """Trabajos de visión: `cuts`, `tracking`, `proposals`, `calibration_motion` y `models` (descargar los detectores).
 
 El seguimiento va en dos pasos. `observe` recorre el vídeo por trozos de unos 20 s y guarda lo que ve (detecciones, color y
-movimiento de cámara): es casi todo el tiempo y es lo que se conserva si se cancela. `link` une después las detecciones de todo
-el rango, sin imágenes, así que ninguna pista se parte por caer entre dos trozos.
+movimiento de cámara): es casi todo el tiempo. `link` une después las detecciones de todo el rango, sin imágenes, así que ninguna
+pista se parte por caer entre dos trozos.
+
+Lo visto se conserva junto al vídeo y solo depende de él, del detector y del muestreo: cambiar las camisetas o pasar de diez minutos
+a una parte entera no vuelve a mirar lo que ya se miró, y cancelar solo pierde el trozo en marcha.
 
 Un análisis nuevo no sustituye al anterior hasta que termina bien, y nunca toca lo que la persona ha confirmado.
 """
@@ -11,10 +14,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import sqlite3
 import time
+import zipfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -37,6 +42,7 @@ from .motion import CameraMotion, Pair
 from .track import CONFIGS, Tracker, TrackResult, track_ball
 
 VERSION = 6              # súbelo si cambia el resultado con la misma configuración: invalida los análisis reutilizables
+SEEN = 1                 # súbelo si cambia lo que da `observe`: obliga a mirar otra vez los vídeos
 PLANTED_S, PLANTED_H = 2.0, .2     # quien en 2 s o más apenas avanza 0,2 de su altura por segundo no se mueve del sitio
 CHUNK_S = 20.0
 WARM_UP_S = 1.0          # al reanudar, el detector y la cámara vuelven a coger el hilo antes del trozo
@@ -194,15 +200,19 @@ def tracking(ctx: JobContext) -> dict[str, Any]:
     digest = _hash(asset["sha256"], model, config, ranges, sorted(k.lower() for k in kits if k) if all(kits) else [])     # deciden qué grupos son los equipos
     run = _reusable(conn, asset["id"], digest)
     if run and run["status"] in ("done", "superseded"):
+        ctx.measure(reused=True)
         _activate(conn, run, a, b)
         return {"run_id": run["id"], "reused": True, **_after_run(ctx, run["id"])}
 
     fields = {"status": "running", "t_start": a, "t_end": b, "model": detector.model}
     run = db.update(conn, "analysis_runs", run["id"], fields) if run else db.insert(conn, "analysis_runs", {
         **fields, "match_id": asset["match_id"], "asset_id": asset["id"], "kind": "tracking", "profile": profile, "config": config, "config_hash": digest})
-    folder = service.home(ctx.settings, asset) / "analisis" / run["id"]
+    ctx.measure(video_s=round(intervals.total(ranges), 2), profile=profile, detector=model["name"], provider=detector.model.get("provider"),
+                resolution=f"{asset['width']}x{asset['height']}", bytes_in=asset["size_bytes"])
+    folder = _seen_folder(ctx, asset, model, config)
     try:
         seen, facts = _observe_all(ctx, asset, run, detector, ranges, folder)
+        ctx.measure(reused=facts["resumed_chunks"] > 0, bytes_out=sum(p.stat().st_size for p in folder.glob("*.npz")))
         with ctx.stage("pistas", .9, .95, "Uniendo a cada jugador entre fotogramas"):
             people, balls = link(seen, config["tracker"], (asset["width"] or 16) / (asset["height"] or 9), ball=config["ball"], on_progress=ctx.progress)
             analysed = len(seen.t) / config["hz"]
@@ -221,7 +231,9 @@ def tracking(ctx: JobContext) -> dict[str, Any]:
         db.update(conn, "analysis_runs", run["id"], {"status": "error"})
         raise
     _activate(conn, db.get(conn, "analysis_runs", run["id"]), a, b)
-    shutil.rmtree(folder, ignore_errors=True)
+    for old in folder.parent.iterdir():     # una versión anterior guardaba aquí lo de cada análisis a medias
+        if not old.name.startswith("visto-"):
+            shutil.rmtree(old, ignore_errors=True)
     return {"run_id": run["id"], "reused": False, "tracks": len(people), "ball_tracks": len(balls), **_after_run(ctx, run["id"])}
 
 
@@ -242,6 +254,11 @@ def _range(asset: db.Row, t_start: float | None, t_end: float | None) -> Interva
 
 def _hash(*parts: Any) -> str:
     return hashlib.sha256(json.dumps([VERSION, *parts], sort_keys=True).encode()).hexdigest()
+
+
+def _seen_folder(ctx: JobContext, asset: db.Row, model: dict[str, Any], config: dict[str, Any]) -> Path:
+    key = json.dumps([SEEN, asset["sha256"], model, {k: v for k, v in config.items() if k != "tracker"}], sort_keys=True)
+    return service.home(ctx.settings, asset) / "analisis" / f"visto-{hashlib.sha256(key.encode()).hexdigest()[:16]}"
 
 
 def _reusable(conn: sqlite3.Connection, asset_id: str, digest: str) -> db.Row | None:
@@ -268,13 +285,13 @@ def _observe_all(ctx: JobContext, asset: db.Row, run: db.Row, detector: Detector
     with ctx.stage("deteccion", .03, .9, "Buscando jugadores y balón"), \
             FrameReader(path, asset, hz=config["hz"], max_width=config["max_width"], check=ctx.check) as reader:
         for a, b in pieces:
-            saved = _load_piece(ctx.conn, run["id"], folder, a)
+            saved = _load_piece(folder, a, b, starts)
             if saved is None:
                 began = time.monotonic()
                 tell = lambda t, a=a: ctx.progress((done_s + t - a) / total, f"Buscando jugadores y balón: {fmt(done_s + t - a)} de {fmt(total)}")  # noqa: E731, B023
                 piece = observe(reader, detector, camera, a, b, starts, warm_up=follows != a, on_frame=tell)
                 saved = piece, time.monotonic() - began
-                _save_piece(ctx.conn, run["id"], folder, a, b, *saved)
+                _save_piece(folder, a, b, starts, *saved)
                 follows = b
             else:
                 resumed += 1
@@ -289,29 +306,38 @@ def _observe_all(ctx: JobContext, asset: db.Row, run: db.Row, detector: Detector
 
 
 def _pieces(a: float, b: float) -> list[Interval]:
-    n = max(1, round((b - a) / CHUNK_S))
-    edges = [a + CHUNK_S * i for i in range(n)] + [b]
+    """Los cortes caen en múltiplos de CHUNK_S del vídeo, para que dos rangos distintos compartan los trozos de dentro."""
+    inner = [CHUNK_S * i for i in range(math.ceil(a / CHUNK_S), math.ceil(b / CHUNK_S)) if CHUNK_S * i - a > CHUNK_S / 4 and b - CHUNK_S * i > CHUNK_S / 4]
+    edges = [a, *inner, b]
     return list(zip(edges, edges[1:], strict=False))
 
 
-def _save_piece(conn: sqlite3.Connection, run_id: str, folder: Path, a: float, b: float, piece: Observed, spent: float) -> None:
-    """El archivo lleva lo que no cabe en `detection_chunks`; la fila se escribe después y es la que da el trozo por hecho."""
-    target = folder / f"{round(a * 1000)}.npz"
+def _piece_file(folder: Path, a: float, b: float) -> Path:
+    return folder / f"{round(a * 1000)}-{round(b * 1000)}.npz"
+
+
+def _breaks(starts: np.ndarray, a: float, b: float) -> np.ndarray:
+    """Dónde empieza otro plano dentro del trozo, también en su primer instante: ahí la cámara no se compara con lo anterior."""
+    return starts[(starts > a - 1e-3) & (starts < b - 1e-3)]
+
+
+def _save_piece(folder: Path, a: float, b: float, starts: np.ndarray, piece: Observed, spent: float) -> None:
+    target = _piece_file(folder, a, b)
     part = target.with_suffix(".part.npz")
-    np.savez_compressed(part, t=piece.t, shot=piece.shot, h=piece.h, quality=piece.quality, count=piece.count, lab=piece.lab.astype(np.float32), spent=spent)
+    np.savez_compressed(part, t=piece.t, h=piece.h, quality=piece.quality, count=piece.count, dets=piece.dets, lab=piece.lab.astype(np.float32),
+                        breaks=_breaks(starts, a, b), spent=spent)
     os.replace(part, target)
-    smp.write_detections(conn, run_id, a, b, piece.dets)
 
 
-def _load_piece(conn: sqlite3.Connection, run_id: str, folder: Path, a: float) -> tuple[Observed, float] | None:
-    row = db.one(conn, "SELECT data FROM detection_chunks WHERE run_id=? AND t_start=?", (run_id, a))
-    if row is None:
-        return None
+def _load_piece(folder: Path, a: float, b: float, starts: np.ndarray) -> tuple[Observed, float] | None:
     try:
-        with np.load(folder / f"{round(a * 1000)}.npz") as z:
-            return Observed(z["t"], z["shot"], z["h"], z["quality"], z["count"], smp.unpack(row["data"], smp.DETECTION), z["lab"].astype(float)), float(z["spent"])
-    except (OSError, ValueError, KeyError):
-        return None     # se borró o quedó a medias: se repite ese trozo
+        with np.load(_piece_file(folder, a, b)) as z:
+            if not np.array_equal(z["breaks"], _breaks(starts, a, b)):
+                return None     # se miró con otros planos, o era el principio de otro rango
+            t = z["t"]
+            return Observed(t, np.searchsorted(starts, t + 1e-6, side="right"), z["h"], z["quality"], z["count"], z["dets"], z["lab"].astype(float)), float(z["spent"])
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        return None     # no está, o quedó a medias: se repite ese trozo
 
 
 def _known_cuts(ctx: JobContext, asset: db.Row, a: float, b: float, path: Path) -> list[float]:
@@ -365,7 +391,6 @@ def _activate(conn: sqlite3.Connection, run: db.Row, a: float, b: float) -> None
                 run = db.update(conn, "analysis_runs", run["id"], {"t_start": min(run["t_start"], old["t_start"]), "t_end": max(run["t_end"], old["t_end"]),
                                                                    "stats": {**run["stats"], "ranges": [[*r] for r in ranges], "inherited_groups": inherited}})
             db.update(conn, "analysis_runs", old["id"], patch)
-            conn.execute("DELETE FROM detection_chunks WHERE run_id=?", (old["id"],))
         db.update(conn, "analysis_runs", run["id"], {"is_active": True, "status": "done"})
         journal.bump(conn, run["match_id"])
 
@@ -424,8 +449,10 @@ def cuts(ctx: JobContext) -> dict[str, Any]:
     a, b = _range(asset, None, None)
     config = asdict(shot_cuts.CutConfig())
     digest = _hash(asset["sha256"], "cuts", config, [a, b])
+    ctx.measure(video_s=round(b - a, 2), resolution=f"{asset['width']}x{asset['height']}", bytes_in=asset["size_bytes"])
     old = db.one(conn, "SELECT * FROM analysis_runs WHERE asset_id=? AND kind='cuts' AND config_hash=? AND status='done' AND is_active=1", (asset["id"], digest))
     if old and not ctx.payload.get("force"):
+        ctx.measure(reused=True)
         return {"run_id": old["id"], "reused": True}
     with ctx.stage("planos", 0, .98, "Buscando cambios de plano y ratos sin campo"):
         began = time.monotonic()

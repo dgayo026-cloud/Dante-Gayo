@@ -14,9 +14,10 @@ import '@/features/library/library.css'
 import { UploadRow } from '@/features/library/UploadRow'
 import { useUploads } from '@/features/library/uploads'
 import { VideoPlayer, type PlayerHandle } from '@/features/player/VideoPlayer'
+import { isAnchored } from '@/features/player/matchClock'
 import { isPreparing, PrepareAgain, VideoTrouble } from '@/features/player/VideoTrouble'
 import { clockAt, isLive } from '@/features/setup/clock'
-import { SetupProvider, STEPS, useFrame, useSetup, type Setup, type Step } from '@/features/setup/context'
+import { initialStep, SetupProvider, STEPS, useFrame, useSetup, type Setup, type Step } from '@/features/setup/context'
 import { FieldStep } from '@/features/setup/FieldStep'
 import { PeriodsStep, usePartMarks, type ActivePart } from '@/features/setup/PeriodsStep'
 import { PlayerStep } from '@/features/setup/PlayerStep'
@@ -25,7 +26,8 @@ import { SummaryStep } from '@/features/setup/SummaryStep'
 import { TeamsStep } from '@/features/setup/TeamsStep'
 import { TimeField } from '@/features/setup/TimeField'
 import { Timeline } from '@/features/setup/Timeline'
-import { t } from '@/i18n'
+import { VideoStep } from '@/features/setup/VideoStep'
+import { t, tn } from '@/i18n'
 import { fmtTime } from '@/lib/time'
 import { Button, Empty, Notice, Select, Status, toast, type Tone } from '@/ui'
 import { useMatchContext } from './AppShell'
@@ -41,7 +43,8 @@ export function Component() {
   const [overlay, setOverlay] = useState<HTMLElement | null>(null)
   useRefreshWhenDone(match.jobs)
 
-  const step = STEPS.find((s) => s === params.get('paso')) ?? 'partes'
+  const [first] = useState(() => initialStep(match))      // no cambia solo: el vídeo puede terminar de prepararse mientras se está leyendo
+  const step = STEPS.find((s) => s === params.get('paso')) ?? first
   const assets = [...match.assets].sort((a, b) => a.ord - b.ord)
   const asset = assets.find((a) => a.id === params.get('video')) ?? assets[0] ?? null
   const setParam = (key: string, value: string) => setParams((p) => { p.set(key, value); return p }, { replace: true })
@@ -59,8 +62,17 @@ export function Component() {
 
 /** Cada paso dice cómo va. Ninguno bloquea a los demás. */
 export function stepState(m: MatchDetail, step: Step, calibrated: boolean): { tone: Tone; text: string } | null {
-  const marked = m.segments.filter((s) => s.kind === 'play' && s.review_status !== 'proposed' && s.review_status !== 'rejected').length
-  if (step === 'partes') return marked ? { tone: 'good', text: t('biblioteca.paso_hecho') } : { tone: 'idle', text: t('biblioteca.paso_pendiente') }
+  if (step === 'video') {
+    if (!m.assets.length) return { tone: 'idle', text: t('preparar.video_falta') }
+    if (m.assets.some((a) => a.status === 'error')) return { tone: 'bad', text: t('preparar.video_mal') }
+    if (!m.assets.some((a) => a.play_url)) return { tone: 'busy', text: t('preparar.video_preparando') }
+    return { tone: 'good', text: tn('preparar.video_n', m.assets.length) }
+  }
+  if (step === 'partes') {
+    const marked = m.segments.filter((s) => s.kind === 'play' && isLive(s))
+    if (!marked.length) return { tone: 'idle', text: t('biblioteca.paso_pendiente') }
+    return marked.some((s) => isAnchored(s, m.assets)) ? { tone: 'good', text: t('biblioteca.paso_hecho') } : { tone: 'warn', text: t('preparar.falta_minuto') }
+  }
   if (step === 'equipos') {
     // El sentido solo se puede decir de lo que está en el vídeo: una parte sin grabar no deja el paso a medias.
     const filmed = m.periods.filter((p) => m.segments.some((s) => s.kind === 'play' && s.period_id === p.id && isLive(s)))
@@ -131,6 +143,7 @@ function Workspace({ step, assets, setOverlay, onAsset }: { step: Step; assets: 
       <section className="cfg-panel" aria-label={t(`biblioteca.paso_${step}`)}>
         <div className="cfg-panel-body">
           <h2>{t(`biblioteca.paso_${step}_titulo`)}</h2>
+          {step === 'video' && <VideoStep />}
           {step === 'partes' && <PeriodsStep active={active} setActive={setActive} keyNames={{ start: keyLabel(bindings.keyOf.get('rango.inicio')), end: keyLabel(bindings.keyOf.get('rango.fin')) }} />}
           {step === 'equipos' && <TeamsStep />}
           {step === 'jugador' && <PlayerStep />}
@@ -209,14 +222,14 @@ function VideoTime() {
 }
 
 function NoVideo() {
-  const { match } = useSetup()
+  const { match, goTo } = useSetup()
   const uploads = useUploads().filter((u) => u.matchId === match.id)
   const [open, setOpen] = useState(false)
   return (
     <>
       {uploads.length > 0 ? uploads.map((u) => <UploadRow key={u.id} upload={u} />)
         : <Empty title={t('biblioteca.sin_video_titulo')} action={<Button variant="primary" icon={<UploadIcon size={16} />} onClick={() => setOpen(true)}>{t('biblioteca.anadir_video')}</Button>}>{t('biblioteca.sin_video_texto')}</Empty>}
-      {open && <ImportDialog projectId={match.project_id} initial={NO_FILES} match={match} onClose={() => setOpen(false)} onImported={() => { setOpen(false); toast(t('biblioteca.importado')) }} />}
+      {open && <ImportDialog projectId={match.project_id} initial={NO_FILES} match={match} onClose={() => setOpen(false)} onImported={() => { setOpen(false); goTo('video'); toast(t('biblioteca.importado')) }} />}
     </>
   )
 }

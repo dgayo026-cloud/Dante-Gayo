@@ -1,12 +1,12 @@
 /** De la ficha del jugador a una línea por métrica. No une lo que no se puede comparar ni rellena lo que falta. */
-import type { Id, MatchFormat, MetricValue, PlayerProfile } from '@/api/types'
+import type { Id, Match, MatchFormat, MetricValue } from '@/api/types'
 import { t } from '@/i18n'
 import { fmtRatio, fmtSeen, hasValue } from './value'
 
-export interface EvoPoint { match_id: Id; title: string; date: string | null; format: MatchFormat; value: number | null; /** De cuánto sale: «18 de 24», «7 en 62 min». */ base: string; reason: string | null; metric: MetricValue | null }
+export interface EvoPoint { match_id: Id; title: string; date: string | null; matchday: number | null; format: MatchFormat; value: number | null; /** De cuánto sale: «18 de 24», «7 en 62 min». */ base: string; reason: string | null; metric: MetricValue | null }
 export interface Evolution { id: string; name: string; unit: string; points: EvoPoint[]; /** Los recuentos solo se comparan por minuto; sin tasa en todos, se enseñan sueltos. */ joinable: boolean }
 
-export function evolutionOf(matches: PlayerProfile['matches'], id: string): Evolution | null {
+export function evolutionOf(matches: { match: Match; matchday?: number | null; metrics: MetricValue[] }[], id: string): Evolution | null {
   const rows = [...matches].sort((a, b) => (a.match.date ?? '').localeCompare(b.match.date ?? '') || a.match.created_at.localeCompare(b.match.created_at)).map((m) => ({ ...m, metric: m.metrics.find((x) => x.id === id) ?? null }))
   const first = rows.find((r) => r.metric)?.metric
   if (!first) return null
@@ -16,10 +16,10 @@ export function evolutionOf(matches: PlayerProfile['matches'], id: string): Evol
   return {
     id, name: first.name, joinable: percent || byRate,
     unit: percent ? '%' : byRate ? t('analisis.evo_por_min', { n: [...pers][0]! }) : t('analisis.evo_total'),
-    points: rows.map(({ match, metric: m }) => {
+    points: rows.map(({ match, matchday = null, metric: m }) => {
       const has = !!m && hasValue(m)
       return {
-        match_id: match.id, title: match.title, date: match.date, format: match.format, metric: m, reason: m?.reason ?? null,
+        match_id: match.id, title: match.title, date: match.date, matchday, format: match.format, metric: m, reason: m?.reason ?? null,
         value: !has ? null : byRate ? m.rate!.value : m.value,
         base: !has ? '' : percent ? fmtRatio(m) ?? '' : m.coverage.observed_min === null ? '' : t('analisis.evo_base', { n: fmtSeen(m.value!), min: fmtSeen(m.coverage.observed_min, 0) }),
       }

@@ -21,7 +21,7 @@ from typing import Any
 
 from .. import db, journal
 from ..clocks import Timeline, fmt
-from ..domain import locations
+from ..domain import exchange, locations
 from ..errors import AppError, Conflict
 from ..intervals import EPS
 from . import identity, paths
@@ -119,14 +119,23 @@ def _identity_items(desk: _Desk, asset_id: str) -> list[_Found]:
     return out
 
 
+def _from_file(origin: dict[str, Any]) -> str:
+    """De dónde viene una jugada importada y qué decía allí, que puede no ser lo que se ha entendido."""
+    says = origin["says"] if isinstance(origin.get("says"), dict) else {}
+    quoted = ", ".join(f"«{says[k]}»" for k in ("type", "player", "team") if says.get(k))
+    version = f" (versión {origin['version']})" if origin.get("version") else ""
+    return f"Viene de un archivo de {'«' + str(origin['provider']) + '»' if origin.get('provider') else 'otro programa'}{version}.{f' Allí pone {quoted}.' if quoted else ''} No cuenta hasta que lo confirmes."
+
+
 def _event_items(desk: _Desk, events: list[dict[str, Any]]) -> list[_Found]:
     out = []
     for e in events:
-        if e["review_status"] not in ("proposed", "deferred") or e["source"] != "auto":
+        origin = exchange.provenance(e) if e["source"] == "import" else None
+        if e["review_status"] not in ("proposed", "deferred") or not (e["source"] == "auto" or origin):
             continue
         who = e["player_name"] or e["team_name"] or "alguien sin identificar"
         outcome = {"intercepted": " interceptado", "out": " fuera"}.get(e["outcome"], "") if e["type"] == "pass" else ""
-        text = ". ".join(e["evidence"].get("reasons") or ["Propuesta sin detalle"]) + "."
+        text = _from_file(origin) if origin else ". ".join(e["evidence"].get("reasons") or ["Propuesta sin detalle"]) + "."
         out.append((f"{e['type_label']}{outcome} de {who}", text,
                     desk.item(f"event:{e['id']}", "event_proposal", e["asset_id"], e["t"], e["t_end"] or e["t"], 1 - (e["confidence"] or 0), player_id=e["player_id"], team_id=e["team_id"],
                               weight=EVENT_WEIGHT.get(e["type"], .6), event_id=e["id"])))
@@ -134,23 +143,28 @@ def _event_items(desk: _Desk, events: list[dict[str, Any]]) -> list[_Found]:
 
 
 def _duplicate_items(desk: _Desk, events: list[dict[str, Any]], check: Callable[[], None]) -> list[_Found]:
-    """Dos eventos del mismo tipo, casi a la vez y sin nada que los distinga. También entre cámaras sincronizadas."""
+    """Dos eventos del mismo tipo, casi a la vez y sin nada que los distinga. También entre cámaras sincronizadas y con lo importado."""
     tol = desk.limits["proposal_tolerance_s"]
     linked = {(r["from_id"], r["to_id"]) for r in db.rows(desk.conn, "SELECT from_id, to_id FROM event_links WHERE match_id=?", (desk.match["id"],))}
     placed = sorted(((*desk.timeline.to_reference(e["asset_id"], e["t"]), e) for e in events if e["asset_id"] and not e["is_replay"] and not e["clock"]["in_replay"]),
-                    key=lambda x: (x[2]["type"], x[0], x[1]))
+                    key=lambda x: (exchange.action(x[2]["type"]), x[0], x[1]))
+    foreign = {e["id"] for e in events if e["source"] == "import" and exchange.provenance(e)}
+    reach = max(tol, exchange.NEAR_S) if foreign else tol
     out = []
     for i, (asset, t, a) in enumerate(placed):
         check()
         twins = 0
         for j in range(i + 1, len(placed)):
             other, u, b = placed[j]
-            if a["type"] != b["type"] or other != asset or u - t > tol + EPS or twins == MAX_TWINS:
+            if exchange.action(a["type"]) != exchange.action(b["type"]) or other != asset or u - t > reach + EPS or twins == MAX_TWINS:
                 break
-            untouched = a["review_status"] == b["review_status"] == "proposed" and a["run_id"] == b["run_id"]
+            outside = a["id"] in foreign or b["id"] in foreign      # de otro programa: ni el instante ni el nombre del tipo son tan exactos
+            if not outside and (a["type"] != b["type"] or u - t > tol + EPS) or exchange.told_apart(a, b):
+                continue
+            untouched = a["review_status"] == b["review_status"] == "proposed" and a["run_id"] == b["run_id"] and not outside
             if untouched or (a["id"], b["id"]) in linked or (b["id"], a["id"]) in linked:
                 continue
-            if any(a[k] and b[k] and a[k] != b[k] for k in ("player_id", "team_id")):
+            if not exchange.compatible(a, b):
                 continue
             twins += 1
             same = bool(a["player_id"]) and a["player_id"] == b["player_id"]
@@ -159,7 +173,7 @@ def _duplicate_items(desk: _Desk, events: list[dict[str, Any]], check: Callable[
             where = " desde dos cámaras" if a["asset_id"] != b["asset_id"] else ""
             out.append(("¿Es la misma jugada?", f"Hay dos: {a['type_label'].lower()}{f' de {who}' if who else ''}, separadas {_num(u - t)} s{where}. Si son la misma, se contaría dos veces.",
                         desk.item(f"dup:{':'.join(sorted((a['id'], b['id'])))}", "duplicate", keep["asset_id"], min(keep["t"], extra["t"]) if keep["asset_id"] == extra["asset_id"] else keep["t"],
-                                  max(keep["t"], extra["t"]) if keep["asset_id"] == extra["asset_id"] else keep["t"], (.4 if same else .7) + .3 * (u - t) / tol,
+                                  max(keep["t"], extra["t"]) if keep["asset_id"] == extra["asset_id"] else keep["t"], (.4 if same else .7) + .3 * (u - t) / (reach if outside else tol),
                                   player_id=a["player_id"] or b["player_id"], team_id=a["team_id"] or b["team_id"], event_ids=[keep["id"], extra["id"]])))
     return out
 
@@ -266,10 +280,15 @@ def _place(conn: sqlite3.Connection, match_id: str) -> tuple[str, str]:
     return conn.execute("PRAGMA database_list").fetchone()["file"], match_id
 
 
-def items(conn: sqlite3.Connection, match_id: str, status: str | None = None, kind: str | None = None) -> list[dict[str, Any]]:
-    """ReviewItem de types.ts, en orden de prioridad. Se recalcula solo si el partido ha cambiado desde la última vez."""
+def refresh(conn: sqlite3.Connection, match_id: str) -> None:
+    """Recalcula la bandeja solo si el partido ha cambiado desde la última vez."""
     if _SEEN.get(_place(conn, match_id)) != db.get(conn, "matches", match_id)["revision"]:
         rebuild(conn, match_id)
+
+
+def items(conn: sqlite3.Connection, match_id: str, status: str | None = None, kind: str | None = None) -> list[dict[str, Any]]:
+    """ReviewItem de types.ts, en orden de prioridad."""
+    refresh(conn, match_id)
     rows = db.rows(conn, f"SELECT * FROM review_items WHERE match_id=? {'AND status=?' if status else ''} {'AND kind=?' if kind else ''} ORDER BY {WEIGHT_ORDER}, t_start, id",
                    (match_id, *([status] if status else []), *([kind] if kind else [])))
     return views(conn, match_id, rows)

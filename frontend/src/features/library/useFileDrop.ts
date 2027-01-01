@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 const EXTENSIONS = ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'mts', 'm2ts', 'ts', 'avi']
 const ACCEPTED = new RegExp(`\\.(${EXTENSIONS.join('|')})$`, 'i')
 export const ACCEPT = ['video/mp4', 'video/quicktime', ...EXTENSIONS.map((x) => `.${x}`)].join()
-export const isVideoFile = (f: File) => ACCEPTED.test(f.name) || f.type === 'video/mp4' || f.type === 'video/quicktime'
+export const isVideoFile = (f: Pick<File, 'name' | 'type'>) => ACCEPTED.test(f.name) || f.type === 'video/mp4' || f.type === 'video/quicktime'
 
 /** Soltar archivos en cualquier punto de la ventana. Devuelve si hay archivos encima ahora mismo. */
 export function useFileDrop(onFiles: (files: File[]) => void, enabled = true): boolean {

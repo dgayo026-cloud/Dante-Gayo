@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Query
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import db, journal
-from ..domain import matches, sharing
+from ..domain import matches, people, sharing
 from ..domain.text import matches_words
 from ..errors import AppError, Conflict
 from .deps import Cfg, Conn, Read
@@ -155,8 +155,7 @@ class NewPlayer(PlayerPatch):
 
 
 PLAYER_NULLABLE = ("team_id", "default_number", "role", "dominant_foot")
-PLAYERS_SQL = """SELECT p.*, t.name AS team_name, (SELECT count(*) FROM participations pa WHERE pa.player_id=p.id) AS n_matches
-    FROM players p LEFT JOIN teams t ON t.id=p.team_id"""
+PLAYERS_SQL = people.PLAYERS_SQL
 
 
 def _save_player(conn, project_id: str, player_id: str | None, data: dict) -> dict:
@@ -165,8 +164,11 @@ def _save_player(conn, project_id: str, player_id: str | None, data: dict) -> di
             raise AppError("otro_proyecto", "Ese equipo es de otro proyecto.", status=422)
         if data.get("is_me"):  # «yo» es una sola persona por proyecto
             conn.execute("UPDATE players SET is_me=0 WHERE project_id=? AND is_me=1", (project_id,))
-        row = db.update(conn, "players", player_id, data) if player_id else db.insert(conn, "players", data)
-        return db.one(conn, f"{PLAYERS_SQL} WHERE p.id=?", (row["id"],))
+        if player_id:
+            people.update(conn, db.get(conn, "players", player_id), data)      # los partidos anteriores conservan los datos de entonces
+        else:
+            player_id = db.insert(conn, "players", data)["id"]
+        return people.view(conn, player_id)
 
 
 @router.get("/players")
@@ -208,12 +210,27 @@ def delete_player(conn: Conn, player_id: str, force: bool = False) -> None:
 # ── Partidos ─────────────────────────────────────────────────────────────────────────────────
 
 
+class Kit(BaseModel):
+    shirt: str | None = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+    keeper: str | None = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class Kits(BaseModel):
+    home: Kit = Kit()
+    away: Kit = Kit()
+
+
 class MatchPatch(Patch):
     kind: Literal["match", "training", "free"] | None = None
     title: str | None = None
     date: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     season: str | None = None
     competition: str | None = None
+    competition_kind: Literal["", "league", "cup", "friendly"] | None = None
+    group_name: str | None = None
+    matchday: int | None = Field(None, ge=0, le=999)
+    reference_url: str | None = Field(None, max_length=2000, pattern=r"^(?i)(https?://\S+)?$")     # se abre con un clic: nada de `javascript:` ni `file:`
+    kits: Kits | None = None
     venue: str | None = None
     format: Literal["F11", "F7", "sala", "custom"] | None = None
     field_length_m: float | None = Field(None, gt=5, le=150)
@@ -240,15 +257,36 @@ class NewMatch(MatchPatch):
     title: str
 
 
-MATCH_NULLABLE = ("date", "field_length_m", "field_width_m", "home_team_id", "away_team_id", "own_side", "score_home", "score_away", "main_player_id")
+MATCH_NULLABLE = ("date", "field_length_m", "field_width_m", "home_team_id", "away_team_id", "own_side", "score_home", "score_away", "main_player_id", "matchday")
+
+
+DAY = r"^\d{4}-\d{2}-\d{2}$"
+
+
+class MatchFilters(BaseModel):
+    # Un filtro mal escrito tiene que fallar: ignorarlo enseñaría todos los partidos como si estuvieran filtrados.
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str | None = None
+    season: str | None = None
+    team_id: str | None = None
+    rival_id: str | None = None
+    player_id: str | None = None
+    tag: str | None = None
+    status: str | None = None
+    kind: str | None = None                 # partido, entrenamiento o vídeo suelto
+    q: str | None = None
+    competition: str | None = None
+    group: str | None = None
+    competition_kind: Literal["league", "cup", "friendly"] | None = None
+    date_from: str | None = Field(None, alias="from", pattern=DAY)
+    date_to: str | None = Field(None, alias="to", pattern=DAY)
+    format: Literal["F11", "F7", "sala", "custom"] | None = None
 
 
 @router.get("/matches")
-def list_matches(conn: Read, project_id: str | None = None, season: str | None = None, team_id: str | None = None,
-                 rival_id: str | None = None, player_id: str | None = None, tag: str | None = None, status: str | None = None,
-                 kind: str | None = None, q: str | None = None) -> list[dict]:
-    return matches.search(conn, project_id=project_id, season=season, team_id=team_id, rival_id=rival_id, player_id=player_id,
-                          tag=tag, status=status, kind=kind, q=q)
+def list_matches(conn: Read, filters: Annotated[MatchFilters, Query()]) -> list[dict]:
+    return matches.search(conn, **filters.model_dump())
 
 
 @router.post("/matches", status_code=201)
@@ -264,7 +302,12 @@ def get_match(conn: Read, match_id: str) -> dict:
 @router.patch("/matches/{match_id}")
 def update_match(conn: Conn, match_id: str, body: MatchPatch) -> dict:
     given = body.given(*MATCH_NULLABLE)
+    kits = given.pop("kits", None)
     matches.update(conn, match_id, given)
+    if kits is not None:        # recoloca lo ya analizado, y se puede deshacer
+        from ..vision import shirts
+
+        shirts.set_kits(conn, match_id, kits)
     if {"field_length_m", "field_width_m", "format"} & set(given):   # las posiciones se miden sobre estas dimensiones
         from ..domain import locations
 
@@ -285,6 +328,7 @@ class Stint(BaseModel):
     start_s: float
     end_s: float | None = None
     role: Role | None = None
+    number: int | None = Field(None, ge=0, le=999)
 
 
 class ParticipationPatch(Patch):
@@ -293,6 +337,7 @@ class ParticipationPatch(Patch):
     role: Role | None = None
     position_label: str | None = None
     starter: bool | None = None
+    played: bool | None = None
     minutes_declared: float | None = None
     stints: list[Stint] | None = None
     notes: str | None = None
@@ -303,7 +348,7 @@ class NewParticipation(ParticipationPatch):
     player_name: str | None = None
 
 
-PARTICIPATION_NULLABLE = ("team_id", "number", "role", "starter", "minutes_declared")
+PARTICIPATION_NULLABLE = ("team_id", "number", "role", "starter", "played", "minutes_declared")
 
 
 @router.post("/matches/{match_id}/participations", status_code=201)

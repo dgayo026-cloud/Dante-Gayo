@@ -3,7 +3,7 @@
 En `reales/` está la anotación de cada vídeo con su origen y licencia; el vídeo no va en el repositorio. Se busca con el nombre
 `<id>.webm` (o .mp4, .mkv, .mov) en la carpeta `ENTRELINEAS_VIDEOS_REALES` o en `videos-de-prueba`, dentro de tus datos.
 Dos anotaciones pueden compartir vídeo: la segunda dice cuál en `archivo` y desde dónde en `desde_s`.
-Para medir con un vídeo propio basta otra anotación con la misma forma, en la carpeta del vídeo: `<id>.json`.
+Un partido propio se mide con `bench/propio.py`: lo que sale de aquí se escribe en docs/, que es público.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def folder() -> Path:
 def clips() -> tuple[list[RealClip], list[str]]:
     """Vídeos anotados que están en la carpeta y, aparte, lo que falta y de dónde se baja."""
     found, missing, where = [], [], folder()
-    for note in sorted([*HERE.glob("*.json"), *(where.glob("*.json") if where.is_dir() else [])], key=lambda p: p.stem):
+    for note in sorted(HERE.glob("*.json"), key=lambda p: p.stem):
         data = json.loads(note.read_text())
         file = data.get("archivo", data["id"])
         path = next((where / f"{file}{s}" for s in SUFFIXES if (where / f"{file}{s}").is_file()), None)
@@ -175,13 +175,13 @@ def score_frame(note: dict[str, Any], dets: np.ndarray, width: int, height: int)
     return out | {"balon": int(bool(at)), "balon_visto": int(near.any()), "balon_claro": int(clear), "balon_falso": int((~near).sum()) if clear else 0}
 
 
-def _detect(path: Path, times: list[float], profile: str) -> list[np.ndarray]:
+def _detect(path: Path, times: list[float], profile: str, asset: dict[str, Any] | None = None) -> list[np.ndarray]:
     """Detecciones en esos instantes. El Básico aprende del césped según avanza: se le dan antes 3 s, como en un análisis."""
     config = profiles.resolve(profile)
     detector = profiles.build_detector(config, get_settings())
     warm, step = (3.0 if profile == "basico" else 0.0), 1 / config["hz"] - .005
     out = []
-    with FrameReader(path, hz=None, max_width=config["max_width"]) as reader:
+    with FrameReader(path, asset, max_width=config["max_width"]) as reader:
         for t in times:
             detector.reset()
             last, best = -np.inf, (np.inf, np.empty(0, DETECTION))

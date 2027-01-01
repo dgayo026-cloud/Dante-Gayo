@@ -51,6 +51,12 @@ export interface Player {
 
 // ── Partido ──
 export type MatchFormat = 'F11' | 'F7' | 'sala' | 'custom'
+export type CompetitionKind = '' | 'league' | 'cup' | 'friendly'
+export interface Kit {
+  shirt?: string | null; keeper?: string | null
+  /** Jugadores señalados cuando las dos camisetas se parecen, con el color que se vio en cada uno. */
+  examples?: { asset_id: Id; t: number; x: number; y: number; hex: string }[]
+}
 export type MatchStatus = 'pending' | 'processing' | 'to_review' | 'ready' | 'error'
 export interface Match {
   id: Id; project_id: Id; kind: 'match' | 'training' | 'free'; title: string
@@ -63,6 +69,11 @@ export interface Match {
   camera_kind: '' | 'stand_fixed' | 'stand_pan' | 'phone' | 'broadcast' | 'drone' | 'other'
   starts_off_camera: boolean; clock_convention: 'continuous' | 'per_period'
   tags: string[]; notes: string; review_state: 'open' | 'ready'; revision: number
+  competition_kind: CompetitionKind; group_name: string; matchday: number | null
+  /** Enlace de Veo u otra plataforma. Solo se abre en el navegador: la aplicación no descarga nada de ahí. */
+  reference_url: string
+  /** Camisetas de ese día. Un lado sin dato usa los colores del equipo. */
+  kits: { home?: Kit; away?: Kit }
   created_at: Iso; updated_at: Iso
   // Calculados
   status: MatchStatus
@@ -76,21 +87,40 @@ export interface MatchDetail extends Match {
   assets: VideoAsset[]; periods: Period[]; segments: Segment[]
   participations: Participation[]; coverage: ReviewCoverage[]
   teams: Team[]; jobs: Job[]
+  /** Encuentro del calendario al que está vinculado, con lo que no coincide. */
+  fixture: MatchFixture | null
   can_undo: boolean; can_redo: boolean; undo_label: string | null; redo_label: string | null
 }
 export interface Participation {
   id: Id; match_id: Id; player_id: Id; team_id: Id | null; number: number | null
   role: Role | null; position_label: string; starter: boolean | null
+  /** Convocado que no jugó = false; null = no consta. */
+  played: boolean | null
   minutes_declared: number | null
-  stints: { period_id: Id; start_s: number; end_s: number | null; role?: Role | null }[]
+  /** `number` solo si en ese rato llevó otro dorsal. */
+  stints: { period_id: Id; start_s: number; end_s: number | null; role?: Role | null; number?: number | null }[]
   notes: string; player_name: string
 }
 
 // ── Vídeo ──
+export type RecordedWith = '' | 'veo' | 'fixed' | 'phone' | 'other'
+/** full: partido entero · part: un trozo seguido · speedrun: solo balón en juego, con cortes · clips: jugadas sueltas o unidas. */
+export type Material = '' | 'full' | 'part' | 'speedrun' | 'clips'
+/** Lo que se sabe de un archivo antes de importarlo o prepararlo. */
+export interface Inspection {
+  filename: string; size_bytes: number | null; duration_s: number | null; width: number | null; height: number | null
+  aspect: string | null; rotation: number; codec: string | null; fps_avg: number | null; is_vfr: boolean | null; has_audio: boolean | null
+  start_s: number | null
+  /** Copia de reproducción y miniaturas, aproximado. `free_bytes`: lo que queda en el disco de la aplicación. */
+  derived_estimate_bytes: number | null; free_bytes: number
+  warnings: { code: string; message: string }[]
+}
 export interface VideoAsset {
   id: Id; match_id: Id; ord: number; label: string; filename: string
   storage: 'copied' | 'linked'; size_bytes: number | null
   origin: 'personal' | 'synthetic' | 'licensed'; origin_note: string
+  /** Con qué se grabó y qué contiene. '' = sin decir. */
+  recorded_with: RecordedWith; material: Material
   status: 'pending' | 'processing' | 'ready' | 'partial' | 'error'
   error: { code: string; message: string; usable: string } | null
   duration_s: number | null; usable_until_s: number | null
@@ -203,8 +233,28 @@ export interface ChangeGroup {
 }
 export interface ImportResult {
   dry_run: boolean; total: number; created: number; updated: number; skipped: number
+  /** Acciones que ya estaban, etiquetadas a mano o por el análisis, y que se pisan con las del archivo. Entran como propuestas. */
+  possible_duplicates?: { row: number; event_id: Id; message: string }[]
   errors: { row: number; field: string | null; message: string; value?: unknown }[]
   warnings: { row: number; field: string | null; message: string }[]
+}
+
+/** Cómo leer un archivo de eventos que no es nuestro. */
+export interface ImportMapping {
+  provider: string; provider_version?: string
+  /** Columna del archivo → campo nuestro (t, t_end, type, outcome, player, player_number, team, period, notes, external_id…). null = ignorar. */
+  columns: Record<string, string | null>
+  /** Qué cuenta el reloj del archivo: segundos del vídeo, reloj de partido o reloj de cada parte. */
+  clock: 'video' | 'match' | 'period'; clock_offset_s?: number
+  teams: Record<string, Id | null>; players: Record<string, Id | null>
+  /** Valor del archivo → tipo y resultado de nuestro vocabulario. null = no importar. */
+  types: Record<string, { type: string; outcome?: string | null } | null>
+}
+export interface ImportInspection {
+  format: 'csv' | 'json'; ours: boolean; total: number
+  columns: { name: string; suggestion: string | null; samples: string[] }[]
+  values: { teams: string[]; players: string[]; types: string[] }
+  suggestion: ImportMapping
 }
 
 // ── Visión ──
@@ -284,6 +334,29 @@ export interface ReviewItem {
     candidates?: { track_id: Id; score: number; reasons: string[]; t_start: number; t_end: number }[]
   }
   event?: MatchEvent | null
+}
+/** Lo que el análisis no pudo ver o no tiene claro, por intervalos. */
+export type ReviewGapKind = 'no_ball' | 'player_lost' | 'shirt_change' | 'zoom' | 'cut'
+export interface ReviewSummary {
+  /** null: ese dato no se ha calculado en este partido, y por qué. */
+  totals: { kind: ReviewGapKind; seconds: number | null; n: number | null; ratio: number | null; reason: string | null }[]
+  analysed_s: number
+  gaps: { kind: ReviewGapKind; asset_id: Id; t_start: number; t_end: number; clock: Clock; detail: string; item_id: Id | null }[]
+  /** Intervalos que no van en `gaps` porque son demasiados: los más cortos de cada asunto. */
+  gaps_left_out?: number
+  open_by_kind: Partial<Record<ReviewItemKind, number>>
+}
+/** Grupos de camisetas vistos en el vídeo y con qué lado se ha asociado cada uno. */
+export interface Shirts {
+  status: 'none' | 'running' | 'ready' | 'unclear'; reason: string | null
+  /** De un muestreo rápido de fotogramas o de un análisis ya hecho. */
+  source: 'sample' | 'analysis' | null
+  groups: { key: string; hex: string; people: number; kind: 'team' | 'goalkeeper' | 'referee' | 'other'; side: 'home' | 'away' | null
+    samples: { asset_id: Id; t: number; box: { x: number; y: number; w: number; h: number } }[] }[]
+  /** Los dos equipos visten parecido: hace falta señalar varios ejemplos de cada uno. */
+  similar: boolean; confirmed: boolean; kits: Match['kits']
+  /** Al confirmar o intercambiar: propuestas sin revisar que han cambiado de equipo. */
+  proposals_changed?: number
 }
 export type ReviewAction = 'accept' | 'correct' | 'merge' | 'reject' | 'defer' | 'reopen'
 
@@ -429,6 +502,14 @@ export interface Job {
   stage: string; stages_done: string[]; progress: number; message: string; attempts: number; max_attempts: number
   result: Record<string, unknown> | null; error: (ApiErrorBody & { trace?: string }) | null
   created_at: Iso; started_at: Iso | null; finished_at: Iso | null
+  /** Segundos que faltan según trabajos parecidos de este equipo; null si no hay con qué comparar. */
+  eta_s: number | null
+  metrics: JobMetrics
+}
+export interface JobMetrics {
+  stages?: { name: string; s: number; reused: boolean }[]; wall_s?: number; video_s?: number; profile?: string; detector?: string
+  provider?: string; resolution?: string; peak_rss_mb?: number; bytes_in?: number; bytes_out?: number; hardware?: string
+  /** Aprovechó algo ya calculado: su tiempo no dice lo que cuesta. */ reused?: boolean
 }
 export interface Health { ok: boolean; version: string; code: number; schema: number; /** «cd» a la carpeta del programa, listo para pegar en un terminal. */ program_cd: string; workers: { lane: string; alive: boolean; busy: boolean }[]; data_dir: string; free_gb: number }
 export interface Storage { originals_bytes: number; derived_bytes: number; exports_bytes: number; db_bytes: number; free_bytes: number
@@ -442,3 +523,139 @@ export interface FormatDef {
   area_depth_m: number | null; area_width_m: number | null; goal_area_depth_m: number | null; goal_area_width_m: number | null
   goal_width_m: number | null; penalty_m: number | null; circle_r_m: number | null; note: string
 }
+
+// ── Calendario de competición (api/catalog.py) ──
+export type Branch = '' | 'mixt' | 'femeni'
+export type Discipline = '' | 'F11' | 'F7' | 'F5' | 'sala' | 'platja'
+export type FixtureStatus = 'scheduled' | 'played' | 'postponed' | 'canceled' | 'suspended' | 'unknown'
+export interface CatalogSnapshot {
+  id: Id; source_id: Id; version: string; consulted_at: string; reference_url: string; filename: string; format: 'csv' | 'json' | 'ics'
+  stats: CatalogStats; created_at: Iso
+}
+export interface CatalogStats { rows: number; new: number; updated: number; unchanged: number; missing: number; skipped: number }
+export interface CatalogSource {
+  id: Id; provider: string; name: string; kind: string; is_synthetic: boolean; reference_url: string; permission_note: string
+  last_attempt_at: Iso | null; last_error: { code: string; message: string } | null
+  can_refresh: boolean; snapshot: CatalogSnapshot | null; n_groups: number; n_fixtures: number
+}
+/** Lo que el archivo no dice y pone la persona (sobre todo con un .ics, que solo trae partidos de un equipo). */
+export interface CatalogDefaults {
+  provider?: string; provider_name?: string; season?: string; branch?: Branch; discipline?: Discipline
+  competition?: string; competition_kind?: CompetitionKind; category?: string; division?: string; group?: string; version?: string; consulted_at?: string
+  reference_url?: string; permission_note?: string
+}
+export interface CatalogRow {
+  row: number; status: 'new' | 'updated' | 'unchanged' | 'error'
+  season: string; competition: string; group: string; matchday: number | null; date: string | null; time: string | null
+  home: string; away: string; fixture_status: FixtureStatus; score: string | null
+  changes: { field: string; before: string | null; after: string | null }[]
+}
+export interface CatalogPreview {
+  format: 'csv' | 'json' | 'ics'; is_synthetic: boolean
+  source: { provider: string; name: string; known: boolean }; version: string; consulted_at: string
+  /** Datos que faltan en el archivo y hay que completar en `defaults` antes de importar. */
+  needs: (keyof CatalogDefaults)[]
+  stats: CatalogStats; groups: { season: string; competition: string; group: string; n_entries: number; n_fixtures: number }[]
+  rows: CatalogRow[]
+  errors: { row: number | null; field: string | null; message: string }[]; warnings: { row: number | null; field: string | null; message: string }[]
+  /** Columnas con datos de personas que se han descartado sin leerlas. */
+  dropped_columns: string[]
+  /** El mismo archivo ya se importó: no cambiaría nada. */
+  already_imported: boolean
+}
+export interface CatalogFilterQuery { season?: string; branch?: string; discipline?: string; competition?: string; category?: string; division?: string; group_id?: Id }
+/** Un desplegable por nivel, en orden. Las opciones de cada uno dependen de lo elegido en los anteriores. */
+export interface CatalogFilters { levels: { key: keyof CatalogFilterQuery; label: string; options: { value: string; label: string; n: number }[] }[] }
+export interface CatalogEntry {
+  id: Id; name: string; letter: string; club_id: Id; club_name: string; aliases: string[]; reference_url: string
+  group_id: Id; season: string; branch: Branch; discipline: Discipline; competition: string; category: string; division: string; group_name: string
+  is_synthetic: boolean; n_fixtures: number
+  /** Equipo del proyecto con el que se ha vinculado. */
+  team_id: Id | null; team_name: string | null
+}
+export interface Fixture {
+  id: Id; group_id: Id; season: string; competition: string; competition_kind: CompetitionKind; group_name: string; discipline: Discipline
+  matchday: number | null; date: string | null; time: string | null; status: FixtureStatus; venue: string
+  home: { entry_id: Id; name: string; team_id: Id | null }; away: { entry_id: Id; name: string; team_id: Id | null }
+  score_home: number | null; score_away: number | null; reference_url: string; is_synthetic: boolean
+  /** Ya no sale en la última foto de su grupo. Se conserva. */
+  missing: boolean
+  history: { on: string; changes: Record<string, [unknown, unknown]> }[]
+  source: { name: string; version: string; consulted_at: string }
+  /** Partido del proyecto al que está vinculado. */
+  match_id: Id | null
+}
+export interface CatalogGroup {
+  id: Id; season: string; branch: Branch; discipline: Discipline; competition: string; competition_kind: CompetitionKind
+  category: string; division: string; name: string; reference_url: string; is_synthetic: boolean
+  entries: CatalogEntry[]; fixtures: Fixture[]
+  standings: { entry_id: Id; name: string; position: number; played: number | null; won: number | null; drawn: number | null; lost: number | null
+    goals_for: number | null; goals_against: number | null; points: number | null }[]
+  standings_on: string | null
+  source: { name: string; version: string; consulted_at: string }
+}
+/** Tres marcadores de tres sitios distintos: el del calendario, el que escribe la persona y los goles etiquetados en el vídeo. */
+export interface ScoreLine { home: number | null; away: number | null; note: string | null }
+export interface MatchFixture {
+  fixture: Fixture
+  results: { official: ScoreLine; annotated: ScoreLine; observed: ScoreLine; differ: boolean; explanation: string | null }
+  /** Lo que ahora dice el calendario y el partido no. Nada se cambia solo. */
+  differences: { field: 'date' | 'venue' | 'season' | 'competition' | 'group_name' | 'matchday' | 'home_team_id' | 'away_team_id'; label: string; calendar: string | null; match: string | null }[]
+}
+
+// ── Temporada (api/season.py) ──
+/** El mismo filtro en la dirección de la página, en la ficha, en el equipo, en el comparador y en la exportación. */
+export interface SeasonFilters {
+  season?: string; competition?: string; group?: string; kind?: CompetitionKind; venue?: 'home' | 'away'; rival_id?: Id
+  /** `team_id`: partidos que ese jugador jugó con ese equipo, o partidos de ese equipo. */
+  team_id?: Id; from?: string; to?: string; role?: Role; part?: string; format?: MatchFormat; match_id?: Id[]
+}
+export interface SeasonOption { value: string; label: string; n: number }
+export interface SeasonOptions {
+  seasons: SeasonOption[]; competitions: SeasonOption[]; groups: SeasonOption[]; kinds: SeasonOption[]; rivals: SeasonOption[]
+  teams: SeasonOption[]; roles: SeasonOption[]; parts: SeasonOption[]; formats: SeasonOption[]
+}
+/** none: sin grabación · imported: vídeo importado, sin analizar ni etiquetar · analysing · to_review · reviewed. */
+export type LocalState = 'none' | 'imported' | 'analysing' | 'to_review' | 'reviewed'
+export interface Coverage { reviewed_min: number; recorded_min: number; scope_min: number | null; ratio: number | null; explanation: string }
+export interface SeasonMatchRow {
+  match: Match; matchday: number | null; rival_name: string | null; venue: 'home' | 'away' | null; state: LocalState
+  /** Cómo estuvo en ese partido: sale de la participación, no de la ficha de hoy. */
+  number: number | null; team_id: Id | null; team_name: string | null; role: Role | null; position_label: string
+  starter: boolean | null; played: boolean | null
+  exposure: Exposure; coverage: Coverage; metrics: MetricValue[]; before_receiving: { reviewed: number; total: number } | null
+}
+export interface PlayerSeason {
+  player: Player; filters: SeasonFilters
+  counts: { matches: number; called: number | null; played: number; starts: number | null; reviewed: number; partial: number; without_video: number
+    played_min: number | null; played_known_in: number; visible_min: number | null; reviewed_min: number; positions: { label: string; n: number }[] }
+  /** Totales sumando numeradores y denominadores de los partidos de la lista. */
+  totals: MetricsResult; matches: SeasonMatchRow[]; evolution_metrics: string[]; objectives: Objective[]
+}
+export interface TeamCalendarRow {
+  key: string; fixture: Fixture | null; match: Match | null; matchday: number | null; date: string | null; time: string | null
+  venue: 'home' | 'away' | null; rival_name: string; state: LocalState; coverage: Coverage | null; differs: boolean
+}
+export interface TeamCalendar { entries: CatalogEntry[]; rows: TeamCalendarRow[]; standings: CatalogGroup['standings']; standings_on: string | null; group: Pick<CatalogGroup, 'id' | 'name' | 'competition' | 'reference_url' | 'source'> | null }
+export interface TeamSeason {
+  team: Team; filters: SeasonFilters; totals: MetricsResult; matches: SeasonMatchRow[]
+  /** Acciones del equipo que aún no son de nadie: cuentan en el equipo y en ningún jugador. */
+  attribution: { family: string; label: string; total: number; attributed: number; unattributed: number; event_ids: Id[] }[]
+  players: { player_id: Id; name: string; number: number | null; matches: number; reviewed_min: number; metrics: MetricValue[] }[]
+}
+export interface SeasonCompare extends CompareResult {
+  mode: 'common' | 'all'
+  /** Partidos que entran en cada columna, y los que quedan fuera con su motivo. */
+  used: { player_id: Id; match_ids: Id[]; minutes: number | null }[]
+  excluded: { match_id: Id; title: string; reason: string }[]
+}
+export interface MergePreview {
+  kept: Player; merged: Player; can_merge: boolean; blocked_reason: string | null
+  matches: { match_id: Id; title: string; date: string | null; events: number; in_both: boolean }[]
+  counts: { participations: number; events: number; identity_links: number; clips: number; reports: number; objectives: number; coverage: number }
+}
+export interface PlayerMerge { id: Id; kept_player_id: Id; merged_player: Player; moved: Record<string, number>; undone_at: Iso | null; created_at: Iso }
+
+// ── Alineación (api/lineup.py) ──
+export interface LineupEntry { player_id?: Id | null; player_name?: string; team_id?: Id | null; number?: number | null; role?: Role | null; position_label?: string; starter?: boolean | null; played?: boolean | null }
+export interface LineupSuggestion { source: 'last_match' | 'roster'; title: string | null; entries: (LineupEntry & { player_id: Id; player_name: string })[] }

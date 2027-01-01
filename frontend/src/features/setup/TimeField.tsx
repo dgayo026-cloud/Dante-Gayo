@@ -6,10 +6,11 @@ import { parseClock } from './clock'
 
 /**
  * Tiempo que se puede leer y escribir. Se guarda al salir del campo o con Intro; Escape lo deja como estaba.
+ * `onClear`: qué hacer al dejarlo vacío; sin él, vacío no vale.
  * `clock`: minuto de partido ("12" son doce minutos). Sin él, tiempo de vídeo ("12" son doce segundos).
  */
-export function TimeField({ value, onCommit, label, clock, id, decimals = 2, placeholder }: {
-  value: number | null; onCommit: (s: number) => void; label?: string; clock?: boolean; id?: string; decimals?: number; placeholder?: string
+export function TimeField({ value, onCommit, onClear, label, clock, id, decimals = 2, placeholder }: {
+  value: number | null; onCommit: (s: number) => void; onClear?: () => void; label?: string; clock?: boolean; id?: string; decimals?: number; placeholder?: string
 }) {
   const shown = value === null ? '' : fmtTime(value, clock ? 0 : decimals)
   const [text, setText] = useState(shown)
@@ -17,6 +18,7 @@ export function TimeField({ value, onCommit, label, clock, id, decimals = 2, pla
   useEffect(() => { setText(shown); setBad(false) }, [shown])
   const commit = () => {
     if (text === shown) return setBad(false)
+    if (onClear && !text.trim()) return onClear()
     const s = clock ? parseClock(text) : parseTime(text)
     if (s === null || s < 0) return setBad(true)
     setBad(false)

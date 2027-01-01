@@ -28,6 +28,24 @@ Decisiones, órdenes comprobadas, resultados y siguiente hito. Lo que no aparece
 | Una jugada se propone aunque el balón no se vea hasta 2 s | Se pierde justo cuando está pegado a la bota. Con 0,5 s se encontraba más o menos la mitad. Lleva menos confianza y dice cuánto no se vio | Ajustes, «Hueco máximo del balón» |
 | Asistente por reglas, sin modelo de lenguaje | Respuestas con evidencia y sin enviar datos fuera | `reports/assistant.py` explica dónde se conectaría |
 
+### Beta 2: calendario, Veo y temporada
+
+| Decisión | Por qué | Cómo se revierte |
+|---|---|---|
+| **Fuente federativa conectada: ninguna.** Importación manual disponible; permiso de la FCF pendiente | No se encontró ninguna API ni exportación autorizada. Leer la web por programa sin permiso no es una opción | Un proveedor nuevo en `catalog.PROVIDERS` ([`CALENDARIO.md`](CALENDARIO.md)) |
+| Un encuentro y un partido son cosas distintas, unidas por un vínculo | El calendario cambia de fecha, se reimporta o se quita sin tocar vídeo, notas ni jugadas | — |
+| Tres marcadores guardados por separado: oficial, anotado y visto en el vídeo | Un 2–1 oficial con un gol en un vídeo a medias no es un error | — |
+| Un nombre igual sirve para buscar y para preguntar, nunca para unir, ni equipos ni personas | Hay dos «Juvenil A» en un grupo y dos personas con el mismo nombre en un club | — |
+| Lo que el archivo nuevo no trae no borra lo guardado; una casilla vacía de una columna que sí está, la vacía | Un archivo parcial no puede destruir el catálogo, y un dato retirado tiene que poder quitarse | `domain/catalog_import.py` |
+| En los juveniles, el catálogo no guarda personas: se descartan las columnas de jugadores, árbitros o contactos, y se dice cuáles | Encargo y privacidad de menores | — |
+| No hay adaptador de Veo: el MP4 y, si acaso, un CSV o JSON que la persona explica columna a columna | Veo no publica ningún formato de exportación de datos y no hay muestra | `domain/foreign.py` es donde iría |
+| Un vídeo con cortes (Speedrun o clips) cuenta jugadas, pero no da minutos salvo en los tramos a los que se les pone el minuto | Sus segundos no son los del partido: una tasa por 90 minutos sería inventada | `clocks.is_montage` |
+| Lo que un jugador fue en un partido (dorsal, rol, equipo) queda en su participación. Cambiar la ficha solo vale para los siguientes | Si no, cambiar de dorsal o de equipo reescribía la temporada pasada | — |
+| Unir dos fichas es explícito, enseña lo que se mueve y se puede separar | Encargo: nunca se resuelven dos personas por un nombre igual | `player_merges` |
+| Los filtros de temporada los aplica solo el servidor, y van en la dirección | Ficha, equipo, comparador y exportación no pueden dar cifras distintas para lo mismo | `domain/season.py`, `select` |
+| Lo que se ve en el vídeo se guarda en trozos de 20 s que no dependen del análisis que los pidió | Cambiar un color, ampliar el rato o corregir a alguien no obliga a mirar otra vez el vídeo | `vision/jobs.py`, `SEEN` |
+| El tiempo que falta solo se enseña si ya acabó un trabajo parecido en ese ordenador | Una previsión de otra máquina engaña | `jobs/meter.py` |
+
 ## Qué funciona, por fases
 
 «Comprobado» quiere decir que hay una prueba que se puede repetir, casi siempre en un navegador real con la aplicación real (`make e2e`).

@@ -16,14 +16,18 @@ from pydantic import BaseModel, Field
 from starlette.requests import ClientDisconnect
 
 from .. import db, journal
+from ..clocks import is_montage
 from ..config import Settings
+from ..domain import segments
 from ..domain.matches import job_view
 from ..errors import AppError, NotFound
 from ..jobs import core
-from ..media import folders, service, stills
+from ..media import folders, inspection, service, stills
 from .deps import Cfg, Conn
 
 router = APIRouter()
+RecordedWith = Literal["", "veo", "fixed", "phone", "other"]
+Material = Literal["", "full", "part", "speedrun", "clips"]
 
 WRITE_BLOCK = 4 << 20
 ABANDONED_S = 6 * 3600
@@ -38,7 +42,8 @@ MIN_SPREAD_S = 10.0       # con dos puntos más juntos, el error de la mano pesa
 
 
 @router.post("/matches/{match_id}/assets", status_code=201)
-async def upload(match_id: str, request: Request, conn: Conn, cfg: Cfg, filename: Annotated[str, Query(min_length=1)], label: str = "") -> dict:
+async def upload(match_id: str, request: Request, conn: Conn, cfg: Cfg, filename: Annotated[str, Query(min_length=1)], label: str = "",
+                 recorded_with: RecordedWith = "", material: Material = "") -> dict:
     """El cuerpo es el archivo tal cual. Se escribe a disco según llega; si se corta, no queda nada."""
     db.get(conn, "matches", match_id)
     announced = int(request.headers.get("content-length") or 0)
@@ -51,7 +56,8 @@ async def upload(match_id: str, request: Request, conn: Conn, cfg: Cfg, filename
         received = await _receive(request, part, cfg)
         if announced and received != announced:
             raise ClientDisconnect()
-        row = await anyio.to_thread.run_sync(lambda: service.register_asset(conn, cfg, match_id, part, filename=filename, storage="copied", label=label))
+        row = await anyio.to_thread.run_sync(lambda: service.register_asset(
+            conn, cfg, match_id, part, filename=filename, storage="copied", label=label, recorded_with=recorded_with, material=material))
     except ClientDisconnect as exc:
         raise AppError("subida_cortada", "La subida se cortó antes de terminar. Vuelve a intentarlo.") from exc
     except OSError as exc:
@@ -94,12 +100,24 @@ class FromPath(BaseModel):
     path: str = Field(min_length=1)
     storage: Literal["copied", "linked"]
     label: str = ""
+    recorded_with: RecordedWith = ""
+    material: Material = ""
 
 
 @router.post("/matches/{match_id}/assets/from-path", status_code=201)
 def import_from_path(match_id: str, body: FromPath, conn: Conn, cfg: Cfg) -> dict:
     path = folders.allowed(cfg, body.path)
-    return service.asset_view(service.register_asset(conn, cfg, match_id, path, filename=path.name, storage=body.storage, label=body.label))
+    return service.asset_view(service.register_asset(conn, cfg, match_id, path, filename=path.name, **body.model_dump(exclude={"path"})))
+
+
+class ToInspect(BaseModel):
+    path: str = Field(min_length=1)
+
+
+@router.post("/media/inspect")
+def inspect_path(body: ToInspect, cfg: Cfg) -> dict:
+    """Qué hay en un archivo de las carpetas permitidas, sin importarlo."""
+    return inspection.of_path(cfg, folders.allowed(cfg, body.path))
 
 
 # ── Datos y edición ──────────────────────────────────────────────────────────────────────────
@@ -110,6 +128,11 @@ def asset(asset_id: str, conn: Conn) -> dict:
     return service.asset_view(db.get(conn, "video_assets", asset_id))
 
 
+@router.get("/assets/{asset_id}/inspection")
+def inspect_asset(asset_id: str, conn: Conn, cfg: Cfg) -> dict:
+    return inspection.of_asset(cfg, db.get(conn, "video_assets", asset_id))
+
+
 class SyncPoint(BaseModel):
     t_this: float = Field(ge=0, allow_inf_nan=False)
     t_ref: float = Field(ge=0, allow_inf_nan=False)
@@ -118,6 +141,8 @@ class SyncPoint(BaseModel):
 class AssetPatch(BaseModel):
     label: str | None = Field(default=None, max_length=200)
     ord: int | None = Field(default=None, ge=0)
+    recorded_with: RecordedWith | None = None
+    material: Material | None = None
     sync_ref_asset_id: str | None = None
     sync_points: list[SyncPoint] | None = None
 
@@ -125,16 +150,20 @@ class AssetPatch(BaseModel):
 @router.patch("/assets/{asset_id}")
 def update_asset(asset_id: str, body: AssetPatch, conn: Conn) -> dict:
     row, sent = db.get(conn, "video_assets", asset_id), body.model_fields_set
-    patch = {k: getattr(body, k) for k in ("label", "ord") if getattr(body, k) is not None}
+    patch = {k: getattr(body, k) for k in ("label", "ord", "recorded_with", "material") if getattr(body, k) is not None}
     sync = bool(sent & {"sync_ref_asset_id", "sync_points"})
     if sync:
         ref_id = body.sync_ref_asset_id if "sync_ref_asset_id" in sent else row["sync_ref_asset_id"]
         kept = row["sync_points"] if ref_id == row["sync_ref_asset_id"] else []  # los puntos solo valen para su referencia
         points = [p.model_dump() for p in body.sync_points or []] if "sync_points" in sent else kept
         patch |= _synchronise(conn, row, ref_id, points)
+    was = is_montage(row)
     with db.tx(conn):
         row = db.update(conn, "video_assets", asset_id, patch)
-        if sync:  # mueve relojes: informes y exportaciones anteriores dejan de estar al día
+        cut = is_montage(row) != was
+        if cut:
+            segments.settle_clocks(conn, row, mark=not was)
+        if sync or cut:  # mueve relojes: informes y exportaciones anteriores dejan de estar al día
             journal.bump(conn, row["match_id"])
     return service.asset_view(row)
 
@@ -153,6 +182,8 @@ def _synchronise(conn, row: db.Row, ref_id: str | None, points: list[dict]) -> d
         raise AppError("referencia_no_valida", "Un vídeo no se puede sincronizar consigo mismo.")
     if ref["sync_ref_asset_id"] or db.one(conn, "SELECT 1 AS x FROM video_assets WHERE sync_ref_asset_id=?", (row["id"],)):
         raise AppError("referencia_encadenada", "Uno de los dos vídeos ya depende de otra sincronización. Usa el mismo vídeo de referencia para todas las cámaras.")
+    if is_montage(row) or is_montage(ref):
+        raise AppError("montaje_sin_sincronizar", "Uno de los dos vídeos es un montaje con cortes y no se puede sincronizar con otro: su tiempo no avanza como el del partido.", status=422)
     if not points:
         return {**off, "sync_ref_asset_id": ref_id}
     points = sorted(points, key=lambda p: p["t_this"])

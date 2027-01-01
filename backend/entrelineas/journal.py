@@ -280,6 +280,17 @@ def next_steps(conn: sqlite3.Connection, match_id: str) -> tuple[str | None, str
     return undo and undo["label"], redo and redo["label"]
 
 
+def merge_team(conn: sqlite3.Connection, match_id: str, gone: str, here: str) -> None:
+    """Un equipo que se creó solo desaparece a favor del que elige la persona: en el diario pasa a ser el suyo, y cambiar uno por otro deja de ser un paso."""
+    conn.execute(
+        """UPDATE changes SET before=replace(before, :gone, :here), after=replace(after, :gone, :here)
+            WHERE group_id IN (SELECT id FROM change_groups WHERE match_id=:match)""",
+        {"gone": gone, "here": here, "match": match_id},
+    )
+    conn.execute("DELETE FROM changes WHERE before=after AND group_id IN (SELECT id FROM change_groups WHERE match_id=?)", (match_id,))
+    conn.execute("DELETE FROM change_groups WHERE match_id=? AND NOT EXISTS (SELECT 1 FROM changes WHERE group_id=change_groups.id)", (match_id,))
+
+
 def _forget_teams(conn: sqlite3.Connection, group: db.Row, undo: bool) -> None:
     """Un cambio de equipos que ya no tiene vuelta, porque el de antes se ha borrado: lo que se recupere de los demás pasos vuelve con el que hay."""
     for c in db.rows(conn, "SELECT before, after FROM changes WHERE group_id=? AND entity='matches'", (group["id"],)):

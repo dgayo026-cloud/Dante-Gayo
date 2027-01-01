@@ -18,7 +18,7 @@ from media_ayudas import beeps, codes, ffmpeg, ingest, new_match, until
 
 from entrelineas import backup, cli, db, errors
 from entrelineas.errors import from_system
-from entrelineas.jobs import core, worker
+from entrelineas.jobs import core, meter, worker
 from entrelineas.media import folders, probe, service
 from entrelineas.media import jobs as media_jobs
 from entrelineas.synth.coded import cfr, write_coded_video
@@ -158,6 +158,7 @@ def test_mientras_trabaja_no_deja_que_el_mac_se_duerma(conn, settings, monkeypat
         def wait(self):
             calls.append("recogido")
 
+    monkeypatch.setattr(meter, "memory_mb", lambda pid=None: None)  # también lanza un programa, y aquí solo interesa este
     monkeypatch.setattr(core.subprocess, "Popen", Keeper)
     monkeypatch.setitem(core._REGISTRY, "ingest", core.JobSpec("ingest", "media", lambda ctx: calls.append("trabajo")))
     monkeypatch.setattr(core, "load_registry", lambda: core._REGISTRY)

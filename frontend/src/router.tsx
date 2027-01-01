@@ -20,6 +20,7 @@ export const router = createBrowserRouter([
       { path: 'jugadores', ...page(() => import('./pages/PlayersPage')) },
       { path: 'jugadores/:playerId', ...page(() => import('./pages/PlayerPage')) },
       { path: 'equipos', ...page(() => import('./pages/TeamsPage')) },
+      { path: 'equipos/competiciones', ...page(() => import('./pages/CompetitionsPage')) },
       { path: 'equipos/:teamId', ...page(() => import('./pages/TeamPage')) },              // plantilla + análisis de rival
       { path: 'comparar', ...page(() => import('./pages/ComparePage')) },
       { path: 'clips', ...page(() => import('./pages/CollectionsPage')) },                 // colecciones de todo el proyecto

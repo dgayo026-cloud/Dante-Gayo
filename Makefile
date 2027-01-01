@@ -10,7 +10,7 @@ INTERFAZ := frontend/dist/index.html
 # Con la versión de Node en el nombre: los paquetes que instala un Node viejo quedan incompletos, y al cambiarlo hay que repetirlos.
 PAQUETES := frontend/node_modules/.instalado-con-$(shell PATH="$(PATH)" node -v 2>/dev/null)
 
-.PHONY: ayuda comprobar instalar web abrir desarrollo demo modelos prueba prueba-rapida prueba-web e2e e2e-instalar bench copia
+.PHONY: ayuda comprobar instalar web abrir desarrollo demo modelos prueba prueba-rapida prueba-web e2e e2e-instalar bench medidas copia
 
 ayuda: ## Muestra estas órdenes
 	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
@@ -57,12 +57,16 @@ prueba-web: ## Tipos y pruebas de la interfaz
 
 e2e: ## Recorrido completo en un navegador real (la primera vez, antes: make e2e-instalar)
 	node e2e/recorrido.mjs
+	node e2e/temporada.mjs
 
 e2e-instalar: ## Navegador para el recorrido (Playwright y Chromium)
 	cd e2e && npm install && npx playwright install chromium
 
 bench: ## Benchmark reproducible; resultados en docs/BENCHMARK.md
 	$(PY) entrelineas bench
+
+medidas: ## Lo que han tardado los trabajos en este ordenador
+	$(PY) entrelineas medidas
 
 copia: ## Copia de seguridad en la carpeta de datos
 	$(PY) entrelineas copia

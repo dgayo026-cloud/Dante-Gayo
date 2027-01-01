@@ -89,18 +89,3 @@ def read_tracks(conn: sqlite3.Connection, track_ids: Sequence[str], t_from: floa
 
 def read_track(conn: sqlite3.Connection, track_id: str, t_from: float = -np.inf, t_to: float = np.inf) -> np.ndarray:
     return read_tracks(conn, [track_id], t_from, t_to).get(track_id, empty())
-
-
-def write_detections(conn: sqlite3.Connection, run_id: str, t_start: float, t_end: float, detections: np.ndarray) -> None:
-    """Un trozo por tramo analizado, aunque esté vacío: que exista la fila acredita que ese rango se procesó."""
-    conn.execute("INSERT OR REPLACE INTO detection_chunks (run_id, t_start, t_end, n, data) VALUES (?,?,?,?,?)",
-                 (run_id, float(t_start), float(t_end), len(detections), pack(detections)))
-
-
-def read_detections(conn: sqlite3.Connection, run_id: str, t_from: float = -np.inf, t_to: float = np.inf, cls: int | None = None) -> np.ndarray:
-    parts = []
-    for r in db.rows(conn, "SELECT data FROM detection_chunks WHERE run_id=? AND t_end>=? AND t_start<=? ORDER BY t_start", (run_id, float(t_from), float(t_to))):
-        d = unpack(r["data"], DETECTION)
-        keep = (d["t"] >= t_from) & (d["t"] <= t_to)
-        parts.append(d[keep & (d["cls"] == cls)] if cls is not None else d[keep])
-    return np.concatenate(parts) if parts else empty(DETECTION)

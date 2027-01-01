@@ -193,6 +193,12 @@ def _step(conn: sqlite3.Connection, match_id: str, expected: str | None, move: C
     db.get(conn, "matches", match_id)
     group = move(conn, match_id, expected)
     if group:
+        for asset in db.rows(conn, "SELECT * FROM video_assets WHERE match_id=?", (match_id,)):
+            segments.settle_clocks(conn, asset)      # el vídeo pudo pasar a ser un montaje después de ese paso, o dejar de serlo
+        if any("kits" in c["after"] for c in db.rows(conn, "SELECT after FROM changes WHERE group_id=? AND entity='matches'", (group["id"],))):
+            from ..vision import shirts
+
+            shirts.resettle(conn, match_id)
         locations.refresh(conn, match_id)
         review.sync(conn, match_id)
     return _group(conn, group)

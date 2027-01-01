@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { ReviewItem } from '@/api/types'
 import { clock, match, period } from '@/features/editor/pruebas'
-import { loopOf, nextAfter, priority, queueOf } from './review'
+import { isBounce, loopOf, markSpan, nextAfter, priority, queueOf, spanKind, spanLacks, type Span } from './review'
 
 const m = match({ periods: [period('p1', 1), period('p2', 2)] })
 const item = (id: string, impact: number, uncertainty: number, period_s: number, extra: Partial<ReviewItem> = {}) =>
@@ -28,4 +28,29 @@ it('el bucle tiene un segundo de aire por lado y no se sale del vídeo', () => {
   expect(loopOf({ t_start: 10, t_end: 12 }, 100)).toEqual({ start: 9, end: 13 })
   expect(loopOf({ t_start: 0.2, t_end: 0.2 }, 100)).toEqual({ start: 0, end: 2 })
   expect(loopOf({ t_start: 99.5, t_end: 99.8 }, 100)).toEqual({ start: 98.5, end: 100 })
+})
+
+it('un tramo se puede marcar en cualquier orden, y si queda del revés se vuelve a pedir el otro extremo', () => {
+  const none: Span = { kind: 'identity', start: null, end: null, trackId: 't1', who: 'yo' }
+  expect(spanLacks(none)).toBe('editor.rv_tramo_falta')
+  const end = markSpan(none, 'end', 12)
+  expect(spanLacks(end)).toBeNull()       // hasta aquí, desde donde empiece su seguimiento
+  expect(markSpan(end, 'start', 10)).toMatchObject({ start: 10, end: 12 })
+  expect(markSpan(end, 'start', 15)).toMatchObject({ start: 15, end: null })
+  expect(spanLacks({ ...end, trackId: null })).toBe('editor.rv_tramo_senala')
+  expect(spanLacks({ ...end, who: null })).toBe('editor.rv_tramo_sin_quien')
+})
+it('solo hay tramo que corregir si detrás hay un seguimiento o un corte', () => {
+  expect(spanKind(item('x', 1, 1, 0, { kind: 'cut' }))).toBe('segment')
+  expect(spanKind(item('x', 1, 1, 0, { kind: 'identity_lost' }))).toBe('identity')
+  expect(spanKind(item('x', 1, 1, 0))).toBeNull()
+  expect(spanKind(item('x', 1, 1, 0, { kind: 'low_calibration' }))).toBeNull()
+})
+it('un rebote es la misma respuesta, en otro asunto y enseguida', () => {
+  const last = { target: 'a', action: 'accept', at: 1000 }
+  expect(isBounce(last, 'b', 'accept', 1200)).toBe(true)
+  expect(isBounce(last, 'b', 'accept', 1400)).toBe(false)
+  expect(isBounce(last, 'b', 'reject', 1200)).toBe(false)
+  expect(isBounce(last, 'a', 'accept', 1200)).toBe(false)
+  expect(isBounce(null, 'a', 'accept', 0)).toBe(false)
 })

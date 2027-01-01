@@ -48,10 +48,14 @@ def picture_filters(info: dict[str, Any], width: int, height: int) -> list[str]:
     return [*scale, "format=yuv420p"]
 
 
-def video_output(info: dict[str, Any]) -> list[str]:
-    """Opciones de salida que conservan cada instante. Sin fotogramas B el archivo no necesita lista de edición."""
+def video_output(info: dict[str, Any], step_s: float) -> list[str]:
+    """Opciones de salida que conservan cada instante. Sin fotogramas B el primero no necesita desplazarse.
+
+    `step_s`: lo que dura el último fotograma, que no tiene otro detrás que lo diga.
+    """
     scale = timescale(info)
-    return [*ffmpeg.passthrough(), "-enc_time_base", f"1/{scale}", "-video_track_timescale", str(scale), "-c:v", "libx264", "-bf", "0"]
+    return [*ffmpeg.passthrough(), "-enc_time_base", f"1/{scale}", "-video_track_timescale", str(scale), "-c:v", "libx264", "-bf", "0",
+            *ffmpeg.frame_duration(round(step_s * scale))]
 
 
 def build(src: Path, dst: Path, info: dict[str, Any], times: np.ndarray, *, on_progress: ffmpeg.Progress | None = None,
@@ -62,7 +66,7 @@ def build(src: Path, dst: Path, info: dict[str, Any], times: np.ndarray, *, on_p
     p, num, den = info["probe"], info["time_base_num"], info["time_base_den"]
     args = ["-copyts", *ffmpeg.source(src), "-map", f"0:{p['stream']}",
             "-vf", ",".join([f"setpts=PTS-{info['start_pts']}" if info["start_pts"] >= 0 else f"setpts=PTS+{-info['start_pts']}", *picture_filters(info, width, height)]),
-            *video_output(info), "-preset", "veryfast", "-crf", "24", "-maxrate", "6M", "-bufsize", "12M",
+            *video_output(info, index.frame_step(times)), "-preset", "veryfast", "-crf", "24", "-maxrate", "6M", "-bufsize", "12M",
             "-force_key_frames", "expr:gte(t,n_forced*0.5)", "-sc_threshold", "0"]
     if p["audio_stream"] is not None:
         start_s = info["start_pts"] * num / den

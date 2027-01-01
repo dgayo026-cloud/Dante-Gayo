@@ -38,6 +38,10 @@ export function mapRange(assets: VideoAsset[], from: Id | null, to: Id, r: { sta
   return end > start ? { start, end } : null
 }
 
+/** Un vídeo con cortes no avanza como el partido: solo hay minuto en los tramos en los que alguien ha dicho cuál es. */
+export const isMontage = (a: Pick<VideoAsset, 'material'> | null | undefined) => a?.material === 'speedrun' || a?.material === 'clips'
+export const isAnchored = (s: Segment, assets: Pick<VideoAsset, 'id' | 'material'>[]) => s.period_start_s !== null || !isMontage(assets.find((a) => a.id === s.asset_id))
+
 const live = (s: Segment) => s.review_status === 'confirmed' || s.review_status === 'corrected'
 
 function playAt(match: ClockMatch, assetId: Id, t: number): Segment | null {
@@ -59,6 +63,7 @@ export function clockAt(match: ClockMatch, assetId: Id, t: number): ClockAt {
   }
   const period = seg && match.periods.find((p) => p.id === seg.period_id)
   if (!seg || !period) return { label: null, period: null, period_s: null, blocked }
+  if (!isAnchored(seg, match.assets)) return { label: null, period, period_s: null, blocked }
   const period_s = (seg.period_start_s ?? 0) + local - seg.t_start
   const continuous = match.clock_convention === 'continuous'
   const base = continuous ? period.clock_start_s : 0

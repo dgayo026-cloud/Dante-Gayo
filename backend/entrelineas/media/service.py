@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from .. import db, journal
+from ..clocks import is_montage
 from ..config import Settings
 from ..errors import AppError, Conflict
 from ..ids import new_id
@@ -101,7 +102,7 @@ def display_name(name: str) -> str:
 def require_space(settings: Settings, needed: int) -> None:
     free = shutil.disk_usage(settings.data_dir).free
     if needed + SPARE_BYTES > free:
-        raise AppError("sin_espacio", f"No cabe en el disco: hacen falta {_gb(needed + SPARE_BYTES)} GB y quedan {_gb(free)} GB. "
+        raise AppError("sin_espacio", f"No cabe en el disco: hacen falta {gigabytes(needed + SPARE_BYTES)} GB y quedan {gigabytes(free)} GB. "
                        "Libera espacio o enlaza el vídeo sin copiarlo.", {"needed": needed, "free": free}, status=507)
 
 
@@ -109,7 +110,7 @@ def disk_full() -> AppError:
     return AppError("sin_espacio", "Se ha llenado el disco mientras se guardaba el vídeo. Libera espacio y vuelve a intentarlo.", status=507)
 
 
-def _gb(n: int) -> str:
+def gigabytes(n: int) -> str:
     return f"{n / 1024**3:.1f}".replace(".", ",")
 
 
@@ -117,7 +118,7 @@ def _gb(n: int) -> str:
 
 
 def register_asset(conn: sqlite3.Connection, settings: Settings, match_id: str, path: Path, *, filename: str, storage: str,
-                   origin: str = "personal", origin_note: str = "", label: str = "") -> db.Row:
+                   origin: str = "personal", origin_note: str = "", label: str = "", recorded_with: str = "", material: str = "") -> db.Row:
     """Comprueba que es un vídeo, lo da de alta y encola su preparación. Devuelve la fila de `video_assets`.
 
     Un archivo que ya esté en la carpeta temporal de la aplicación (una subida) se mueve; cualquier otro se copia dentro
@@ -155,7 +156,7 @@ def register_asset(conn: sqlite3.Connection, settings: Settings, match_id: str, 
         last = db.one(conn, "SELECT max(ord) AS n FROM video_assets WHERE match_id=?", (match_id,))["n"]
         row = db.insert(conn, "video_assets", {
             **info, **where, "id": asset_id, "match_id": match_id, "ord": 0 if last is None else last + 1, "label": label,
-            "origin": origin, "origin_note": origin_note, "duration_s": info["probe"]["declared_duration_s"]})
+            "origin": origin, "origin_note": origin_note, "recorded_with": recorded_with, "material": material, "duration_s": info["probe"]["declared_duration_s"]})
         core.enqueue(conn, "ingest", payload, match_id=match_id, asset_id=asset_id, dedupe_key=f"ingest:{asset_id}")
     return row
 
@@ -193,9 +194,13 @@ def delete_asset(conn: sqlite3.Connection, settings: Settings, asset: db.Row) ->
 
 # ── Forma de la API ──────────────────────────────────────────────────────────────────────────
 
-_PLAIN = ("id", "match_id", "ord", "label", "filename", "storage", "size_bytes", "origin", "origin_note", "status", "error", "duration_s",
+_PLAIN = ("id", "match_id", "ord", "label", "filename", "storage", "size_bytes", "origin", "origin_note", "recorded_with", "material", "status", "error", "duration_s",
           "usable_until_s", "width", "height", "rotation", "codec", "pix_fmt", "has_audio", "fps_avg", "is_vfr", "n_frames",
           "sync_ref_asset_id", "sync_offset_s", "sync_drift", "sync_points")
+
+
+MONTAGE_NOTICE = {"code": "montaje", "message": "Este vídeo tiene cortes, así que su tiempo no es el del partido. Solo dan minuto los tramos de juego en los que "
+                  "digas en qué minuto empiezan; en los demás se enseña el tiempo del vídeo. Lo etiquetado no cambia."}
 
 
 def asset_view(asset: db.Row) -> dict[str, Any]:
@@ -213,5 +218,5 @@ def asset_view(asset: db.Row) -> dict[str, Any]:
         "sprite": {"url": f"{base}/sprite?v={v}", "cols": thumbs["sprite_cols"], "rows": thumbs["sprite_rows"],
                    **{k: thumbs[k] for k in ("tile_w", "tile_h", "interval_s", "count")}} if thumbs and thumbs.get("count") else None,
         "frames_url": f"{base}/frames?v={v}" if indexed else None,
-        "notices": [*p.get("notices", []), *_link_notice(asset)],
+        "notices": [*p.get("notices", []), *_link_notice(asset), *([MONTAGE_NOTICE] if is_montage(asset) else [])],
     }

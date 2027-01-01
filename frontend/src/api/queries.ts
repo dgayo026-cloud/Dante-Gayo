@@ -29,15 +29,22 @@ export const keys = {
   taxonomies: (projectId: Id) => ['taxonomies', projectId] as const,
   metricCards: ['metric-cards'] as const,
   formats: ['formats'] as const,
+  /** Todo lo que sale del calendario importado: fuentes, filtros, grupos, encuentros y sugerencias. */
+  catalog: (...rest: unknown[]) => ['catalog', ...rest] as const,
+  teamCalendar: (teamId: Id, filters: object = {}) => ['season', 'calendar', teamId, filters] as const,
+  seasonOptions: (q: object) => ['season', 'options', q] as const,
+  teamSeason: (teamId: Id, filters: object = {}) => ['season', 'team', teamId, filters] as const,
 }
 
-const DERIVED = ['matches', 'player', 'clips', 'collections', 'collection', 'exports', 'reports', 'report', 'compare', 'patterns', 'objectives']
+const DERIVED = ['matches', 'player', 'clips', 'collections', 'collection', 'exports', 'reports', 'report', 'compare', 'patterns', 'objectives', 'catalog', 'season']
 export function refreshMatch(id: Id) {
   void queryClient.invalidateQueries({ queryKey: ['match', id] })
   void queryClient.invalidateQueries({ queryKey: ['m', id] })
   for (const k of DERIVED) void queryClient.invalidateQueries({ queryKey: [k] })
 }
 export const refresh = (...queryKeys: readonly (readonly unknown[])[]) => queryKeys.forEach((queryKey) => void queryClient.invalidateQueries({ queryKey }))
+/** Importar un calendario o vincular algo con él cambia equipos, partidos, fichas y temporada, no solo el catálogo. */
+export const refreshCatalog = () => refresh(['catalog'], ['season'], ['teams'], ['matches'], ['match'], ['m'], ['player'], ['players'])
 
 export const useProject = () => {
   const q = useQuery({ queryKey: keys.projects, queryFn: api.projects, staleTime: 60_000 })

@@ -1,4 +1,7 @@
 export const analisis = {
+  // Lo que cuesta cada trabajo
+  falta_segun: '{x}, según trabajos parecidos en este ordenador', falta_nada: 'Falta menos de un minuto', falta_min_uno: 'Falta alrededor de {n} min', falta_min_otros: 'Faltan unos {n} min', falta_h: 'Faltan unas {n} h',
+  tardo: 'Tardó {x}.', dura_s: '{n} s', dura_min: '{n} min', dura_h: '{n} h', ritmo: 'Son {n} min de cálculo por minuto de vídeo.', aprovecho: 'Aprovechó algo ya calculado, así que no dice lo que cuesta desde cero.',
   // Filtros
   filtros: 'Qué datos se ven', f_quien: 'Jugador o equipo', f_parte: 'Parte', f_zona: 'Zona', f_presion: 'Presión', f_fase: 'Fase', f_marcador: 'Marcador',
   f_todo: 'Todo el partido', f_zona_todas: 'Todo el campo', f_presion_toda: 'Con y sin presión', f_fase_todas: 'Todas las fases', f_marcador_todo: 'Con cualquier marcador',

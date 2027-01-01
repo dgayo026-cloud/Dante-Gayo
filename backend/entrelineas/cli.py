@@ -1,4 +1,4 @@
-"""Línea de comandos: `entrelineas serve | worker | migrate | demo | copia | restaurar | modelos | bench`."""
+"""Línea de comandos: `entrelineas serve | worker | migrate | demo | copia | restaurar | modelos | medidas | bench`."""
 
 from __future__ import annotations
 
@@ -66,10 +66,19 @@ def _run(argv: list[str] | None) -> int:
     r.add_argument("--forzar", action="store_true", help="Aparta los datos actuales y restaura encima")
     m = sub.add_parser("modelos", help="Descarga y verifica los pesos del detector")
     m.add_argument("accion", choices=["descargar", "estado"], nargs="?", default="estado")
+    sub.add_parser("medidas", help="Lo que han tardado los trabajos en este ordenador")
     b = sub.add_parser("bench", help="Ejecuta el benchmark reproducible")
     b.add_argument("--caso", action="append", help="Limita a uno o varios casos")
     b.add_argument("--salida", type=Path)
     b.add_argument("--rapido", action="store_true")
+    own = b.add_argument_group("con un vídeo propio", "Se explica en docs/BENCHMARK.md. Nada de esto se guarda en el repositorio.")
+    own.add_argument("--video", type=Path, help="El vídeo que se mide o para el que se crea la plantilla")
+    own.add_argument("--anotacion", type=Path, help="Lo que ha anotado una persona. Sin --video, solo se comprueba y se compara el trabajo a mano con el asistido")
+    own.add_argument("--perfil", action="append", help="Perfil de análisis; se puede repetir")
+    own.add_argument("--tolerancia", type=float, metavar="S", help="Segundos entre lo propuesto y lo anotado para darlo por bueno (1)")
+    own.add_argument("--plantilla", type=Path, help="Crea una anotación vacía en este archivo")
+    own.add_argument("--tramo", action="append", metavar="NOMBRE=MIN:S-MIN:S", help="Tramo de la plantilla; se puede repetir")
+    own.add_argument("--fotogramas", type=int, default=4, help="Fotogramas de referencia por tramo de la plantilla (4)")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
 
@@ -100,7 +109,23 @@ def _run(argv: list[str] | None) -> int:
     if a.cmd == "modelos":
         from .vision import models
         return models.cli(a.accion)
+    if a.cmd == "medidas":
+        from . import db
+        from .config import get_settings
+        from .jobs import meter
+        path = get_settings().db_path
+        conn = db.connect(path) if path.is_file() else None
+        ready = conn is not None and db.schema_version(conn) == db.available_migrations()[-1][0]
+        print(meter.report(conn) if ready else "Todavía no hay medidas. Abre la aplicación, importa y analiza un vídeo, y vuelve a pedirlo.")
+        return 0
     if a.cmd == "bench":
+        if a.plantilla or a.anotacion or a.video:
+            from .bench import propio
+            if a.plantilla and a.video and not a.anotacion:
+                return propio.template(a.video, a.plantilla, a.tramo or [], a.fotogramas)
+            if a.plantilla or not a.anotacion or a.caso:
+                p.error("Con un vídeo propio usa --video y --plantilla para empezar, o --anotacion con o sin --video para medir. Sin --caso.")
+            return propio.main(a.video, a.anotacion, a.perfil, a.tolerancia, a.salida)
         from .bench.run import main as bench_main
         return bench_main(cases=a.caso, output=a.salida, quick=a.rapido)
     return 2

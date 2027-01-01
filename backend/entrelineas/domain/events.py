@@ -287,7 +287,7 @@ def prepare(ctx: MatchContext, data: db.Row, current: db.Row | None = None) -> t
     row["review_status"] = row["review_status"] or ("proposed" if row["source"] == "auto" else "confirmed")
     if row["review_status"] not in REVIEW:
         bad("review_status", f"Estado de revisión no válido. Opciones: {', '.join(REVIEW)}.", row["review_status"])
-    elif current and current["source"] == "auto" and not problems:
+    elif current and (current["source"] == "auto" or (current["source"], current["review_status"]) == ("import", "proposed")) and not problems:
         row["review_status"] = _reviewed(current, row, given)
     return row, problems
 

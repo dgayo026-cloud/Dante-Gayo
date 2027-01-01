@@ -1,0 +1,46 @@
+{
+ "esquema": "entrelineas-anotacion",
+ "version": 1,
+ "nota": "Datos inventados: ni el partido ni las personas existen. Crea la tuya con entrelineas bench --plantilla.",
+ "video": {"archivo": "partido-inventado.mp4", "sha256": null, "duracion_s": 5700.0, "tamano": [1920, 1080]},
+ "reparto": "reservado",
+ "anotado_por": "una persona, con dos pasadas",
+ "equipos": {"local": {"nombre": "Equipo rojo", "color": "#c62828"}, "visitante": {"nombre": "Equipo blanco", "color": "#f2f2f2"}},
+ "tramos": [
+  {"nombre": "Salida desde atrás", "desde": "12:00", "hasta": "17:00"},
+  {"nombre": "Transición", "desde": "31:00", "hasta": "36:00"},
+  {"nombre": "Contraataque", "desde": "70:30", "hasta": "75:30"}
+ ],
+ "no_observable": [
+  {"desde": "14:10", "hasta": "14:22", "motivo": "repetición"},
+  {"desde": "33:05,5", "hasta": "33:12", "motivo": "la cámara no llega a la jugada"}
+ ],
+ "eventos": [
+  {"t": "12:03,4", "tipo": "Pase", "resultado": "Logrado", "equipo": "local", "dorsal": 5},
+  {"t": "12:04,6", "tipo": "Recepción", "resultado": "Logrado", "equipo": "local", "dorsal": 8},
+  {"t": "31:20,2", "tipo": "Pase", "resultado": "Interceptado", "equipo": "visitante", "dorsal": 10},
+  {"t": "31:20,2", "tipo": "Pérdida", "equipo": "visitante", "dorsal": 10},
+  {"t": "31:21", "tipo": "Recuperación", "equipo": "local", "dorsal": 6},
+  {"t": 4275.8, "tipo": "Tiro", "resultado": "Parado", "equipo": "local", "dorsal": 9}
+ ],
+ "fotogramas": [
+  {"t": 724.5, "imagen": "partido-inventado-fotogramas/12m04_5.jpg",
+   "personas": [
+    {"caja": [812, 430, 34, 86], "equipo": "local", "dorsal": 8},
+    {"caja": [1010, 455, 36, 90], "equipo": "visitante", "persona": "la del brazalete"},
+    {"caja": [640, 402, 30, 80], "equipo": "arbitro"}
+   ],
+   "no_cuentan": [[20, 610, 40, 95]],
+   "balon": {"estado": "visto", "centro": [838, 512]}},
+  {"t": 1950.0, "imagen": "partido-inventado-fotogramas/32m30.jpg", "personas": null, "no_cuentan": [], "balon": null}
+ ],
+ "cambios_identidad": [
+  {"t": "12:31", "perfil": "rapido", "nota": "el contorno del 8 se queda con el 6 al cruzarse"}
+ ],
+ "trabajo": [
+  {"modo": "manual", "tramo": "Salida desde atrás", "orden": 1, "minutos": 14.5, "clics": null,
+   "eventos": [{"t": "12:03,5", "tipo": "Pase", "equipo": "local", "dorsal": 5}, {"t": "12:04,7", "tipo": "Recepción", "equipo": "local", "dorsal": 8}]},
+  {"modo": "asistido", "tramo": "Salida desde atrás", "orden": 2, "minutos": 9.0, "clics": 61, "minutos_calculo": 17.0,
+   "eventos": [{"t": "12:03,3", "tipo": "Pase", "equipo": "local", "dorsal": 5}]}
+ ]
+}

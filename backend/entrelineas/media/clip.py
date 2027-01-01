@@ -35,13 +35,14 @@ def cut(src: Path, dst: Path, t_start: float, t_end: float, asset: dict[str, Any
                        {"t_start": t_start, "t_end": t_end})
     wanted = times[i:j]
     first = float(wanted[0])
-    duration = min(t_end, float(times[-1]) + index.frame_step(times)) - first
+    step = index.frame_step(times)
+    duration = min(t_end, float(times[-1]) + step) - first
     p, first_pts = info["probe"], index.to_pts(first, info)
     origin_s = first_pts * info["time_base_num"] / info["time_base_den"]
     args = ["-copyts", *ffmpeg.source(src, *index.seek_before(src, info, first, PREROLL_S)), "-map", f"0:{p['stream']}",
             "-vf", ",".join([f"trim=start_pts={first_pts}:end_pts={index.to_pts(float(wanted[-1]), info) + 1}", "setpts=PTS-STARTPTS",
                              *proxy.picture_filters(info, proxy.even(info["width"]), proxy.even(info["height"]))]),
-            *proxy.video_output(info), *(["-preset", "ultrafast", "-crf", "8"] if master else ["-preset", "fast", "-crf", "19"])]
+            *proxy.video_output(info, step), *(["-preset", "ultrafast", "-crf", "8"] if master else ["-preset", "fast", "-crf", "19"])]
     if audio and p["audio_stream"] is not None:
         codec = ["-c:a", "pcm_s16le"] if master else ["-c:a", "aac", "-b:a", "160k"]
         args += ["-map", f"0:{p['audio_stream']}", *codec, "-ac", "2", "-ar", "48000",

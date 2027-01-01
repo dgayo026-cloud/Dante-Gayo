@@ -88,7 +88,7 @@ function Library({ projectId }: { projectId: string }) {
       {dialog?.kind === 'import' && (
         <ImportDialog projectId={projectId} initial={dialog.files} match={dialog.match} onClose={() => setDialog(null)} onImported={(id) => {
           setDialog(null)
-          toast(t('biblioteca.importado'), { action: { label: t('biblioteca.importado_configurar'), run: () => void nav(`/partido/${id}/configurar`) } })
+          toast(t('biblioteca.importado'), { action: { label: t('biblioteca.importado_configurar'), run: () => void nav(`/partido/${id}/configurar?paso=video`) } })
         }} />
       )}
       {dialog?.kind === 'edit' && <EditMatchDialog match={dialog.match} onClose={() => setDialog(null)} />}

@@ -5,6 +5,7 @@ import { useFormats } from '@/api/queries'
 import type { Id, MatchDetail, Segment, SegmentKind } from '@/api/types'
 import { JobRow } from '@/features/jobs/JobRow'
 import { relevantJobs } from '@/features/jobs/useJobs'
+import { isAnchored, isMontage } from '@/features/player/matchClock'
 import { t, tn } from '@/i18n'
 import { fmtTime } from '@/lib/time'
 import { Button, Check, cx, Field, Input, Kbd, Notice, Select, Status, toast } from '@/ui'
@@ -14,8 +15,11 @@ import { addablePeriods, clockClash, continuedClock, isProvisional, latestOf, pe
 import { SyncCameras } from './SyncCameras'
 import { TimeField } from './TimeField'
 
-/** Parte y tramo sobre los que actúan los botones y las teclas de inicio y fin. */
-export interface ActivePart { slot: string | null; segment: string | null }
+/**
+ * Parte y tramo sobre los que actúan los botones y las teclas de inicio y fin. `added`: la parte recién añadida, que aún no está guardada.
+ * `from` y `clock`: en un vídeo con cortes, dónde empieza el tramo que se está anclando y en qué minuto de partido.
+ */
+export interface ActivePart { slot: string | null; segment: string | null; added?: PeriodSlot; from?: number | null; clock?: number | null }
 const OTHER: Exclude<SegmentKind, 'play'>[] = ['break', 'stoppage', 'replay', 'closeup', 'no_field', 'excluded']
 
 /** Guarda un tramo y corrige el reloj de los que lo seguían en otros archivos: todo a la vez, y se deshace de una vez. */
@@ -27,6 +31,24 @@ export function usePartMarks(active: ActivePart, setActive: (a: ActivePart) => v
   const { match, asset, player } = useSetup()
   const format = useFormats().data?.find((f) => f.id === match.format)
   const slots = periodSlots(match, format)
+  const slotOf = (target: ActivePart) => slots.find((s) => s.key === target.slot) ?? (target.added?.key === target.slot ? target.added : undefined)
+  const periodOf = async (slot: PeriodSlot) => slot.period ?? (await api.createPeriod(match.id, { kind: slot.kind, name: slot.name, ord: slot.ord, nominal_s: slot.nominal_s, clock_start_s: slot.clock_start_s }))
+
+  // En un vídeo con cortes el final lo dice la persona: suponerlo daría minutos falsos a todo lo que viene después del primer corte.
+  const anchor = useMatchAction(async ({ slot, from, to, clock }: { slot: PeriodSlot; from: number; to: number; clock: number | null }) => {
+    const period = await periodOf(slot), period_start_s = clock === null ? null : clockToPeriod(period, clock, match.clock_convention)
+    if (clock !== null && period_start_s === null) throw new Error(t('biblioteca.reloj_antes', { nombre: period.name, desde: fmtTime(period.clock_start_s) }))
+    await api.createSegment(match.id, { asset_id: asset!.id, period_id: period.id, kind: 'play', t_start: from, t_end: to, period_start_s })
+    return period.id
+  }, (slot) => setActive({ slot, segment: null }))
+  const markMontage = (edge: 'start' | 'end', target: ActivePart, time: number) => {
+    const slot = slotOf(target) ?? slots[0], from = target.from ?? null
+    if (!slot) return
+    if (edge === 'start') return setActive({ ...target, slot: slot.key, segment: null, from: time })
+    if (from === null) return toast(t('preparar.ancla_falta_inicio'), { tone: 'bad' })
+    if (time <= from + 0.05) return toast(t('biblioteca.parte_fin_antes'), { tone: 'bad' })
+    anchor.mutate({ slot, from, to: time, clock: target.clock ?? null })
+  }
 
   const save = useMatchAction(async ({ slot, segment, edge, time }: { slot: PeriodSlot; segment: Segment | null; edge: 'start' | 'end'; time: number }) => {
     if (!asset) return null
@@ -37,7 +59,7 @@ export function usePartMarks(active: ActivePart, setActive: (a: ActivePart) => v
       return { slot: slot.key, segment: segment.id }
     }
     if (edge === 'end') throw new Error(t('biblioteca.parte_falta_inicio'))
-    const period = slot.period ?? (await api.createPeriod(match.id, { kind: slot.kind, name: slot.name, ord: slot.ord, nominal_s: slot.nominal_s, clock_start_s: slot.clock_start_s }))
+    const period = await periodOf(slot)
     const periodStart = continuedClock(latestOf(playOf(match.segments, slot.period?.id)), asset.id, time)
     // Si el final de la parte anterior lo puso la aplicación y llega hasta aquí, se recorta en vez de dar un error de solape.
     const under = match.segments.find((s) => s.asset_id === asset.id && s.kind === 'play' && isLive(s) && s.t_start < time - 0.01 && time < s.t_end)
@@ -50,12 +72,14 @@ export function usePartMarks(active: ActivePart, setActive: (a: ActivePart) => v
   }, (r) => { if (r) setActive(r) })
 
   return {
-    slots, format, busy: save.isPending,
+    slots, format, busy: save.isPending || anchor.isPending,
     /** `fresh` añade otro tramo a la parte en vez de mover el que ya tiene. */
     mark: (edge: 'start' | 'end', target: ActivePart = active, fresh = false) => {
       const time = player.current?.time()
-      const slot = slots.find((s) => s.key === target.slot) ?? slots.find((s) => !playOf(match.segments, s.period?.id).length) ?? slots.at(-1)
-      if (!slot || time === undefined) return
+      if (time === undefined) return
+      if (isMontage(asset)) return markMontage(edge, target, time)
+      const slot = slotOf(target) ?? slots.find((s) => !playOf(match.segments, s.period?.id).length) ?? slots.at(-1)
+      if (!slot) return
       const own = playOf(match.segments, slot.period?.id)
       const segment = fresh ? null : own.find((s) => s.id === target.segment) ?? own.find((s) => s.asset_id === asset?.id) ?? null
       save.mutate({ slot, segment, edge, time })
@@ -71,19 +95,22 @@ export function PeriodsStep({ active, setActive, keyNames }: { active: ActivePar
   const update = useMatchAction((b: Parameters<typeof api.updateMatch>[1]) => api.updateMatch(match.id, b))
   const shown = [...slots, ...extra.filter((x) => !slots.some((s) => s.kind === x.kind && s.name === x.name))]
   const addable = addablePeriods(shown, format)
+  const montage = isMontage(asset)
 
   return (
     <div className="col">
-      <p className="muted small">{t('biblioteca.partes_intro')} <Kbd>{keyNames.start}</Kbd> <Kbd>{keyNames.end}</Kbd></p>
-      <ol className="cfg-parts">
+      <p className="muted small">{t(montage ? 'preparar.ancla_intro' : 'biblioteca.partes_intro')} <Kbd>{keyNames.start}</Kbd> <Kbd>{keyNames.end}</Kbd></p>
+      <Suggestions />
+      {montage && <Anchors slots={shown} active={active} setActive={setActive} busy={busy} mark={(edge) => mark(edge)} />}
+      {!montage && <ol className="cfg-parts">
         {shown.map((slot) => (
           <PartCard key={slot.key} slot={slot} active={active.slot === slot.key} activeSegment={active.segment} busy={busy} setActive={setActive} first={slot === shown[0]}
-            mark={(edge, segment, fresh) => mark(edge, { slot: slot.key, segment }, fresh)} />
+            mark={(edge, segment, fresh) => mark(edge, { slot: slot.key, segment, added: slot }, fresh)} />
         ))}
-      </ol>
+      </ol>}
       <div className="row wrap">
         {addable.map((s) => (
-          <Button key={s.key} size="sm" icon={<Plus size={14} />} onClick={() => { setExtra((e) => [...e, { ...s, key: `${s.key}-${s.ord}` }]); setActive({ slot: `${s.key}-${s.ord}`, segment: null }) }}>
+          <Button key={s.key} size="sm" icon={<Plus size={14} />} onClick={() => { const added = { ...s, key: `${s.key}-${s.ord}` }; setExtra((e) => [...e, added]); setActive({ slot: added.key, segment: null, added }) }}>
             {s.kind === 'BLOCK' && match.kind === 'match' ? t('biblioteca.parte_otra') : s.name}
           </Button>
         ))}
@@ -114,7 +141,7 @@ function PartCard({ slot, active, activeSegment, first, busy, setActive, mark }:
   const clash = clockClash(own, match.assets), nameOf = (s: Segment) => { const a = match.assets.find((x) => x.id === s.asset_id); return a?.label || a?.filename || '' }
   return (
     <li className={cx('cfg-part', active && 'active')}>
-      <button type="button" className="cfg-part-head" aria-pressed={active} onClick={() => setActive({ slot: slot.key, segment: own[0]?.id ?? null })}>
+      <button type="button" className="cfg-part-head" aria-pressed={active} onClick={() => setActive({ slot: slot.key, segment: own[0]?.id ?? null, added: slot })}>
         <h4>{slot.name}</h4>
         {own.length ? <Status tone="good">{t('biblioteca.parte_marcada')}</Status> : <Status tone="idle">{t('biblioteca.parte_sin_marcar')}</Status>}
       </button>
@@ -211,10 +238,83 @@ function PeriodSettings({ slot }: { slot: PeriodSlot }) {
   )
 }
 
+/** Inicios de parte que alguien propone sin estar seguro. No dan minuto hasta que se confirman. */
+function Suggestions() {
+  const { match, asset, player } = useSetup()
+  const items = match.segments.filter((s) => s.kind === 'play' && s.review_status === 'proposed' && s.period_id).sort((a, b) => a.t_start - b.t_start)
+  const resolve = useMatchAction(({ id, review_status }: { id: Id; review_status: 'confirmed' | 'rejected' }) => api.updateSegment(id, { review_status }))
+  return items.map((s) => {
+    const here = s.asset_id === asset?.id, source = match.assets.find((a) => a.id === s.asset_id)
+    return (
+      <Notice key={s.id}>
+        <p>{t('preparar.inicio_propuesto', { parte: match.periods.find((p) => p.id === s.period_id)?.name ?? '', t: fmtTime(s.t_start) })}{!here && source && ` ${t('biblioteca.parte_en_video', { nombre: source.label || source.filename })}.`}</p>
+        <div className="row wrap cfg-actions">
+          <Button size="sm" disabled={!here} onClick={() => player.current?.seek(s.t_start)}>{t('preparar.ver_momento')}</Button>
+          <Button size="sm" variant="primary" busy={resolve.isPending} onClick={() => resolve.mutate({ id: s.id, review_status: 'confirmed' })}>{t('preparar.inicio_si')}</Button>
+          <Button size="sm" busy={resolve.isPending} onClick={() => resolve.mutate({ id: s.id, review_status: 'rejected' })}>{t('preparar.inicio_no')}</Button>
+        </div>
+      </Notice>
+    )
+  })
+}
+
+/** Un vídeo con cortes: se dice, tramo a tramo, de qué parte es y en qué minuto empieza. Lo demás se queda sin minuto. */
+function Anchors({ slots, active, setActive, busy, mark }: { slots: PeriodSlot[]; active: ActivePart; setActive: (a: ActivePart) => void; busy: boolean; mark: (edge: 'start' | 'end') => void }) {
+  const { match, asset, player } = useSetup()
+  const slot = slots.find((s) => s.key === active.slot) ?? slots[0]
+  const own = match.segments.filter((s) => s.asset_id === asset?.id && s.kind === 'play' && isLive(s)).sort((a, b) => a.t_start - b.t_start)
+  const save = useMatchAction((item: Partial<Segment> & { id: Id }) => api.updateSegments(match.id, [item]))
+  const remove = useMatchAction((id: Id) => api.deleteSegment(id))
+  const base = (s: PeriodSlot | undefined) => (s && match.clock_convention === 'continuous' ? s.clock_start_s : 0)
+  const setMinute = (s: Segment, of: PeriodSlot, clock: number) => {
+    const period_start_s = of.period ? clockToPeriod(of.period, clock, match.clock_convention) : null
+    if (period_start_s === null) toast(t('biblioteca.reloj_antes', { nombre: of.name, desde: fmtTime(base(of)) }), { tone: 'bad' }); else save.mutate({ id: s.id, period_start_s })
+  }
+  const from = active.from ?? null
+  return (
+    <>
+      <section className="cfg-part active cfg-anchor">
+        <h4>{t('preparar.ancla_titulo')}</h4>
+        <div className="cfg-grid">
+          <Field label={t('preparar.ancla_parte')}>{(p) => <Select {...p} value={slot?.key ?? ''} onChange={(e) => setActive({ ...active, slot: e.target.value, added: slots.find((s) => s.key === e.target.value) })}>{slots.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</Select>}</Field>
+          <Field label={t('preparar.ancla_minuto')} hint={t('preparar.ancla_minuto_ayuda')}>{(p) => <TimeField id={p.id} clock value={active.clock ?? null} placeholder={t('preparar.sin_minuto')} onCommit={(clock) => setActive({ ...active, clock })} onClear={() => setActive({ ...active, clock: null })} />}</Field>
+        </div>
+        {from === null ? <Button variant="primary" icon={<Crosshair size={15} />} busy={busy} disabled={!asset?.play_url} onClick={() => mark('start')}>{t('biblioteca.parte_empieza_aqui')}</Button> : (
+          <>
+            <p className="small">{t('preparar.ancla_desde', { t: fmtTime(from) })}</p>
+            <div className="row wrap"><Button variant="primary" icon={<Crosshair size={15} />} busy={busy} onClick={() => mark('end')}>{t('biblioteca.parte_termina_aqui')}</Button><Button onClick={() => setActive({ ...active, from: null })}>{t('comun.cancelar')}</Button></div>
+          </>
+        )}
+      </section>
+      {own.length === 0 ? <p className="small muted">{t('preparar.ancla_vacio')}</p> : (
+        <ul className="cfg-list">
+          {own.map((s) => {
+            const of = slots.find((x) => x.period?.id === s.period_id), anchored = isAnchored(s, match.assets)
+            return (
+              <li key={s.id}>
+                <button type="button" className="cfg-link num" onClick={() => player.current?.seek(s.t_start)}>{fmtTime(s.t_start)} – {fmtTime(s.t_end)}</button>
+                <span className="small grow truncate">{of?.name}</span>
+                {of && <TimeField clock value={anchored ? base(of) + (s.period_start_s ?? 0) : null} placeholder={t('preparar.sin_minuto')} label={t('preparar.ancla_minuto_de', { t: fmtTime(s.t_start) })} onCommit={(x) => setMinute(s, of, x)} onClear={() => save.mutate({ id: s.id, period_start_s: null })} />}
+                <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} aria-label={t('preparar.ancla_quitar', { t: fmtTime(s.t_start) })} onClick={() => remove.mutate(s.id)} />
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {slots.some((s) => s.period) && (
+        <details className="cfg-details">
+          <summary>{t('biblioteca.parte_ajustes')}</summary>
+          {slots.map((s) => s.period && <PeriodSettings key={s.key} slot={s} />)}
+        </details>
+      )}
+    </>
+  )
+}
+
 /** Cortes, repeticiones y primeros planos que ha encontrado el análisis. No cuentan hasta que se aceptan. */
 function Proposals() {
   const { match, asset, player } = useSetup()
-  const items = match.segments.filter((s) => s.asset_id === asset?.id && s.review_status === 'proposed').sort((a, b) => a.t_start - b.t_start)
+  const items = match.segments.filter((s) => s.asset_id === asset?.id && s.kind !== 'play' && s.review_status === 'proposed').sort((a, b) => a.t_start - b.t_start)
   const job = relevantJobs(match.jobs).find((j) => j.kind === 'cuts' && j.asset_id === asset?.id)
   const searched = match.jobs.some((j) => j.kind === 'cuts' && j.asset_id === asset?.id && j.status === 'done')
   const search = useMatchAction(() => api.startAnalysis(asset!.id, { kind: 'cuts' }))

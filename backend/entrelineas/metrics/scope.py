@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Iterable
+from copy import copy
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from .. import db, geometry, intervals
-from ..clocks import COUNTED, Timeline
+from ..clocks import COUNTED, Timeline, is_montage
+from ..domain import people
 from ..errors import AppError
 from ..intervals import EPS, Interval
 from . import criteria as criteria_mod
@@ -63,6 +65,8 @@ class Coverage:
     per_minute: bool = True      # ¿se conocen los minutos observados con precisión suficiente para una tasa?
     played_known: bool = True    # False: el ámbito son las partes enteras porque no constan sus minutos
     bounded: bool = True         # False: sin partes marcadas no se sabe cuánto partido queda fuera del vídeo
+    over_s: float = 0.0          # observado por encima de los minutos declarados: no tapa la falta de otro partido, pero la tasa sale de él
+    loose_s: float = 0.0         # revisado que no se sabe si coincide con sus minutos en el campo
 
     @property
     def ratio(self) -> float | None:
@@ -117,26 +121,41 @@ def seconds_between(a: db.Row, b: db.Row) -> float | None:
 class MatchScope:
     """Un partido dentro de la consulta."""
 
+    # Lo leído del partido que no depende de por quién ni con qué filtros se pregunta.
+    READ = ("all_events", "counted", "proposals", "_coverage_rows", "without_video", "ground", "calibrated_assets")
+
     def __init__(self, conn: sqlite3.Connection, match: db.Row, query: db.Row, criteria: db.Row):
-        self.conn, self.match, self.query, self.criteria = conn, match, query, criteria
+        self.conn, self.match, self.criteria = conn, match, criteria
         self.id: str = match["id"]
-        self.player_id: str | None = query.get("player_id")
         self.tl = Timeline.load(conn, self.id)
-        self.whole_video = not self.tl.play
+        self.whole_video = bool(self.tl.assets) and not self.tl.play
         if self.whole_video:
             self.tl = _video_as_block(self.tl)
         self.participations = {p["player_id"]: p for p in db.rows(conn, "SELECT * FROM participations WHERE match_id=?", (self.id,))}
-        self.participation = self.participations.get(self.player_id) if self.player_id else None
         self.players = {p["id"]: p for p in db.rows(conn, "SELECT * FROM players WHERE project_id=?", (match["project_id"],))}
         self.sides = [t for t in (match["home_team_id"], match["away_team_id"]) if t]
         self.own_team = {"home": match["home_team_id"], "away": match["away_team_id"]}.get(match["own_side"])
+        self.dims = geometry.field_dims(match)
+        self.dims_known = geometry.dims_are_known(match)
+        self._ask(query)
+
+    def _ask(self, query: db.Row) -> None:
+        self.query = query
+        self.player_id: str | None = query.get("player_id")
+        self.participation = self.participations.get(self.player_id) if self.player_id else None
         self.team_id: str | None = self.team_of(self.player_id) if self.player_id else query.get("team_id")
         reference = self.team_id or self.own_team
         self.rival_id = next((t for t in self.sides if t != reference), None) if reference in self.sides else None
-        self.venue = {match["home_team_id"]: "home", match["away_team_id"]: "away"}.get(reference) if reference else None
-        self.dims = geometry.field_dims(match)
-        self.dims_known = geometry.dims_are_known(match)
+        self.venue = {self.match["home_team_id"]: "home", self.match["away_team_id"]: "away"}.get(reference) if reference else None
         self._memo: dict[str, Any] = {}
+
+    def asked(self, query: db.Row) -> MatchScope:
+        """El mismo partido para otra consulta, sin volver a leerlo."""
+        other = copy(self)
+        for name in [k for k in other.__dict__ if isinstance(getattr(MatchScope, k, None), cached_property) and k not in self.READ]:
+            del other.__dict__[name]
+        other._ask(query)
+        return other
 
     def once(self, name: str, make: Callable[[MatchScope], Any]) -> Any:
         """Cálculo caro (trayectorias) compartido por varias métricas de la misma consulta."""
@@ -150,13 +169,31 @@ class MatchScope:
 
         return Ground(self.conn, self.id)
 
+    @cached_property
+    def without_video(self) -> bool:
+        """Sin vídeo no hay nada que observar. Lo que se etiquetó antes de quitar el vídeo sigue contando."""
+        return not self.tl.assets and not self.counted
+
     def team_of(self, player_id: str | None) -> str | None:
-        part = self.participations.get(player_id or "")
-        return (part or {}).get("team_id") or (self.players.get(player_id or "") or {}).get("team_id")
+        return people.team_in(self.match, self.participations.get(player_id or ""), self.players.get(player_id or ""))
 
     def role_of(self, player_id: str | None) -> str | None:
-        part = self.participations.get(player_id or "")
-        return (part or {}).get("role") or (self.players.get(player_id or "") or {}).get("role")
+        return people.role_in(self.participations.get(player_id or ""), self.players.get(player_id or ""))
+
+    def roles_of(self, player_id: str | None) -> set[str | None]:
+        return people.roles_in(self.participations.get(player_id or ""), self.players.get(player_id or ""))
+
+    def role_at(self, e: db.Row) -> str | None:
+        """Rol del protagonista en ese momento. None si tuvo varios y no se sabe en cuál fue."""
+        roles = self.roles_of(e["player_id"])
+        if len(roles) == 1:
+            return next(iter(roles))
+        clock = e["clock"]
+        if clock["period_s"] is None:
+            return None
+        return next((s.get("role") or self.role_of(e["player_id"]) for s in self.participations[e["player_id"]]["stints"]
+                     if s["period_id"] == clock["period_id"] and (s.get("start_s") or 0.0) - EPS <= clock["period_s"]
+                     and (s.get("end_s") is None or clock["period_s"] < s["end_s"] - EPS)), None)
 
     # ── Eventos ──
     @cached_property
@@ -211,7 +248,7 @@ class MatchScope:
             seen = (e["attrs"] or {}).get("pressure")
             if seen != q["pressure"] and not (q["pressure"] == "any" and seen in ("near", "tight")):
                 return False
-        if q.get("role") and not self.player_id and self.role_of(e["player_id"]) != q["role"]:
+        if q.get("role") and self.role_at(e) != q["role"]:
             return False
         return not q.get("zone") or self.zone_match(e, q["zone"]) is True
 
@@ -234,11 +271,11 @@ class MatchScope:
     @cached_property
     def undecided(self) -> list[db.Row]:
         """Eventos del sujeto que un filtro deja fuera por falta de dato, no porque no lo cumplan."""
-        zone, pressure, role = self.query.get("zone"), self.query.get("pressure"), None if self.player_id else self.query.get("role")
+        zone, pressure, role = self.query.get("zone"), self.query.get("pressure"), self.query.get("role")
         if not (zone or pressure or role):
             return []
         return [e for e in self.counted if e["family"] != "context" and self._is_subject(e) and self.in_window(e) and (
-            (zone and self.zone_match(e, zone) is None) or (pressure and e["attrs"].get("pressure") in (None, "unknown")) or (role and self.role_of(e["player_id"]) is None))]
+            (zone and self.zone_match(e, zone) is None) or (pressure and e["attrs"].get("pressure") in (None, "unknown")) or (role and self.role_at(e) is None))]
 
     @cached_property
     def seen_twice(self) -> int:
@@ -435,7 +472,8 @@ class MatchScope:
                 return sum(p["duration_s"] for p in self.periods), "declared"
             return None, "none"
         declared = (self.participation or {}).get("minutes_declared")
-        if declared is not None and self.all_periods_selected and not self.query.get("role"):
+        role = self.query.get("role")
+        if declared is not None and self.all_periods_selected and (not role or self.roles_of(self.player_id) == {role}):
             return declared * 60, "declared"
         if self.stints is not None:
             return pt_total(self.stints), "stints"
@@ -497,13 +535,21 @@ class MatchScope:
             return Coverage(seconds, full, "duración de las partes")
         played, source = self.played
         if self.stints is not None:
-            return Coverage(seconds, played if source == "declared" else pt_total(self.stints), "minutos jugados")
+            scope = played if source == "declared" else pt_total(self.stints)
+            return Coverage(min(seconds, scope), scope, "minutos jugados", over_s=max(0.0, seconds - scope))
         if played is not None:
             # Solo consta el total: se cuenta lo que con seguridad coincide con su tiempo en el campo.
             sure = seconds if tracked else max(0.0, seconds - max(0.0, full - played))
-            return Coverage(min(sure, played), played, "minutos jugados declarados", per_minute=min(seconds, played) - sure <= 60.0)
+            return Coverage(min(sure, played), played, "minutos jugados declarados", per_minute=min(seconds, played) - sure <= 60.0, loose_s=seconds - sure)
         known = (self.participation or {}).get("minutes_declared") is not None
         return Coverage(seconds, full, f"duración de las partes: {'solo constan los minutos del partido entero' if known else 'no constan los minutos jugados'}", played_known=False)
+
+    def unseen(self, *, on_pitch: bool = True) -> Coverage | None:
+        """Lo que añade al ámbito un partido sin vídeo: sus minutos, si constan, sin observar."""
+        played = self.played[0]
+        if not played:
+            return None
+        return Coverage(0.0, played if on_pitch else pt_total(pt_and(self.full, self.window)), "minutos jugados en partidos sin vídeo")
 
     # ── Visión ──
     @cached_property
@@ -538,7 +584,7 @@ def _video_as_block(tl: Timeline) -> Timeline:
             periods.append({"id": pid, "match_id": tl.match["id"], "kind": "VIDEO", "name": "Vídeo sin partes marcadas", "ord": a["ord"], "nominal_s": None,
                             "clock_start_s": 0.0, "duration_s": None, "home_attacks": None})
             segments.append({"id": pid, "asset_id": a["id"], "period_id": pid, "kind": "play", "t_start": 0.0, "t_end": a["duration_s"],
-                             "period_start_s": 0.0, "review_status": "confirmed"})
+                             "period_start_s": None if is_montage(a) else 0.0, "review_status": "confirmed"})
     return Timeline(tl.match, periods, [*tl.segments, *segments], list(tl.assets.values()))
 
 
@@ -549,7 +595,8 @@ class Scope:
     criteria: db.Row
     kind: str                       # player | team | all
     parts: list[MatchScope]
-    skipped: list[str] = field(default_factory=list)
+    skipped: list[tuple[MatchScope, str]] = field(default_factory=list)       # pedidos que no entran, con su motivo
+    without_video: list[MatchScope] = field(default_factory=list)     # cumplen los filtros, pero no hay nada que observar
 
     def pooled(self, name: str) -> list[db.Row]:
         """mine, mine_proposed, undecided, team_events o rival_events de todos los partidos."""
@@ -566,22 +613,26 @@ class Scope:
         return self.coverage_of({p.id: p.reviewed(needs) for p in self.parts})
 
     def coverage_of(self, times: dict[str, PeriodTime], *, on_pitch: bool = True, tracked: bool = False) -> Coverage:
-        """Suma los minutos de cada partido. Los porcentajes nunca se promedian."""
+        """Suma los minutos de cada partido, ya recortados a su ámbito. Los porcentajes nunca se promedian."""
         items = [p.coverage(times.get(p.id, {}), on_pitch=on_pitch, tracked=tracked) for p in self.parts]
+        items += [c for p in self.without_video if (c := p.unseen(on_pitch=on_pitch))]
         bases = list(dict.fromkeys(c.basis for c in items))
         return Coverage(sum(c.observed_s for c in items), sum(c.scope_s for c in items), "; ".join(bases) or "sin partidos",
-                        all(c.per_minute for c in items), all(c.played_known for c in items), all(c.bounded for c in items))
+                        all(c.per_minute for c in items), all(c.played_known for c in items), all(c.bounded for c in items),
+                        sum(c.over_s for c in items), sum(c.loose_s for c in items))
 
     @cached_property
     def warnings(self) -> list[str]:
-        out = list(self.skipped)
+        out = [f"{p.match['title']}: {reason}" for p, reason in self.skipped]
         for p in self.parts:
             title = p.match["title"]
             if p.filter_problem:
                 out.append(p.filter_problem)
             if p.goal_gap:
                 out.append(p.goal_gap[1])
-            if p.whole_video and p.match["kind"] == "match":
+            if p.tl.loose:
+                out.append(f"{title}: el vídeo es un montaje con cortes. Las acciones se cuentan, pero los tramos sin minuto fijado no suman minutos ni tasas.")
+            elif p.whole_video and p.match["kind"] == "match":
                 out.append(f"{title}: no hay partes marcadas. Se usa el vídeo entero y no se puede saber qué parte del partido cubre.")
             usual = len(geometry.FORMATS[p.match["format"]]["periods"]) if p.match["format"] in geometry.FORMATS else 0
             if p.match["kind"] == "match" and not p.whole_video and not self.query.get("period_ids") and 0 < len(p.periods) < usual:
@@ -594,6 +645,10 @@ class Scope:
                 out.append(f"{title}: {n} eventos del jugador caen fuera de sus tramos en el campo. Revisa las sustituciones.")
             if p.seen_twice:
                 out.append(f"{title}: hay acciones etiquetadas en dos cámaras a la vez ({p.seen_twice}). Si son la misma, únelas para no contarlas dos veces.")
+        if n := len(self.without_video):
+            minutes = sum(c.scope_s for p in self.without_video if (c := p.unseen())) / 60
+            out.append(f"{'Un partido no tiene' if n == 1 else f'{n} partidos no tienen'} vídeo: {'no entra' if n == 1 else 'no entran'} en las cifras."
+                       + (f" {'Sus' if n == 1 else 'Los'} {minutes:.0f} min que constan como jugados cuentan como no observados." if minutes else ""))
         if n := len(self.pooled("undecided")):
             out.append(f"{'1 evento queda' if n == 1 else f'{n} eventos quedan'} fuera de los filtros por no tener marcada la zona, la presión o el rol.")
         formats = sorted({geometry.FORMATS[p.match["format"]]["label"] for p in self.parts})
@@ -609,7 +664,8 @@ def _check(query: db.Row) -> None:
             raise AppError("filtro_no_valido", f"El filtro «{key}» no admite el valor «{query[key]}».", {"opciones": list(options)}, status=422)
 
 
-def load(conn: sqlite3.Connection, query: db.Row) -> Scope:
+def load(conn: sqlite3.Connection, query: db.Row, read: dict[str, MatchScope] | None = None) -> Scope:
+    """`read`: partidos ya leídos, para preguntar por muchos jugadores de los mismos partidos sin leerlos cada vez."""
     match_ids = list(dict.fromkeys(query.get("match_ids") or []))
     if not match_ids:
         raise AppError("sin_partidos", "Elige al menos un partido o vídeo para calcular estadísticas.", status=422)
@@ -624,13 +680,21 @@ def load(conn: sqlite3.Connection, query: db.Row) -> Scope:
     crit = criteria_mod.for_project(conn, matches[0]["project_id"])
     scope = Scope(conn, query, crit, "player" if query.get("player_id") else "team" if query.get("team_id") else "all", [])
     for match in matches:
-        part = MatchScope(conn, match, query, crit)
+        part = _read(conn, match, query, crit, read) if read is not None else MatchScope(conn, match, query, crit)
         reason = _excluded(part, query)
         if reason:
-            scope.skipped.append(f"{match['title']}: {reason}")
+            scope.skipped.append((part, reason))
         elif reason is None:
-            scope.parts.append(part)
+            (scope.without_video if part.without_video else scope.parts).append(part)
     return scope
+
+
+def _read(conn: sqlite3.Connection, match: db.Row, query: db.Row, crit: db.Row, read: dict[str, MatchScope]) -> MatchScope:
+    if match["id"] not in read:
+        first = read[match["id"]] = MatchScope(conn, match, query, crit)
+        for name in ("counted", "proposals", "_coverage_rows", "without_video"):
+            getattr(first, name)
+    return read[match["id"]].asked(query)
 
 
 def _excluded(part: MatchScope, q: db.Row) -> str | None:
@@ -642,13 +706,13 @@ def _excluded(part: MatchScope, q: db.Row) -> str | None:
     if q.get("period_ids") and not part.periods:
         return ""
     if part.player_id:
-        if q.get("role"):
-            roles = {s.get("role") for s in (part.participation or {}).get("stints") or [] if s.get("role")} | {part.role_of(part.player_id)}
-            if q["role"] not in roles:
-                return ""
-        known = part.participation or part.match["main_player_id"] == part.player_id or part.has_identity
-        if not known and not any(e["player_id"] == part.player_id for e in part.all_events):
+        if q.get("role") and q["role"] not in part.roles_of(part.player_id):
+            return ""
+        acted = part.has_identity or any(e["player_id"] == part.player_id and e["review_status"] in COUNTED for e in part.all_events)
+        if not acted and part.participation is None and part.match["main_player_id"] != part.player_id:
             return "no consta que el jugador participara, así que no entra en el cálculo."
+        if not acted and people.did_play(part.participation) is False:
+            return "consta que no llegó a jugar, así que no entra en el cálculo."
     elif part.team_id and part.sides and part.team_id not in part.sides:
         return "el equipo elegido no juega este partido, así que no entra en el cálculo."
     return None

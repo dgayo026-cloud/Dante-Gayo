@@ -92,7 +92,7 @@ export function FindInVideo({ playerId, name }: { playerId: Id; name: string }) 
           <DrawOverlay box={box} onChange={setBox} />
         </>
       )}
-      <AnalysisLauncher tracked={tracked} />
+      <AnalysisLauncher />
     </section>
   )
 }

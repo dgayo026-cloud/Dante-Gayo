@@ -50,7 +50,7 @@ export function Filters({ projectId, all, filters, set, clear, active }: { proje
   )
 }
 
-function SearchBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function SearchBox({ value, onChange, label = t('biblioteca.buscar') }: { value: string; onChange: (v: string) => void; label?: string }) {
   const [text, setText] = useState(value)
   useEffect(() => setText(value), [value])
   useEffect(() => {
@@ -58,5 +58,5 @@ function SearchBox({ value, onChange }: { value: string; onChange: (v: string) =
     const id = setTimeout(() => onChange(text), 250)
     return () => clearTimeout(id)
   }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
-  return <span className="lib-search"><Search size={16} aria-hidden /><Input type="search" value={text} aria-label={t('biblioteca.buscar')} placeholder={t('biblioteca.buscar')} onChange={(e) => setText(e.target.value)} /></span>
+  return <span className="lib-search"><Search size={16} aria-hidden /><Input type="search" value={text} aria-label={label} placeholder={label} onChange={(e) => setText(e.target.value)} /></span>
 }

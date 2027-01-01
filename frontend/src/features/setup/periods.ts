@@ -1,6 +1,8 @@
 /** Reglas para marcar partes, separadas de la pantalla para poder probarlas con números. */
 import type { FormatDef, Id, Match, MatchDetail, Period, Segment, VideoAsset } from '@/api/types'
+import { isAnchored, isMontage } from '@/features/player/matchClock'
 import { t } from '@/i18n'
+import { isLive } from './clock'
 
 /** Fila de la lista de partes: puede no existir todavía en el servidor (se crea al marcar su inicio). */
 export interface PeriodSlot { key: string; period: Period | null; kind: string; name: string; nominal_s: number | null; clock_start_s: number; ord: number }
@@ -28,7 +30,7 @@ const clockEnd = (s: Pick<Segment, 'period_start_s' | 't_start' | 't_end'>) => c
 
 /** Tramos de una parte en el orden en que se jugaron. Por reloj y no por `t_start`: cada archivo cuenta su tiempo desde cero. */
 export const playOf = (segments: Segment[], periodId: Id | undefined) =>
-  segments.filter((s) => s.kind === 'play' && s.period_id === periodId && s.review_status !== 'rejected').sort((a, b) => clockStart(a) - clockStart(b) || a.t_start - b.t_start)
+  segments.filter((s) => s.kind === 'play' && s.period_id === periodId && isLive(s)).sort((a, b) => clockStart(a) - clockStart(b) || a.t_start - b.t_start)
 /** El tramo que llega más lejos en el reloj de la parte: de él sigue el que se añada. */
 export const latestOf = (own: Segment[]) => own.reduce<Segment | undefined>((last, s) => (last && clockEnd(last) >= clockEnd(s) ? last : s), undefined)
 
@@ -79,7 +81,7 @@ export function withFollowers(own: Segment[], id: Id, patch: Partial<Omit<ClockE
   const move = (before: Segment, after: Segment) => {
     out.push({ id: before.id, t_start: after.t_start, t_end: after.t_end, period_start_s: after.period_start_s })
     for (const next of own) {
-      if (seen.has(next.id) || Math.abs(clockStart(next) - continuedClock(before, next.asset_id, next.t_start)) > 0.1) continue
+      if (seen.has(next.id) || !isAnchored(before, assets) || !isAnchored(next, assets) || Math.abs(clockStart(next) - continuedClock(before, next.asset_id, next.t_start)) > 0.1) continue
       seen.add(next.id)
       const period_start_s = Math.max(0, continuedClock(after, next.asset_id, next.t_start)), asset = assets.find((a) => a.id === next.asset_id)
       if (Math.abs(period_start_s - clockStart(next)) < 0.001) continue
@@ -94,8 +96,9 @@ export function withFollowers(own: Segment[], id: Id, patch: Partial<Omit<ClockE
   return out
 }
 
-/** Dos archivos sin sincronizar que dicen contener el mismo minuto de la parte. Con dos cámaras sincronizadas es lo normal. */
-export function clockClash(own: Segment[], assets: VideoAsset[]): [Segment, Segment] | null {
+/** Dos archivos sin sincronizar que dicen contener el mismo minuto de la parte. Con dos cámaras sincronizadas, o con un resumen y el partido entero, es lo normal. */
+export function clockClash(all: Segment[], assets: VideoAsset[]): [Segment, Segment] | null {
+  const own = all.filter((s) => !isMontage(assets.find((a) => a.id === s.asset_id)))
   const root = (id: Id) => { const a = assets.find((x) => x.id === id); return a?.sync_ref_asset_id && a.sync_offset_s !== null ? a.sync_ref_asset_id : id }
   for (const [i, a] of own.entries()) {
     const b = own.slice(i + 1).find((x) => root(x.asset_id) !== root(a.asset_id) && Math.min(clockEnd(a), clockEnd(x)) - Math.max(clockStart(a), clockStart(x)) > 1)

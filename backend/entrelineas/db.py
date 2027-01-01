@@ -190,6 +190,8 @@ _NAMES = {
     "identity_links": "la asociación", "review_items": "el asunto", "participations": "la participación",
     "taxonomies": "el vocabulario", "analysis_runs": "el análisis", "objectives": "el objetivo", "rival_patterns": "el patrón",
     "event_links": "el enlace", "collection_items": "el clip de la colección", "change_groups": "el cambio",
+    "catalog_sources": "la fuente del calendario", "catalog_groups": "el grupo", "catalog_entries": "el equipo de la competición",
+    "catalog_fixtures": "el encuentro", "player_merges": "la unión de fichas",
 }
 
 

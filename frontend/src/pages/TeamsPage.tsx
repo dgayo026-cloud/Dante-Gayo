@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { CalendarDays, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/client'
@@ -41,7 +41,7 @@ export function Component() {
   )
   return (
     <div className="page lib-page">
-      <header className="page-head"><h1>{t('comun.nav_equipos')}</h1><Button variant="primary" icon={<Plus size={16} />} disabled={!id} onClick={() => setDialog({ kind: 'edit', team: null })}>{t('biblioteca.equipo_nuevo')}</Button></header>
+      <header className="page-head"><h1>{t('comun.nav_equipos')}</h1><div className="row wrap"><Link className="btn" to="/equipos/competiciones" title={t('calendario.competiciones_ayuda')}><CalendarDays size={16} aria-hidden />{t('calendario.competiciones')}</Link><Button variant="primary" icon={<Plus size={16} />} disabled={!id} onClick={() => setDialog({ kind: 'edit', team: null })}>{t('biblioteca.equipo_nuevo')}</Button></div></header>
       {failed ? <ErrorBox error={failed} onRetry={() => { void project.refetch(); void teams.refetch() }} /> : !teams.data ? <Loading height={240} />
         : teams.data.length === 0 ? <Empty title={t('biblioteca.equipos_vacio')} action={<Button variant="primary" icon={<Plus size={16} />} onClick={() => setDialog({ kind: 'edit', team: null })}>{t('biblioteca.equipo_nuevo')}</Button>}>{t('biblioteca.equipos_vacio_texto')}</Empty>
         : <>{table(t('biblioteca.equipos_tuyos'), own)}{table(t('biblioteca.equipos_rivales'), rivals)}</>}

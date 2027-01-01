@@ -97,12 +97,12 @@ def list_jobs(conn: Conn, match_id: str | None = None, status: Annotated[list[st
     rows = db.rows(conn, """SELECT * FROM jobs WHERE (:match IS NULL OR match_id=:match)
         AND (:status IS NULL OR status IN (SELECT value FROM json_each(:status)))
         ORDER BY status IN ('running','queued') DESC, created_at DESC, rowid DESC LIMIT :limit""", {"match": match_id, "status": status or None, "limit": limit})
-    return [job_view(r) for r in rows]
+    return [job_view(r, conn) for r in rows]
 
 
 @router.get("/jobs/{job_id}")
 def get_job(conn: Conn, job_id: str) -> dict:
-    return job_view(db.get(conn, "jobs", job_id))
+    return job_view(db.get(conn, "jobs", job_id), conn)
 
 
 @router.post("/jobs/{job_id}/cancel")

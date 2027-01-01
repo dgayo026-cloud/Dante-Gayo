@@ -3,8 +3,9 @@
 1. `torso_colors`: color Lab de la camiseta de cada detección, sin césped.
 2. `classify`: agrupa los colores de las pistas de un análisis. Los equipos son los dos grupos que encajan con los colores
    declarados; si no los hay, los dos con más gente a la vez, sin contar a quien no se mueve del sitio. Los sueltos son árbitro o portero según si se mueven entre los demás o en un extremo.
-3. `remap`: qué grupo es cada equipo del partido, por lo que haya dicho la persona o por el color declarado. Si no se puede
-   saber, queda pendiente: el grupo y su color se guardan en `tracks.color` y `team_id` es NULL.
+3. `remap`: qué grupo es cada equipo del partido. Mandan las camisetas dichas para ese partido (`matches.kits`); si no las hay, los
+   jugadores confirmados y el color habitual del club. Si no se puede saber, queda pendiente: el grupo y su color se guardan en
+   `tracks.color` y `team_id` es NULL.
 
 `tracks.team_conf`: 1 = lo dijo la persona; por debajo, seguridad de que la pista es de su grupo de color (aunque aún no se sepa
 qué equipo es ese grupo); NULL = sin grupo de equipo claro.
@@ -20,6 +21,7 @@ import cv2
 import numpy as np
 
 from .. import db, journal
+from ..ids import now_iso
 from .detect import Grass
 
 # La claridad pesa menos que el tono: medio campo al sol y medio a la sombra no hacen dos equipos.
@@ -30,6 +32,10 @@ _REACH = 26.0                # radio de un grupo
 _MIN_MARGIN = .3             # ventaja mínima sobre el segundo grupo para asignar
 _TEAM_PRESENCE = 2.0         # jugadores a la vez, de media, para que un grupo sea un equipo
 SEVERAL = 1.2                # personas a la vez, de media, a partir de las que un grupo no puede ser un árbitro ni un portero
+PICKED = 6.0                 # el color elegido sale de este mismo grupo
+TOLD_APART = 8.0             # con ejemplos señalados, lo mínimo que tienen que separarse dos camisetas parecidas
+MIN_EXAMPLES = 2             # por equipo: con uno solo no se sabe cuánto varía su color
+SIDES = ("home", "away")
 PLANTED_WEIGHT = .1          # lo que cuenta quien no se mueve del sitio al buscar los dos equipos: un banquillo lleno abulta más que un equipo
 
 
@@ -258,7 +264,7 @@ def _hex_to_lab(value: str | None) -> np.ndarray | None:
     if len(v) != 6:
         return None
     try:
-        return rgb_to_lab([int(v[i:i + 2], 16) for i in (0, 2, 4)])
+        return rgb_to_lab(from_hex(v))
     except ValueError:
         return None
 
@@ -322,6 +328,22 @@ def families(stats: dict[str, Any]) -> list[list[dict[str, Any]]]:
     return [stats.get("groups") or [], *(stats.get("inherited_groups") or [])]
 
 
+def _said(conn: sqlite3.Connection, asset_id: str) -> list[db.Row]:
+    """Las pistas de las que la persona ha dicho algo que descubre su equipo, con los segundos que abarca."""
+    return db.rows(conn, """SELECT t.color, CASE WHEN t.team_conf=1.0 THEN t.t_end - t.t_start ELSE min(l.t_end, t.t_end) - max(l.t_start, t.t_start) END AS s, t.team_id, t.team_conf, coalesce(p.team_id, j.team_id) AS player_team FROM tracks t
+            LEFT JOIN identity_links l ON l.track_id=t.id AND l.status='confirmed'
+            LEFT JOIN players j ON j.id=l.player_id
+            LEFT JOIN participations p ON p.match_id=t.match_id AND p.player_id=l.player_id
+            WHERE t.asset_id=? AND t.cls='player' AND (t.team_conf=1.0 OR l.id IS NOT NULL)""", (asset_id,))
+
+
+def voted(conn: sqlite3.Connection, run: db.Row, match: db.Row) -> dict[int, str]:
+    """Qué equipo es cada grupo según los jugadores ya confirmados, sin mirar camisetas. Vacío si no lo aclaran."""
+    sides = {s: match[f"{s}_team_id"] for s in SIDES}
+    mains = [g for g in families(run["stats"])[0] if g["kind"] == "team"]
+    return _decide(_votes(_said(conn, run["asset_id"]), mains, sides), {}, [g["cluster"] for g in mains], [t for t in sides.values() if t])
+
+
 def _votes(rows: list[db.Row], groups: list[dict[str, Any]], sides: dict[str, str | None]) -> dict[int, dict[str, float]]:
     """{grupo: {equipo: segundos}} según lo que ha dicho la persona, por parecido de color: sirve para pistas de cualquier análisis."""
     votes: dict[int, dict[str, float]] = {}
@@ -338,38 +360,172 @@ def _votes(rows: list[db.Row], groups: list[dict[str, Any]], sides: dict[str, st
     return votes
 
 
+def to_hex(rgb: list[int] | tuple[int, ...]) -> str:
+    return "#{:02x}{:02x}{:02x}".format(*rgb)
+
+
+def from_hex(value: str) -> list[int]:
+    return [int(value.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)]
+
+
+# ── Las camisetas de un partido ──────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Kits:
+    """Con qué viste cada lado en un partido. `shirts` y `keepers` van en el orden de SIDES."""
+
+    shirts: tuple[str | None, str | None]           # la del partido o, si no se ha dicho, la habitual del club
+    keepers: tuple[str | None, str | None]
+    said: bool                                      # las dos se han dicho para este partido
+    pointed: bool                                   # la persona ha señalado jugadores de ejemplo
+    guide: tuple[np.ndarray, np.ndarray] | None     # color de los de cada lado, si bastan para separarlos
+
+    @property
+    def similar(self) -> bool:
+        """Las dos camisetas no se distinguen por su color."""
+        return close(*self.shirts)
+
+
+def close(a: str | None, b: str | None) -> bool:
+    x, y = _hex_to_lab(a), _hex_to_lab(b)
+    return x is not None and y is not None and float(distance(x, y)) < SAME_COLOR
+
+
+def kits_of(conn: sqlite3.Connection, match: db.Row) -> Kits:
+    own = [(match["kits"] or {}).get(s) or {} for s in SIDES]
+    shirts = [k.get("shirt") for k in own]
+    club = [(db.find(conn, "teams", tid) or {}).get("color_primary") if tid else None for tid in (match["home_team_id"], match["away_team_id"])]
+    # La habitual no vale si ese día la llevaba el otro.
+    used = [shirts[i] or (None if close(club[i], shirts[1 - i]) else club[i]) for i in (0, 1)]
+    examples = [k.get("examples") or [] for k in own]
+    return Kits((used[0], used[1]), (own[0].get("keeper"), own[1].get("keeper")), all(shirts), any(examples), _guide(examples))
+
+
 def declared(conn: sqlite3.Connection, match_id: str) -> tuple[str | None, str | None]:
-    """Color de camiseta declarado del equipo local y del visitante."""
-    match = db.get(conn, "matches", match_id)
-    home, away = ((db.find(conn, "teams", tid) or {}).get("color_primary") if tid else None for tid in (match["home_team_id"], match["away_team_id"]))
-    return home, away
+    """Color de la camiseta del local y del visitante en ese partido."""
+    return kits_of(conn, db.get(conn, "matches", match_id)).shirts
+
+
+def _guide(examples: list[list[dict[str, Any]]]) -> tuple[np.ndarray, np.ndarray] | None:
+    """Color medio de los ejemplos de cada lado. None si no bastan para separar las dos camisetas: casi todos tienen que estar claramente con los suyos."""
+    if any(len(e) < MIN_EXAMPLES for e in examples):
+        return None
+    sides = [np.array([_hex_to_lab(e["hex"]) for e in side]) for side in examples]
+    a, b = (np.median(s, axis=0) for s in sides)
+    if distance(a, b) < TOLD_APART or any(np.mean([nearest(c, (a, b))[0] == i for c in side]) < .75 for i, side in enumerate(sides)):
+        return None
+    return a, b
+
+
+def nearest(lab: np.ndarray, guide: tuple[np.ndarray, np.ndarray]) -> tuple[int | None, float]:
+    """A cuál de los dos ejemplos se parece un color, y con qué seguridad. None si está entre los dos."""
+    d = [float(distance(lab, g)) for g in guide]
+    margin = abs(d[0] - d[1]) / (d[0] + d[1] + 1e-6)
+    if margin < _MIN_MARGIN or min(d) > 1.6 * _REACH:
+        return None, 0.0
+    return d.index(min(d)), round(min(.99, margin) * _closeness(min(d)), 3)
+
+
+def _closeness(d: float) -> float:
+    return float(np.exp(-(d / (1.6 * _REACH)) ** 2))
+
+
+@dataclass(frozen=True)
+class Roles:
+    """Qué es cada grupo de color de un análisis o de una muestra."""
+
+    teams: dict[int, str]           # {grupo: 'home'|'away'}
+    keepers: dict[int, str]
+    mixed: frozenset[int]           # grupos con gente de los dos equipos, que solo separan los ejemplos
+
+
+def roles(groups: list[dict[str, Any]], kits: Kits) -> Roles:
+    labs = {g["cluster"]: rgb_to_lab(g["rgb"]) for g in groups}
+    main = [g["cluster"] for g in groups if g["kind"] == "team"]
+
+    def nearest_group(color: str | None, among: list[int], reach: float) -> int | None:
+        lab = _hex_to_lab(color)
+        d = {k: float(distance(labs[k], lab)) for k in among} if lab is not None else {}
+        return min(d, key=d.get) if d and min(d.values()) < reach else None
+
+    by_side: list[int | None] = [None, None]
+    if kits.said:       # un grupo que no parecía un equipo solo lo es si la persona ha elegido justo ese
+        by_side = [nearest_group(c, list(labs), PICKED) if (k := nearest_group(c, main, SAME_COLOR)) is None else k for c in kits.shirts]
+    if kits.guide and main:
+        lab = [min(main, key=lambda k, g=g: float(distance(labs[k], g))) for g in kits.guide]
+        if lab[0] == lab[1] or distance(labs[lab[0]], labs[lab[1]]) < SAME_COLOR:
+            return Roles({}, _keepers(labs, kits, set(lab)), frozenset(lab))
+    if None not in by_side and by_side[0] != by_side[1] and distance(labs[by_side[0]], labs[by_side[1]]) >= SAME_COLOR:
+        teams = {by_side[0]: "home", by_side[1]: "away"}
+    else:
+        teams = match_teams(groups, *kits.shirts)
+    return Roles(teams, _keepers(labs, kits, {*teams, *(main if not teams else [])}), frozenset())
+
+
+def _keepers(labs: dict[int, np.ndarray], kits: Kits, taken: set[int]) -> dict[int, str]:
+    """Grupos que son el portero de un lado, solo si se ha dicho su color. Si los dos porteros visten igual, ninguno."""
+    found: dict[int, set[str]] = {}
+    for side, color in zip(SIDES, kits.keepers, strict=True):
+        lab = _hex_to_lab(color)
+        d = {k: float(distance(v, lab)) for k, v in labs.items() if k not in taken} if lab is not None else {}
+        if d and min(d.values()) < SAME_COLOR:
+            found.setdefault(min(d, key=d.get), set()).add(side)
+    return {k: next(iter(s)) for k, s in found.items() if len(s) == 1}
+
+
+# ── Pasarlo a las pistas ─────────────────────────────────────────────────────────────────────
 
 
 def remap(conn: sqlite3.Connection, run_id: str) -> dict[int, str]:
     """Asigna los grupos de color de un análisis a los equipos del partido y lo guarda en sus pistas.
 
-    Manda lo que haya dicho la persona (equipo puesto a mano en una pista, o jugador confirmado); si no, el color declarado.
-    Se puede repetir cuando cambie cualquiera de las dos cosas: no toca las pistas con equipo puesto a mano. Las pistas que vienen
+    Mandan las camisetas que la persona haya dicho para este partido. Si no las hay o no se reconocen, lo que haya dicho de alguien
+    (equipo puesto a mano en una pista, o jugador confirmado); si no, el color habitual de cada club.
+    Se puede repetir cuando cambie cualquiera de las tres cosas: no toca las pistas con equipo puesto a mano. Las pistas que vienen
     de un análisis anterior se deciden con los grupos de aquel: el número de grupo cambia de un análisis a otro."""
     run = db.get(conn, "analysis_runs", run_id)
     match = db.get(conn, "matches", run["match_id"])
-    sides = {s: match[f"{s}_team_id"] for s in ("home", "away")}
-    home, away = declared(conn, match["id"])
-    said = db.rows(conn, """SELECT t.color, CASE WHEN t.team_conf=1.0 THEN t.t_end - t.t_start ELSE min(l.t_end, t.t_end) - max(l.t_start, t.t_start) END AS s, t.team_id, t.team_conf, coalesce(p.team_id, j.team_id) AS player_team FROM tracks t
-            LEFT JOIN identity_links l ON l.track_id=t.id AND l.status='confirmed'
-            LEFT JOIN players j ON j.id=l.player_id
-            LEFT JOIN participations p ON p.match_id=t.match_id AND p.player_id=l.player_id
-            WHERE t.asset_id=? AND t.cls='player' AND (t.team_conf=1.0 OR l.id IS NOT NULL)""", (run["asset_id"],))
+    sides = {s: match[f"{s}_team_id"] for s in SIDES}
+    kits = kits_of(conn, match)
+    said = _said(conn, run["asset_id"])
     mapping: dict[int, str] = {}
+    keepers: dict[int, tuple[str, np.ndarray]] = {}
+    mixed: set[int] = set()
     for groups in families(run["stats"]):
-        teams = [g for g in groups if g["kind"] == "team"]
-        by_color = {k: sides[s] for k, s in match_teams(groups, home, away).items() if sides[s]}
-        mapping |= _decide(_votes(said, teams, sides), by_color, [g["cluster"] for g in teams], [t for t in sides.values() if t])
+        found = roles(groups, kits)
+        named = {k: sides[s] for k, s in found.teams.items() if sides[s]}
+        mains = [g for g in groups if g["kind"] == "team"]
+        if not found.mixed and not (kits.said and len(named) == 2):
+            named = _decide(_votes(said, mains, sides), named, [g["cluster"] for g in mains], [t for t in sides.values() if t])
+        mapping |= named
+        keepers |= {k: (sides[s], rgb_to_lab(next(g["rgb"] for g in groups if g["cluster"] == k))) for k, s in found.keepers.items() if sides[s]}
+        mixed |= found.mixed
+
+    def place(r: db.Row) -> tuple[str | None, float | None, dict[str, Any]]:
+        """Equipo, seguridad y color de una pista. Si la seguridad no es la de su grupo, en el color queda apuntada la que tenía."""
+        color, k = r["color"], r["color"]["cluster"]
+        own, plain = color.get("own_conf", r["team_conf"]), {x: v for x, v in color.items() if x != "own_conf"}
+        lab, noted = rgb_to_lab(color["rgb"]), {**plain, "own_conf": own}
+        if k in mixed:
+            side, conf = nearest(lab, kits.guide)
+            return (sides[SIDES[side]], conf, noted) if side is not None and sides[SIDES[side]] else (None, own, plain)
+        if k in keepers:
+            team, seen = keepers[k]
+            return team, round(.99 * _closeness(float(distance(lab, seen))), 3), noted
+        if r["cls"] == "player" and own is not None:
+            return mapping.get(k), own, plain
+        if k in mapping and r["cls"] != "player":       # un grupo que no parecía un equipo, y la persona ha dicho que lo es
+            seen = next(rgb_to_lab(g["rgb"]) for groups in families(run["stats"]) for g in groups if g["cluster"] == k)
+            return mapping[k], round(.99 * _closeness(float(distance(lab, seen))), 3), noted
+        return (None if "own_conf" in color else r["team_id"]), own, plain
 
     with db.tx(conn):
-        moved = [(team, r["id"]) for r in db.rows(conn, "SELECT id, color, team_id FROM tracks WHERE run_id=? AND cls='player' AND team_conf<1.0", (run_id,))
-                 if (team := mapping.get(r["color"]["cluster"])) != r["team_id"]]
+        moved = []
+        for r in db.rows(conn, "SELECT id, cls, color, team_id, team_conf FROM tracks WHERE run_id=? AND cls<>'ball' AND color IS NOT NULL AND (team_conf IS NULL OR team_conf<1.0)", (run_id,)):
+            if (new := place(r)) != (r["team_id"], r["team_conf"], r["color"]):
+                moved.append((*new, now_iso(), r["id"]))
         if moved:       # la estructura del equipo y el rival más cercano salen de aquí: lo ya calculado deja de valer
-            conn.executemany("UPDATE tracks SET team_id=? WHERE id=?", moved)
+            conn.executemany("UPDATE tracks SET team_id=?, team_conf=?, color=?, updated_at=? WHERE id=?", moved)
             journal.bump(conn, match["id"])
     return mapping

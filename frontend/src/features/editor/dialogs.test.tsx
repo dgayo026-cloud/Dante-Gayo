@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/api/client'
 import { queryClient } from '@/api/queries'
-import type { ControlInterval, ImportResult, MatchDetail } from '@/api/types'
+import type { ControlInterval, ImportInspection, ImportResult, MatchDetail } from '@/api/types'
 import type { AnnotationsState } from '@/features/annotations/useAnnotations'
 import { TimeSource } from '@/features/player/timeSource'
 import { EditorProvider, type EditorContextValue } from './context'
@@ -56,6 +56,7 @@ describe('importar eventos', () => {
   it('primero comprueba sin guardar, repite la prueba al marcar la casilla y solo guarda al confirmar', async () => {
     const result = (dry_run: boolean): ImportResult => ({ dry_run, total: 3, created: 2, updated: 0, skipped: 1, errors: [{ row: 4, field: 't', message: 'Falta el tiempo.' }], warnings: [] })
     const send = vi.spyOn(api, 'importEvents').mockImplementation(async (_, b) => result(!!b.dry_run))
+    vi.spyOn(api, 'inspectEvents').mockResolvedValue({ ours: true } as ImportInspection)
     const close = vi.fn()
     show(<ImportEvents matchId="m" assetId="v1" onClose={close} />)
     fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [new File(['tipo;tiempo\n'], 'jugadas.csv')] } })

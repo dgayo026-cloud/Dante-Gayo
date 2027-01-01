@@ -192,6 +192,21 @@ def test_homonimos_se_distinguen_por_dorsal(client, conn, make, m):
     assert [e["player_id"] for e in events.load(conn, match_ids=[m.id])] == [twin["id"], m.me["id"]]
 
 
+def test_quien_ya_juega_se_encuentra_por_dorsal_y_equipo(client, conn, make, m):
+    """Un archivo nuestro que vuelve a otra base no trae identificadores conocidos: el dorsal y el equipo del partido dicen quién es."""
+    twin = make.player(m.project_id, "Ada Peña García", team_id=m.home["id"])                # tiene ese nombre, pero no juega este partido
+    before = db.one(conn, "SELECT count(*) AS n FROM players")["n"]
+    text = "type;t;player;player_number;team;player_id\ntouch;1;Ada Peña García;8;Local;pla_de_otra_base\n"
+    r = send(client, m, text, create_players=True)
+    assert counts(r) == (1, 0, 0, 0) and events.load(conn, match_ids=[m.id])[0]["player_id"] == m.me["id"]
+    assert "lleva el 8 de su equipo" in r["warnings"][0]["message"]
+    # Sin dorsal, un nombre igual fuera del partido no basta, y tampoco se crea una ficha repetida.
+    r = send(client, m, "type;t;player\ntouch;2;Ada Peña García\n", create_players=True)
+    assert counts(r) == (0, 0, 0, 1) and "puede ser otra persona" in r["errors"][0]["message"]
+    assert db.one(conn, "SELECT count(*) AS n FROM players")["n"] == before
+    assert counts(send(client, m, f"type;t;player_id\ntouch;3;{twin['id']}\n")) == (1, 0, 0, 0), "por identificador sí"
+
+
 def test_tipo_desconocido_entra_como_propio_con_aviso(client, conn, m):
     r = send(client, m, "type;t;outcome;attrs.altura\nGegenpressing;100;ganado;alta\ngegenpressing;200;;\n")
     assert counts(r) == (2, 0, 0, 0) and len(r["warnings"]) == 1 and "Gegenpressing" in r["warnings"][0]["message"]

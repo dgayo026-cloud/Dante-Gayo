@@ -6,8 +6,10 @@ import { refreshMatch, useAction } from '@/api/queries'
 import type { MatchDetail, VideoAsset } from '@/api/types'
 import type { PlayerHandle } from '@/features/player/VideoPlayer'
 
-export const STEPS = ['partes', 'equipos', 'jugador', 'campo', 'resumen'] as const
+export const STEPS = ['video', 'partes', 'equipos', 'jugador', 'campo', 'resumen'] as const
 export type Step = (typeof STEPS)[number]
+/** Por dónde se empieza si la dirección no lo dice: por el vídeo mientras no se pueda ver, que es como queda recién importado. */
+export const initialStep = (m: Pick<MatchDetail, 'assets'>): Step => (m.assets.some((a) => a.play_url) ? 'partes' : 'video')
 
 export interface Setup {
   match: MatchDetail

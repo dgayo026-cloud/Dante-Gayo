@@ -10,7 +10,7 @@ portero y árbitro (eso sale del color de la pista, ver teams.py) y ver el baló
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import cv2
@@ -405,25 +405,31 @@ class YoloxDetector:
             out.append(self._class(img, region, COCO_BALL, BALL, cfg.ball, cache))
         return np.concatenate(out)
 
-    def _class(self, img: np.ndarray, region: np.ndarray | None, coco: int, cls: int, cfg: TileConfig, cache: dict) -> np.ndarray:
+    def ball_window(self, img: np.ndarray, x: int, y: int, side: int, min_conf: float) -> np.ndarray:
+        """Candidatos de balón en una sola ventana del último fotograma analizado. Ver `focus.py`."""
+        cfg = replace(self.cfg.ball or TileConfig(nms_iou=.3, max_height=.08), view_px=side, min_conf=min_conf)
+        return self._class(img, self.grass.region if self.grass else None, COCO_BALL, BALL, cfg, {}, [(x, y)])
+
+    def _class(self, img: np.ndarray, region: np.ndarray | None, coco: int, cls: int, cfg: TileConfig, cache: dict,
+               at: list[tuple[int, int]] | None = None) -> np.ndarray:
+        """`at`: esquinas de las ventanas; sin ellas, un mosaico que cubre la imagen."""
         h, w = img.shape[:2]
         view_w, view_h = (min(w, cfg.view_px), min(h, cfg.view_px)) if cfg.view_px else (w, h)
         boxes, conf, cut = [], [], []
-        for y in tile_origins(h, view_h, cfg.overlap):
-            for x in tile_origins(w, view_w, cfg.overlap):
-                if region is not None and not region[y:y + view_h, x:x + view_w].any():
-                    continue  # solo grada o cielo
-                key = (x, y, view_w, view_h)
-                if key not in cache:
-                    cache[key] = self._infer(img[y:y + view_h, x:x + view_w])
-                raw = cache[key]
-                score = raw[:, 4] * raw[:, 5 + coco]
-                r = raw[score >= cfg.min_conf]
-                b = np.c_[r[:, :2] - r[:, 2:4] / 2, r[:, :2] + r[:, 2:4] / 2]
-                edge = ((b[:, 0] < 2) & (x > 0)) | ((b[:, 1] < 2) & (y > 0)) | ((b[:, 2] > view_w - 2) & (x + view_w < w)) | ((b[:, 3] > view_h - 2) & (y + view_h < h))
-                boxes.append(b + (x, y, x, y))
-                conf.append(score[score >= cfg.min_conf])
-                cut.append(edge)
+        for x, y in at if at is not None else [(x, y) for y in tile_origins(h, view_h, cfg.overlap) for x in tile_origins(w, view_w, cfg.overlap)]:
+            if region is not None and not region[y:y + view_h, x:x + view_w].any():
+                continue  # solo grada o cielo
+            key = (x, y, view_w, view_h)
+            if key not in cache:
+                cache[key] = self._infer(img[y:y + view_h, x:x + view_w])
+            raw = cache[key]
+            score = raw[:, 4] * raw[:, 5 + coco]
+            r = raw[score >= cfg.min_conf]
+            b = np.c_[r[:, :2] - r[:, 2:4] / 2, r[:, :2] + r[:, 2:4] / 2]
+            edge = ((b[:, 0] < 2) & (x > 0)) | ((b[:, 1] < 2) & (y > 0)) | ((b[:, 2] > view_w - 2) & (x + view_w < w)) | ((b[:, 3] > view_h - 2) & (y + view_h < h))
+            boxes.append(b + (x, y, x, y))
+            conf.append(score[score >= cfg.min_conf])
+            cut.append(edge)
         if not boxes:
             return empty(DETECTION)
         b, c, e = np.concatenate(boxes), np.concatenate(conf), np.concatenate(cut)

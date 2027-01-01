@@ -17,7 +17,7 @@ from ..config import Settings, get_settings
 from ..errors import AppError, from_system
 
 log = logging.getLogger("entrelineas.api")
-ROUTERS = ["system", "library", "media", "timeline", "events", "vision", "metrics", "clips", "reports", "assistant"]
+ROUTERS = ["system", "library", "media", "timeline", "events", "vision", "metrics", "clips", "reports", "assistant", "catalog", "season", "lineup"]
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1", "testserver"}
 
 

@@ -49,7 +49,16 @@ def ingest(ctx: JobContext) -> dict[str, Any]:
     if "cuts" in core.load_registry():
         core.enqueue(ctx.conn, "cuts", {"asset_id": asset_id}, match_id=ctx.job["match_id"], asset_id=asset_id, dedupe_key=f"cuts:{asset_id}")
     done = db.get(ctx.conn, "video_assets", asset_id)
+    _measure(ctx, done)
     return {"status": done["status"], "n_frames": done["n_frames"], "verified": bool((done["proxy"] or {}).get("verified"))}
+
+
+def _measure(ctx: JobContext, asset: db.Row) -> None:
+    folder = service.home(ctx.settings, asset)
+    made = [p for name in DERIVED if (p := folder / name).is_file()]
+    ctx.measure(video_s=asset["duration_s"], resolution=f"{asset['width']}x{asset['height']}", bytes_in=asset["size_bytes"],
+                bytes_out=sum(p.stat().st_size for p in made) + (asset["size_bytes"] if asset["storage"] == "copied" else 0),
+                reused="copia" not in {s["name"] for s in ctx.meter.data["stages"]})
 
 
 def _stopped(ctx: JobContext, asset_id: str, code: str, message: str) -> None:
@@ -88,6 +97,7 @@ def _prepare(ctx: JobContext, asset_id: str) -> None:
     with ctx.stage("comprobar", 0.1 if copied else 0.0, 0.11, "Comprobando el archivo"):
         src = service.find_original(settings, asset)
         info = probe.inspect(src)
+        ctx.measure(video_s=info["probe"]["declared_duration_s"], resolution=f"{info['width']}x{info['height']}")
 
     with ctx.stage("huella", 0.11, 0.18, "Calculando la huella del archivo") as done:
         stat, before = src.stat(), asset["sha256"]

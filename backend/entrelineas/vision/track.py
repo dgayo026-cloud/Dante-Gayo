@@ -301,6 +301,9 @@ class BallConfig:
     smooth: float = .2               # desvío admitido frente a la trayectoria prevista, como fracción de lo que podría correr
     piece_hits: int = 3               # detecciones mínimas de un trozo entre dos golpeos
     doubt: float = .15                # seguridad que tiene que superar una detección para sumar
+    sure: float = .12                 # por debajo, una detección solo alarga un rastro que ya venía hacia ahí; ni lo abre ni suma
+    weak_reach: float = .2            # cuánto puede apartarse de lo previsto, como fracción de lo que correría en `weak_s`
+    weak_s: float = .15               # el margen no crece con el hueco: tras medio segundo cualquier mancha caería dentro
     piece_cost: float = .5            # lo que cuesta dar por bueno un trozo
     link_s: float = 2.0               # más allá de esto, dos trozos no se apoyan ni se estorban
     link_bonus: float = .4            # el balón puede haber ido de uno a otro
@@ -353,7 +356,7 @@ def track_ball(times: np.ndarray, candidates: list[np.ndarray], motions: list[Pa
         centers = np.c_[c["x"] + c["w"] / 2, c["y"] + c["h"] / 2].astype(float)
         taken = _extend(active, i, t, c, centers, aspect, cfg) if active and len(c) else set()
         for k in range(len(c)):
-            if k not in taken:
+            if k not in taken and c["conf"][k] >= cfg.sure:
                 ch = _Chain([_row(t, c, k)], [centers[k] * (aspect, 1)], frames=[i])
                 chains.append(ch)
                 active.append(ch)
@@ -392,6 +395,9 @@ def _extend(active: list[_Chain], i: int, t: float, c: np.ndarray, centers: np.n
     jump = np.nan_to_num(np.linalg.norm(last[:, None] - world, axis=2), nan=1e6)
     off = np.linalg.norm(guess[:, None] - world, axis=2) / reach
     cost = off + .5 * (1 - c["conf"][None])
+    going = np.array([len(ch.rows) > 1 for ch in active])[:, None]
+    near = cfg.weak_reach * (np.minimum(cfg.max_speed, cfg.max_speed_diameters * size) * np.minimum(dt, cfg.weak_s) + size)
+    jump = np.where((c["conf"][None] < cfg.sure) & ~(going & (off * reach <= near)), np.inf, jump)
     taken = set()
     for r, k in zip(*linear_sum_assignment(np.where(jump <= reach, cost, 1e6)), strict=True):
         if jump[r, k] > reach[r, 0]:
@@ -451,7 +457,7 @@ def _gap(a: _Chain, b: _Chain) -> float:
 def _worth(p: _Chain, cfg: BallConfig) -> float:
     seconds = p.rows[-1][0] - p.rows[0][0]
     moves = .05 if seconds > cfg.static_s and p.travel < 2.5 else min(1.0, .3 + p.travel / 12)
-    return moves * sum(r[5] - cfg.doubt for r in p.rows) - cfg.piece_cost
+    return moves * sum(r[5] - cfg.doubt for r in p.rows if r[5] >= cfg.sure) - cfg.piece_cost
 
 
 def _best_path(pieces: list[_Chain], link: _Links, cfg: BallConfig) -> list[_Chain]:

@@ -341,4 +341,4 @@ uv run pytest -m modelo                                # las pruebas que necesit
 
 Los vídeos reales no están en el repositorio. Abre en el navegador la página de cada uno (tabla de «Vídeo real de grada»), baja la versión de 1080p y guárdala como
 `bravo.webm`, `ljutomer.webm`, `linz.webm` o `radomlje.webm` en `videos-de-prueba`, dentro de tu carpeta de datos, o donde diga `ENTRELINEAS_VIDEOS_REALES`. Los que
-falten se saltan. **Para medir con un partido tuyo**, deja en esa misma carpeta el vídeo y un `.json` con la forma de los de `backend/entrelineas/bench/reales/`.
+falten se saltan. **Para medir con un partido tuyo**, sigue [`docs/BENCHMARK.md`](BENCHMARK.md#mide-tu-propio-vídeo).

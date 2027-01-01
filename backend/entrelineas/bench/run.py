@@ -29,6 +29,7 @@ from ..synth.scenarios import SCENARIOS, SynthClip, build, short
 from . import real
 
 ROOT = Path(__file__).resolve().parents[3]
+GUIDE = Path(__file__).with_name("medir-tu-video.md")      # el final de docs/BENCHMARK.md, que se reescribe entero
 SYNTH = Path(os.environ.get("ENTRELINEAS_SINTETICO", Path(tempfile.gettempdir()) / "entrelineas-sintetico"))
 
 
@@ -334,6 +335,7 @@ def report(data: dict[str, Any]) -> str:
            "**Salvo los dos apartados «Vídeo real de grada», el material es sintético**, dibujado por la propia aplicación y con verdad conocida. Acredita sincronía, "
            "fórmulas, flujo y comparaciones entre configuraciones, no la calidad en un vídeo de grada.", "",
            "`reparto` separa los escenarios con los que se ajustaron los umbrales de los reservados para evaluar.", "",
+           "Para medir un vídeo tuyo, ve a [«Mide tu propio vídeo»](#mide-tu-propio-vídeo).", "",
            f"Equipo: {hw['sistema']}, {hw['nucleos']} núcleos, Python {hw['python']}" + (f", cálculo en {providers}" if providers else "") + ".", ""]
     for name in CASES:
         if (case := data["casos"].get(name)) is None:
@@ -346,7 +348,7 @@ def report(data: dict[str, Any]) -> str:
             if k not in ("titulo", "modo", "fecha", "segundos", "filas", "ok") and isinstance(v, (int, float, str)):
                 out += [f"- {k.replace('_', ' ')}: {str(v).replace('.', ',') if isinstance(v, float) else v}"]
         out.append("")
-    return "\n".join(out).rstrip() + "\n"
+    return "\n".join(out).rstrip() + "\n\n" + GUIDE.read_text(encoding="utf-8")
 
 
 def main(cases: list[str] | None = None, output: Path | None = None, quick: bool = False) -> int:

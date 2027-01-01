@@ -43,10 +43,10 @@ async function http<R>(method: string, path: string, body?: unknown, query?: obj
 }
 
 /** Sube un vídeo en flujo, con progreso y cancelación. */
-export function uploadAsset(matchId: T.Id, file: File, opts: { label?: string; onProgress?: (f: number) => void; signal?: AbortSignal } = {}): Promise<T.VideoAsset> {
+export function uploadAsset(matchId: T.Id, file: File, opts: { label?: string; recorded_with?: T.RecordedWith; material?: T.Material; onProgress?: (f: number) => void; signal?: AbortSignal } = {}): Promise<T.VideoAsset> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', `/api/matches/${matchId}/assets${qs({ filename: file.name, label: opts.label })}`)
+    xhr.open('POST', `/api/matches/${matchId}/assets${qs({ filename: file.name, label: opts.label, recorded_with: opts.recorded_with, material: opts.material })}`)
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.upload.onprogress = (e) => e.lengthComputable && opts.onProgress?.(e.loaded / e.total)
     xhr.onload = () => {
@@ -106,10 +106,59 @@ export const api = {
   updateParticipation: (id: T.Id, b: Partial<T.Participation>) => http<T.Participation>('PATCH', `/participations/${id}`, b),
   deleteParticipation: (id: T.Id) => http<void>('DELETE', `/participations/${id}`),
 
+  // ── Alineación (api/lineup.py) ──
+  /** Alineación de un equipo, entera y en un solo paso de deshacer. No borra a quien ya tenga jugadas: responde 409. */
+  setLineup: (matchId: T.Id, b: { team_id: T.Id; entries: T.LineupEntry[] }) => http<T.MatchDetail>('PUT', `/matches/${matchId}/lineup`, b),
+  lineupSuggestion: (matchId: T.Id, team_id: T.Id) => http<T.LineupSuggestion>('GET', `/matches/${matchId}/lineup/suggestion`, undefined, { team_id }),
+  /** Cambio en un minuto de una parte: cierra el rato de uno y abre el del otro. */
+  substitute: (matchId: T.Id, b: { period_id: T.Id; at_s: number; out_player_id: T.Id | null; in_player_id: T.Id | null; number?: number | null }) => http<T.MatchDetail>('POST', `/matches/${matchId}/substitutions`, b),
+
+  // ── Calendario de competición (api/catalog.py) ──
+  catalogSources: () => http<T.CatalogSource[]>('GET', `/catalog/sources`),
+  refreshSource: (id: T.Id) => http<T.CatalogSource>('POST', `/catalog/sources/${id}/refresh`),
+  /** Quita una fuente y su calendario. Los partidos se quedan; con vínculos, 409 salvo `force`. */
+  deleteSource: (id: T.Id, force = false) => http<void>('DELETE', `/catalog/sources/${id}`, undefined, { force }),
+  /** No guarda nada: dice qué cambiaría y qué filas no valen. */
+  previewCatalog: (b: { filename: string; content: string; defaults?: T.CatalogDefaults }) => http<T.CatalogPreview>('POST', `/catalog/preview`, b),
+  /** Todo o nada: con una fila mal no se guarda ninguna, salvo que se pida `skip_invalid`. */
+  importCatalog: (b: { filename: string; content: string; defaults?: T.CatalogDefaults; skip_invalid?: boolean }) => http<{ source: T.CatalogSource; stats: T.CatalogStats; already_imported: boolean }>('POST', `/catalog/import`, b),
+  catalogSampleUrl: (format: 'csv' | 'json') => `/api/catalog/sample${qs({ format })}`,
+  catalogSample: () => http<{ filename: string; content: string }>('GET', `/catalog/sample/content`),
+  catalogFilters: (q: T.CatalogFilterQuery = {}) => http<T.CatalogFilters>('GET', `/catalog/filters`, undefined, q),
+  catalogGroup: (id: T.Id, project_id: T.Id) => http<T.CatalogGroup>('GET', `/catalog/groups/${id}`, undefined, { project_id }),
+  catalogEntries: (q: T.CatalogFilterQuery & { project_id: T.Id; q?: string; team_id?: T.Id; limit?: number }) => http<{ total: number; entries: T.CatalogEntry[] }>('GET', `/catalog/entries`, undefined, q),
+  /** «Vincular a mi equipo». Sin `team_id`, crea el equipo con ese nombre. */
+  linkEntry: (entryId: T.Id, b: { project_id: T.Id; team_id: T.Id | null; is_own?: boolean }) => http<T.CatalogEntry>('POST', `/catalog/entries/${entryId}/team`, b),
+  unlinkEntry: (entryId: T.Id, project_id: T.Id) => http<void>('DELETE', `/catalog/entries/${entryId}/team`, undefined, { project_id }),
+  fixtures: (q: { project_id: T.Id; group_id?: T.Id; entry_id?: T.Id; team_id?: T.Id; season?: string; matchday?: number; from?: string; to?: string; q?: string; unlinked?: boolean; limit?: number }) => http<{ total: number; fixtures: T.Fixture[] }>('GET', `/catalog/fixtures`, undefined, q),
+  /** Encuentros que podrían ser los de un archivo, por los nombres y la fecha que lleva. Nunca se elige solo. */
+  suggestFixtures: (q: { project_id: T.Id; filename: string }) => http<{ fixture: T.Fixture; reasons: string[] }[]>('GET', `/catalog/suggest`, undefined, q),
+  /** Partido de un encuentro: el que ya hay, el que se indique en `match_id` o uno nuevo. Repetirlo devuelve el mismo. */
+  matchFromFixture: (fixtureId: T.Id, b: { project_id: T.Id; match_id?: T.Id | null; own_side?: 'home' | 'away' | null; reference_url?: string }) => http<T.MatchDetail>('POST', `/catalog/fixtures/${fixtureId}/match`, b),
+  unlinkFixture: (matchId: T.Id) => http<T.MatchDetail>('DELETE', `/matches/${matchId}/fixture`),
+  /** Pasa al partido lo que dice ahora el calendario, solo en los campos elegidos. */
+  applyFixture: (matchId: T.Id, fields: string[]) => http<T.MatchDetail>('POST', `/matches/${matchId}/fixture/apply`, { fields }),
+
+  // ── Temporada (api/season.py) ──
+  seasonOptions: (q: { project_id: T.Id; player_id?: T.Id; team_id?: T.Id; season?: string; competition?: string }) => http<T.SeasonOptions>('GET', `/season/options`, undefined, q),
+  playerSeason: (playerId: T.Id, q: T.SeasonFilters = {}) => http<T.PlayerSeason>('GET', `/players/${playerId}/season`, undefined, q),
+  teamSeason: (teamId: T.Id, q: T.SeasonFilters = {}) => http<T.TeamSeason>('GET', `/teams/${teamId}/season`, undefined, q),
+  teamCalendar: (teamId: T.Id, q: T.SeasonFilters = {}) => http<T.TeamCalendar>('GET', `/teams/${teamId}/calendar`, undefined, q),
+  seasonCompare: (b: { player_ids: T.Id[]; mode: 'common' | 'all'; filters: T.SeasonFilters; metric_ids?: string[] }) => http<T.SeasonCompare>('POST', `/season/compare`, b),
+  seasonCsvUrl: (q: T.SeasonFilters & { player_id?: T.Id[]; team?: T.Id }) => `/api/season/export.csv${qs(q)}`,
+  mergePreview: (playerId: T.Id, other_id: T.Id) => http<T.MergePreview>('GET', `/players/${playerId}/merge`, undefined, { other_id }),
+  /** Junta otra ficha en esta. Guarda qué se movió, para poder separarlas. */
+  mergePlayer: (playerId: T.Id, other_id: T.Id) => http<T.PlayerMerge>('POST', `/players/${playerId}/merge`, { other_id }),
+  playerMerges: (playerId: T.Id) => http<T.PlayerMerge[]>('GET', `/players/${playerId}/merges`),
+  undoMerge: (mergeId: T.Id) => http<T.Player>('POST', `/player-merges/${mergeId}/undo`),
+
   // ── Vídeo (api/media.py) ── La subida está en uploadAsset: POST /matches/{id}/assets
-  importFromPath: (matchId: T.Id, b: { path: string; storage: 'copied' | 'linked'; label?: string }) => http<T.VideoAsset>('POST', `/matches/${matchId}/assets/from-path`, b),
+  importFromPath: (matchId: T.Id, b: { path: string; storage: 'copied' | 'linked'; label?: string; recorded_with?: T.RecordedWith; material?: T.Material }) => http<T.VideoAsset>('POST', `/matches/${matchId}/assets/from-path`, b),
+  /** Mira un vídeo de una carpeta permitida sin importarlo. */
+  inspectPath: (path: string) => http<T.Inspection>('POST', `/media/inspect`, { path }),
+  inspectAsset: (id: T.Id) => http<T.Inspection>('GET', `/assets/${id}/inspection`),
   asset: (id: T.Id) => http<T.VideoAsset>('GET', `/assets/${id}`),
-  updateAsset: (id: T.Id, b: { label?: string; ord?: number; sync_ref_asset_id?: T.Id | null; sync_points?: { t_this: number; t_ref: number }[] }) => http<T.VideoAsset>('PATCH', `/assets/${id}`, b),
+  updateAsset: (id: T.Id, b: { label?: string; ord?: number; recorded_with?: T.RecordedWith; material?: T.Material; sync_ref_asset_id?: T.Id | null; sync_points?: { t_this: number; t_ref: number }[] }) => http<T.VideoAsset>('PATCH', `/assets/${id}`, b),
   deleteAsset: (id: T.Id) => http<void>('DELETE', `/assets/${id}`),
   reprocessAsset: (id: T.Id) => http<T.Job>('POST', `/assets/${id}/process`),
   // Binarios, se usan por URL: GET /assets/{id}/play · /assets/{id}/poster · /assets/{id}/sprite · /assets/{id}/frames
@@ -162,7 +211,9 @@ export const api = {
   mergeEvents: (matchId: T.Id, b: { keep_id: T.Id; merge_ids: T.Id[] }) => http<T.MatchEvent>('POST', `/matches/${matchId}/events/merge`, b),
   linkEvents: (matchId: T.Id, b: { from_id: T.Id; to_id: T.Id; kind: string }) => http<{ id: T.Id }>('POST', `/matches/${matchId}/links`, b),
   unlinkEvents: (id: T.Id) => http<void>('DELETE', `/links/${id}`),
-  importEvents: (matchId: T.Id, b: { format: 'csv' | 'json'; content: string; asset_id?: T.Id; dry_run: boolean; create_players?: boolean }) => http<T.ImportResult>('POST', `/matches/${matchId}/events/import`, b),
+  importEvents: (matchId: T.Id, b: { format: 'csv' | 'json'; content: string; asset_id?: T.Id; dry_run: boolean; create_players?: boolean; mapping?: T.ImportMapping }) => http<T.ImportResult>('POST', `/matches/${matchId}/events/import`, b),
+  /** Columnas y valores de un archivo de eventos ajeno, con una propuesta de cómo leerlo. */
+  inspectEvents: (matchId: T.Id, b: { format: 'csv' | 'json'; content: string; /** Las que ya ha elegido la persona, para sacar de ellas los valores. */ columns?: Record<string, string | null> }) => http<T.ImportInspection>('POST', `/matches/${matchId}/events/import/inspect`, b),
   // Descarga directa: GET /matches/{id}/events/export?format=csv|json
   exportEventsUrl: (matchId: T.Id, format: 'csv' | 'json', filters: T.EventFilters = {}) => `/api/matches/${matchId}/events/export${qs({ format, ...filters })}`,
   tags: (project_id: T.Id) => http<{ tag: string; n: number }[]>('GET', `/tags`, undefined, { project_id }),
@@ -194,6 +245,16 @@ export const api = {
   positions: (matchId: T.Id, q: { asset_id: T.Id; t_from: number; t_to: number; player_id?: T.Id; hz?: number }) => http<T.FieldPosition[]>('GET', `/matches/${matchId}/positions`, undefined, q),
   reviewItems: (matchId: T.Id, q: { status?: string; kind?: string } = {}) => http<T.ReviewItem[]>('GET', `/matches/${matchId}/review`, undefined, q),
   resolveReview: (id: T.Id, b: { action: T.ReviewAction; track_id?: T.Id; player_id?: T.Id; patch?: Partial<T.EventInput>; keep_id?: T.Id }) => http<T.ReviewItem>('POST', `/review/${id}/resolve`, b),
+
+  reviewSummary: (matchId: T.Id, player_id?: T.Id) => http<T.ReviewSummary>('GET', `/matches/${matchId}/review/summary`, undefined, { player_id }),
+  shirts: (matchId: T.Id) => http<T.Shirts>('GET', `/matches/${matchId}/shirts`),
+  /** Muestreo rápido de fotogramas para ver los colores antes del análisis completo (`kind: 'shirts'`). */
+  sampleShirts: (matchId: T.Id) => http<T.Job>('POST', `/matches/${matchId}/shirts/sample`),
+  /** Qué grupo es cada lado. Guarda las camisetas del partido y recoloca lo ya analizado. `examples`: jugadores señalados a mano si visten parecido. */
+  confirmShirts: (matchId: T.Id, b: { home?: { group?: string | null; shirt?: string | null; keeper?: string | null }; away?: { group?: string | null; shirt?: string | null; keeper?: string | null }
+    examples?: { asset_id: T.Id; t: number; x: number; y: number; side: 'home' | 'away' }[] }) => http<T.Shirts>('PUT', `/matches/${matchId}/shirts`, b),
+  /** Estaban al revés: se cambian las camisetas de lado, sin mover equipos ni jugadores. */
+  swapShirts: (matchId: T.Id) => http<T.Shirts>('POST', `/matches/${matchId}/shirts/swap`),
 
   // ── Métricas (api/metrics.py) ──
   metricCards: () => http<{ metrics: T.MetricCard[]; criteria: T.CriteriaCard[]; areas: { id: string; label: string }[]; zones: { id: string; label: string }[] }>('GET', `/meta/metrics`),

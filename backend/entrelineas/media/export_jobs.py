@@ -24,6 +24,7 @@ def export(ctx: JobContext) -> dict[str, Any]:
         raise Canceled()
     asked = row["params"]["clips"]
     service.require_space(ctx.settings, round(max(c["t_end"] - c["t_start"] for c in asked) * BYTES_S))
+    ctx.measure(video_s=round(sum(c["t_end"] - c["t_start"] for c in asked), 3))
     out, target = ctx.tmp() / "salida.mp4", ctx.settings.exports_dir / exports.stored_name(row)
     with ctx.stage("video", 0.0, 0.98, "Escribiendo el vídeo"):
         try:
@@ -36,6 +37,7 @@ def export(ctx: JobContext) -> dict[str, Any]:
     with ctx.stage("guardar", 0.98, 1.0, "Guardando el archivo"):
         with out.open("rb") as f:
             sha = hashlib.file_digest(f, "sha256").hexdigest()
+        ctx.measure(bytes_out=out.stat().st_size)
         with db.tx(ctx.conn):
             if db.find(ctx.conn, "exports", row["id"]) is None:
                 raise Canceled()

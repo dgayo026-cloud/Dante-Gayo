@@ -2,7 +2,7 @@
 import type { FormatDef, MatchDetail, Period, Segment, VideoAsset } from '@/api/types'
 
 export const asset = (p: Partial<VideoAsset> = {}): VideoAsset => ({
-  id: 'v1', match_id: 'm', ord: 1, label: '', filename: 'partido.mp4', storage: 'copied', size_bytes: 1, origin: 'personal', origin_note: '', status: 'ready', error: null,
+  id: 'v1', match_id: 'm', ord: 1, label: '', filename: 'partido.mp4', storage: 'copied', size_bytes: 1, origin: 'personal', origin_note: '', recorded_with: '', material: '', status: 'ready', error: null,
   duration_s: 6000, usable_until_s: null, width: 1920, height: 1080, rotation: 0, codec: 'h264', pix_fmt: 'yuv420p', has_audio: true, fps_avg: 25, is_vfr: false, n_frames: 150000,
   proxy: null, sync_ref_asset_id: null, sync_offset_s: null, sync_drift: 0, sync_points: [], play_url: '/v', play_source: 'proxy', poster_url: null, sprite: null, frames_url: null, notices: [], ...p,
 })
@@ -13,7 +13,7 @@ export const segment = (p: Partial<Segment> = {}): Segment => ({
 export const match = (p: Partial<MatchDetail> = {}): MatchDetail => ({
   id: 'm', project_id: 'pr', kind: 'match', title: 'Prueba', date: null, season: '', competition: '', venue: '', format: 'F11', field_length_m: null, field_width_m: null, field_source: 'default',
   home_team_id: null, away_team_id: null, own_side: null, score_home: null, score_away: null, main_player_id: null, camera_kind: '', starts_off_camera: false, clock_convention: 'continuous', tags: [], notes: '',
-  review_state: 'open', revision: 1, created_at: '', updated_at: '', status: 'pending', status_detail: '', home_team_name: null, away_team_name: null, main_player_name: null, duration_s: null, n_assets: 1, n_events: 0,
+  review_state: 'open', revision: 1, competition_kind: '', group_name: '', matchday: null, reference_url: '', kits: {}, fixture: null, created_at: '', updated_at: '', status: 'pending', status_detail: '', home_team_name: null, away_team_name: null, main_player_name: null, duration_s: null, n_assets: 1, n_events: 0,
   n_open_reviews: 0, poster_url: null, origin: 'personal', assets: [asset()], periods: [], segments: [], participations: [], coverage: [], teams: [], jobs: [], can_undo: false, can_redo: false, undo_label: null, redo_label: null, ...p,
 })
 export const F11: FormatDef = {

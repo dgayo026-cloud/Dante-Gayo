@@ -5,12 +5,13 @@
 import { create } from 'zustand'
 import { ApiError, uploadAsset } from '@/api/client'
 import { refresh, refreshMatch } from '@/api/queries'
-import type { Id, VideoAsset } from '@/api/types'
+import type { Id, Material, RecordedWith, VideoAsset } from '@/api/types'
 import { t } from '@/i18n'
 import { errorText } from '@/ui'
 
+export interface Picked { file: File; label: string; recorded_with?: RecordedWith; material?: Material }
 /** `strange`: ha llegado, pero no es el vídeo que se quería traer de vuelta. */
-export interface Upload { id: number; matchId: Id; file: File; label: string; missing?: Missing; status: 'waiting' | 'uploading' | 'error' | 'canceled' | 'strange'; progress: number; error: string | null }
+export interface Upload extends Picked { id: number; matchId: Id; missing?: Missing; status: 'waiting' | 'uploading' | 'error' | 'canceled' | 'strange'; progress: number; error: string | null }
 /** El vídeo cuyo original falta y los que ya tenía su partido. */
 export interface Missing { id: Id; videos: Pick<VideoAsset, 'id' | 'label' | 'filename'>[] }
 
@@ -31,7 +32,7 @@ let current: { id: number; abort: AbortController } | null = null
 const patch = (id: number, p: Partial<Upload>) => useStore.setState((s) => ({ items: s.items.map((u) => (u.id === id ? { ...u, ...p } : u)) }))
 export const dismissUpload = (id: number) => useStore.setState((s) => ({ items: s.items.filter((u) => u.id !== id) }))
 
-export function enqueueUploads(matchId: Id, files: { file: File; label: string }[], missing?: Missing) {
+export function enqueueUploads(matchId: Id, files: Picked[], missing?: Missing) {
   useStore.setState((s) => ({ items: [...s.items, ...files.map((f): Upload => ({ ...f, id: ++seq, matchId, missing, status: 'waiting', progress: 0, error: null }))] }))
   void runNext()
 }
@@ -51,7 +52,7 @@ async function runNext(): Promise<void> {
   current = { id: next.id, abort }
   patch(next.id, { status: 'uploading' })
   try {
-    const got = await uploadAsset(next.matchId, next.file, { label: next.label || undefined, signal: abort.signal, onProgress: (progress) => patch(next.id, { progress }) })
+    const got = await uploadAsset(next.matchId, next.file, { label: next.label || undefined, recorded_with: next.recorded_with, material: next.material, signal: abort.signal, onProgress: (progress) => patch(next.id, { progress }) })
     const why = strange(got, next.missing)
     if (why) patch(next.id, { status: 'strange', error: why }); else dismissUpload(next.id)
     refreshMatch(next.matchId)

@@ -12,6 +12,8 @@ que se observe en un vídeo real de grada.
   propuestas van aparte en `proposed` y nunca se suman.
 - **Minutos.** Todo se mide en reloj de periodo: dos cámaras o dos revisiones del mismo minuto cuentan una vez.
 - **Ámbito.** Minutos jugados si constan (declarados o por tramos). Si no constan, las partes completas, que son una cota superior.
+- **Revisado sin casar.** Si solo consta cuánto jugó y no cuándo, lo revisado de una parte del partido no se puede casar con sus
+  minutos: no cuenta como observado y el motivo lo dice. Con los tramos de entrada y salida se resuelve.
 - **Tasa.** Por la duración estándar del formato (90 en fútbol 11, 60 en fútbol 7, 40 en sala, 10 en ejercicios). Usa solo lo que
   ocurre dentro de los minutos revisados y se rotula como tasa del tramo observado cuando no cubren todo lo jugado. La carga
   observada (distancia, sprints…) va por minuto rastreado: no se extrapola al partido.
@@ -21,7 +23,11 @@ que se observe en un vídeo real de grada.
   sin contestar no es un «no». Si falta en todas, no hay dato; si falta en algunas, el valor es parcial y dice en cuántas.
 - **Goles y resultado.** Si los goles etiquetados no dan el resultado guardado, goles, asistencias, conversión y goles recibidos se
   quedan en parcial y dicen que faltan goles por etiquetar.
-- **Varios partidos.** Se suman numeradores, denominadores y minutos. Nunca se promedian porcentajes.
+- **Varios partidos.** Se suman numeradores, denominadores y minutos. Nunca se promedian porcentajes. Lo observado se recorta a lo
+  jugado en cada partido antes de sumar: lo visto de más en uno no tapa lo que falta en otro. La tasa sale de los partidos en que se
+  puede calcular y dice de cuántos («1 de 2 partidos»).
+- **Partidos sin vídeo.** No aportan acciones ni ceros. Si constan minutos jugados en ellos, quedan como no observados.
+- **Rol.** Al filtrar por rol cuentan los minutos y las acciones de los ratos en ese rol, también si tuvo dos en el mismo partido.
 - **Pases, igual en todas partes.** Cuenta cada evento Pase una vez, aunque sea progresivo, clave y al área. Los centros y los saques
   con el pie cuentan; los de banda no (se puede cambiar en criterios). Un pase desviado vale por cómo acaba. Los eventos de balón
   parado (Córner, Falta…) y la distribución del portero no son pases.

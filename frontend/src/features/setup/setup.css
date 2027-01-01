@@ -57,6 +57,27 @@
 .cfg-ready { margin-top: 4px; } .cfg-ready li { display: flex; align-items: center; gap: var(--sp-3); padding: 10px 0; border-bottom: 1px solid var(--line); } .cfg-ready p { padding-left: 21px; }
 .lib-radio label.off { cursor: not-allowed; } .lib-radio label.off strong { color: var(--ink-2); }
 
+.cfg-still { display: block; width: 100%; border-radius: var(--r-md); } .cfg-actions { margin-top: 8px; } .cfg-anchor { padding-top: var(--sp-3); } .cfg-list li:has(> .cfg-time) { padding: 4px 0; } .cfg-details > summary svg { vertical-align: -2px; }
+
+/* ── Nombre con lo que ya hay ── */
+.cfg-combo { position: relative; display: block; min-width: 0; } .cfg-combo > .input { width: 100%; }
+.cfg-combo > ul { position: absolute; z-index: 6; top: calc(100% + 4px); left: 0; min-width: 100%; width: max-content; max-width: min(320px, 78vw); max-height: 280px; overflow: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel-3); }
+.cfg-combo > ul[hidden] { display: none; } .cfg-teams > :nth-child(2) .cfg-combo > ul { left: auto; right: 0; }
+.cfg-combo li { display: flex; flex-direction: column; gap: 1px; padding: 7px 9px; border-radius: 4px; cursor: pointer; } .cfg-combo li:hover, .cfg-combo li[aria-selected="true"] { background: var(--accent-soft); } .cfg-combo li[aria-disabled] { cursor: default; opacity: 0.65; background: none; }
+
+/* ── Camisetas ── */
+.cfg-shirts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); } .cfg-shirts > li { display: flex; flex-direction: column; gap: 8px; padding: var(--sp-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); } .cfg-shirts .row { gap: 6px; }
+.cfg-crops { display: flex; gap: 4px; overflow: hidden; } .cfg-crops i { flex: none; width: 54px; aspect-ratio: 0.6; border-radius: 4px; background-color: var(--panel-3); background-repeat: no-repeat; }
+.btn.cfg-turn { min-height: 48px; justify-content: center; font-size: var(--t-md); } .btn[aria-pressed="true"].sm { border-color: var(--accent); }
+.cfg-mark { position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; display: grid; place-items: center; border-radius: 50%; border: 2px solid #000; background: var(--accent); color: #000; font: 700 11px/1 var(--font-narrow); pointer-events: none; }
+
+/* ── Alineación ── */
+.cfg-lineup { list-style: none; margin: 0; padding: 0; } .cfg-lineup > li { border-bottom: 1px solid var(--line); } .cfg-lineup > li.off .cfg-named { color: var(--ink-2); }
+.cfg-player, .cfg-add { display: grid; grid-template-columns: 56px minmax(0, 1fr) 112px minmax(34px, auto); align-items: center; gap: 6px; min-height: 42px; } .cfg-player .input { min-height: 34px; } .cfg-add { padding-top: var(--sp-2); }
+.input.cfg-dorsal { width: 56px; padding: 0 6px; text-align: center; appearance: textfield; } .cfg-dorsal::-webkit-inner-spin-button { appearance: none; margin: 0; } .input.cfg-presence { width: 100%; padding-left: 8px; font-size: var(--t-sm); }
+.cfg-more { display: flex; flex-direction: column; gap: var(--sp-3); padding: 4px 0 var(--sp-3); } .cfg-stints { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; } .cfg-stints .cfg-time { width: 72px; } .cfg-flip { transform: rotate(180deg); }
+.cfg-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+
 /* Los avisos no tapan «Continuar». */
 @media (min-width: 1001px) { body:has(.cfg) .toasts { bottom: 76px; } }
 

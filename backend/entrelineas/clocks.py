@@ -6,6 +6,10 @@
 
 Nada de esto se guarda en los eventos: se calcula al leer, así que mover el inicio de una parte recoloca
 todos sus eventos, tasas y clips sin migrar datos.
+
+Un montaje (`is_montage`: solo balón en juego, o jugadas sueltas) tiene cortes que nadie ha apuntado: su tiempo no avanza como el
+del partido. En él solo hay minuto dentro de los tramos anclados, los que llevan `period_start_s`. De los demás se sabe la parte y
+que hay juego, pero no el minuto: ni reloj, ni tiempo grabado, ni posiciones por minuto.
 """
 
 from __future__ import annotations
@@ -22,6 +26,12 @@ from .intervals import EPS, Interval
 COUNTED = ("confirmed", "corrected")
 # Tramos que restan observación aunque caigan dentro de un `play`.
 NOT_OBSERVED = ("break", "replay", "closeup", "no_field", "excluded")
+MONTAGE = ("speedrun", "clips")
+
+
+def is_montage(asset: db.Row | None) -> bool:
+    """¿Tiene cortes, y por tanto su tiempo no es el del partido? Lo dice la persona al importar; no se adivina."""
+    return bool(asset) and asset.get("material") in MONTAGE
 
 
 @dataclass(frozen=True)
@@ -30,7 +40,7 @@ class Located:
     period_name: str | None
     period_s: float | None
     match_s: float | None
-    label: str                  # "63:12", "45+2:10", "2ª parte 18:12" o "vídeo 12:03"
+    label: str                  # "63:12", "45+2:10", "2ª parte 18:12" o "vídeo 12:03" (fuera de las partes, o montaje sin anclar)
     segment_id: str | None
     in_replay: bool
     observed: bool              # dentro de juego grabado y no excluido
@@ -57,10 +67,14 @@ class Timeline:
         self.match = match
         self.periods = sorted(periods, key=lambda p: p["ord"])
         self.period_by_id = {p["id"]: p for p in periods}
-        self.assets = {a["id"]: a for a in assets}
+        montages = {a["id"] for a in assets if is_montage(a)}
+        # Dos vídeos se sincronizan con un desfase; con cortes en uno de ellos no hay desfase que valga.
+        self.assets = {a["id"]: {**a, "sync_ref_asset_id": None} if {a["id"], a["sync_ref_asset_id"]} & montages else a for a in assets}
         live = [s for s in segments if s["review_status"] in COUNTED]
         self.segments = sorted(live, key=lambda s: (s["asset_id"], s["t_start"]))
         self.play = [s for s in self.segments if s["kind"] == "play" and s["period_id"] in self.period_by_id]
+        self.clocked = [s for s in self.play if self._has_clock(s)]
+        self.loose = len(self.clocked) < len(self.play)      # hay juego de un montaje sin minuto fijado
         self.blocked: dict[str, list[Interval]] = {}
         self.replays: dict[str, list[Interval]] = {}
         for s in self.segments:
@@ -77,6 +91,9 @@ class Timeline:
             db.rows(conn, "SELECT * FROM segments WHERE match_id=? ORDER BY asset_id, t_start", (match_id,)),
             db.rows(conn, "SELECT * FROM video_assets WHERE match_id=? ORDER BY ord", (match_id,)),
         )
+
+    def _has_clock(self, segment: db.Row) -> bool:
+        return segment["period_start_s"] is not None or not is_montage(self.assets.get(segment["asset_id"]))
 
     # ── Segunda cámara ──
     def to_reference(self, asset_id: str, t: float) -> tuple[str, float]:
@@ -126,17 +143,19 @@ class Timeline:
             return Located(period_id, name, None, None, f"vídeo {fmt(t)}", None, in_replay, False)
         local_t = t if seg["asset_id"] == asset_id else ref_t
         pid = seg["period_id"]
-        ps = (seg["period_start_s"] or 0.0) + local_t - seg["t_start"]
         blocked = intervals.contains(self.blocked.get(asset_id, []), t)
+        if not self._has_clock(seg):
+            return Located(pid, self.period_by_id[pid]["name"], None, None, f"vídeo {fmt(t)}", seg["id"], in_replay, not blocked)
+        ps = (seg["period_start_s"] or 0.0) + local_t - seg["t_start"]
         return Located(pid, self.period_by_id[pid]["name"], ps, self.match_seconds(pid, ps),
                        self.clock_label(pid, ps), seg["id"], in_replay, not blocked)
 
     def period_clock(self, asset_id: str, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """`locate` para muchos instantes a la vez: parte y reloj de periodo. '' y NaN fuera de juego o donde no se observa."""
+        """`locate` para muchos instantes a la vez: parte y reloj de periodo. '' y NaN donde no hay reloj o no se observa."""
         period, clock = np.full(len(t), "", dtype=object), np.full(len(t), np.nan)
         ref_asset, ref_t = self.to_reference(asset_id, t)
         for target, local in dict([(ref_asset, ref_t), (asset_id, t)]).items():     # lo marcado en su propio vídeo manda: va al final
-            for s in self.play:
+            for s in self.clocked:
                 if s["asset_id"] == target:
                     here = (local >= s["t_start"] - EPS) & (local <= s["t_end"] + EPS)
                     period[here], clock[here] = s["period_id"], (s["period_start_s"] or 0.0) + local[here] - s["t_start"]
@@ -146,7 +165,7 @@ class Timeline:
 
     def to_video(self, period_id: str, period_s: float) -> tuple[str, float] | None:
         """Primer vídeo que contiene ese instante de periodo, o None si no se grabó."""
-        for s in self.play:
+        for s in self.clocked:
             start = s["period_start_s"] or 0.0
             if s["period_id"] == period_id and start - EPS <= period_s <= start + (s["t_end"] - s["t_start"]) + EPS:
                 return s["asset_id"], s["t_start"] + period_s - start
@@ -159,14 +178,14 @@ class Timeline:
         return intervals.subtract(play, self.blocked.get(asset_id, []))
 
     def video_to_period(self, asset_id: str, spans: list[Interval]) -> dict[str, list[Interval]]:
-        """Lleva intervalos de un vídeo al reloj de periodo. Lo que cae fuera de juego se descarta."""
+        """Lleva intervalos de un vídeo al reloj de periodo. Lo que cae fuera de juego, o en un tramo sin reloj, se descarta."""
         a = self.assets.get(asset_id) or {}
         target, conv = asset_id, spans
         if a.get("sync_ref_asset_id") and not any(s["asset_id"] == asset_id for s in self.play):
             target = a["sync_ref_asset_id"]
             conv = [(self.to_reference(asset_id, x)[1], self.to_reference(asset_id, y)[1]) for x, y in spans]
         out: dict[str, list[Interval]] = {}
-        for s in self.play:
+        for s in self.clocked:
             if s["asset_id"] != target:
                 continue
             shift = (s["period_start_s"] or 0.0) - s["t_start"]

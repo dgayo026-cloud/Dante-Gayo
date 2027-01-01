@@ -19,12 +19,23 @@ from typing import Any
 from .. import db, geometry
 from ..clocks import COUNTED
 from ..errors import AppError
-from . import derived
+from . import criteria, derived
 from .catalog_events import is_pass, ok, receivers
 from .catalog_tracks import points_of
 from .model import AREAS, FILTER_LABELS, Metric, Result
 from .registry import REGISTRY
-from .scope import PHASES, PRESSURES, SCORE_STATES, Coverage, MatchScope, Scope, load, pt_and, pt_total
+from .scope import (
+    PHASES,
+    PRESSURES,
+    SCORE_STATES,
+    Coverage,
+    MatchScope,
+    PeriodTime,
+    Scope,
+    load,
+    pt_and,
+    pt_total,
+)
 
 QUERY_FILTERS = {"period_ids": "period", "phase": "phase", "score_state": "score_state", "venue": "venue", "rival_id": "rival", "role": "role", "zone": "zone", "pressure": "pressure"}
 SUBJECTS = {"player": "un jugador", "team": "un equipo", "all": "todo el partido"}
@@ -70,10 +81,17 @@ def _to_review(m: Metric) -> str:
     return f"Etiqueta y marca como revisado: {'; '.join(items)}." if items else ""
 
 
+def unmatched(cov: Coverage) -> str:
+    """Hay revisión de verdad, pero solo consta cuánto jugó: no se sabe si coincide con su tiempo en el campo."""
+    return (f"Hay {_minutes(cov.loose_s / 60)} min revisados, pero solo consta que jugó {_minutes(cov.scope_s / 60)} min, no en cuáles estuvo en el campo. "
+            "Marca sus tramos para saber qué se ha observado.")
+
+
 def _status(m: Metric, s: Scope, r: Result, cov: Coverage) -> tuple[str, float | None, str | None]:
     """(estado, valor, motivo). Es la única regla de estados de la aplicación."""
     seen = cov.observed_s > 0
-    pending = f"Sin etiquetar ni revisar: no es un cero. {r.doubt or _to_review(m)}".strip()
+    lost = unmatched(cov) if cov.loose_s > 0 and not seen else None
+    pending = lost or f"Sin etiquetar ni revisar: no es un cero. {r.doubt or _to_review(m)}".strip()
     enough = cov.ratio is not None and cov.ratio >= s.criteria["coverage_complete"]
     if r.missing:
         return "unavailable", None, r.missing
@@ -92,7 +110,7 @@ def _status(m: Metric, s: Scope, r: Result, cov: Coverage) -> tuple[str, float |
         notes.append(f"Hay {r.unknown:g} sin resultado conocido: puede que no sea cero.")
     if not r.exact and not (enough and cov.bounded):
         if not seen:
-            notes.insert(0, "Solo cuenta lo etiquetado: ningún tramo está marcado como revisado.")
+            notes.insert(0, f"Solo cuenta lo etiquetado. {lost}" if lost else "Solo cuenta lo etiquetado: ningún tramo está marcado como revisado.")
         elif enough:
             notes.insert(0, "Está todo lo que hay en el vídeo, pero sin partes marcadas no se sabe qué fracción del partido es.")
         else:
@@ -100,31 +118,42 @@ def _status(m: Metric, s: Scope, r: Result, cov: Coverage) -> tuple[str, float |
     return "partial" if notes else "zero" if empty else "ok", r.value, " ".join(notes) or None
 
 
+def _compatible(m: Metric, s: Scope) -> list[tuple[MatchScope, PeriodTime, Coverage]]:
+    """Partidos de los que sale la tasa: con algo revisado y minutos en el campo que se saben casar con ello. Uno que no los tiene no
+    anula los demás. Si de ninguno constan los minutos jugados, valen todos y la tasa lo dice."""
+    items = [(p, time, p.coverage(time)) for p in s.parts for time in (p.reviewed(m.needs),)]
+    items = [x for x in items if x[2].per_minute and x[2].observed_s > 0]
+    return [x for x in items if x[2].played_known] or items
+
+
 def _rate(m: Metric, s: Scope, r: Result, cov: Coverage, status: str) -> dict[str, Any] | None:
-    """Tasa sobre los minutos revisados. Numerador y denominador salen siempre del mismo tiempo.
+    """Tasa sobre los minutos revisados. Numerador y denominador salen siempre del mismo tiempo y de los mismos partidos.
 
     Lo que se mide sobre su propio tiempo (carga observada) va por minuto: no se extrapola al partido."""
     if not m.rate or status in ("pending", "unavailable") or cov.observed_s <= 0:
         return None
-    observed = cov.observed_s / 60
     if r.coverage:
+        observed = (cov.observed_s + cov.over_s) / 60
         label = f"por minuto del tramo observado ({_minutes(observed)}{f' de {_minutes(cov.scope_s / 60)}' if cov.played_known else ''} min)"
         return {"value": _round(r.value / observed), "per_min": 1, "label": label + (", muestra pequeña" if observed < s.criteria["small_sample_min"] else "")}
     standards = {geometry.FORMATS[p.match["format"]]["per"] for p in s.parts}
     per = standards.pop() if len(standards) == 1 else 10
-    if not cov.per_minute:
+    used = _compatible(m, s)
+    if not used:
         return {"value": None, "per_min": per, "label": "Sin tasa: no consta en qué minutos estuvo en el campo. Marca sus tramos."}
-    if cov.ratio is not None and cov.ratio >= 1 - 1e-9:
-        n = r.size
-    else:
-        times = {p.id: p.reviewed(m.needs) for p in s.parts}
-        n = sum(1 for e in r.events if s.part_of(e).in_time(e, times[e["match_id"]]))
-    if not cov.played_known:
-        label = f"por {per} min revisados ({_minutes(observed)} min; no constan los minutos jugados)"
-    elif cov.bounded and cov.ratio is not None and cov.ratio >= s.criteria["coverage_complete"]:
+    observed = sum(c.observed_s + c.over_s for _, _, c in used) / 60
+    whole = {p.id for p, _, c in used if not c.over_s and c.ratio is not None and c.ratio >= 1 - 1e-9}
+    times = {p.id: (p, time) for p, time, _ in used}
+    n = r.size if len(whole) == len(s.parts) else sum(
+        1 for e in r.events if e["match_id"] in times and (e["match_id"] in whole or times[e["match_id"]][0].in_time(e, times[e["match_id"]][1])))
+    matches = len(s.parts) + len(s.without_video)
+    subset = f"; {len(used)} de {matches} partidos" if len(used) < matches else ""
+    if not all(c.played_known for _, _, c in used):
+        label = f"por {per} min revisados ({_minutes(observed)} min; no constan los minutos jugados{subset})"
+    elif cov.bounded and not subset and cov.ratio is not None and cov.ratio >= s.criteria["coverage_complete"]:
         label = f"por {per} min"
     else:
-        label = f"por {per} min del tramo observado ({_minutes(observed)} de {_minutes(cov.scope_s / 60)} min)"
+        label = f"por {per} min del tramo observado ({_minutes(observed)} de {_minutes(cov.scope_s / 60)} min{subset})"
     if observed < s.criteria["small_sample_min"]:
         label += ", muestra pequeña"
     return {"value": _round(n / observed * per), "per_min": per, "label": label}
@@ -170,7 +199,7 @@ def _value(m: Metric, s: Scope) -> db.Row:
     small = _small_sample(m, s, r) if value is not None else None
     why = " ".join(x for x in (why, small) if x) or None
     if not s.parts:
-        why = "Ningún partido cumple los filtros elegidos."
+        why = "No hay vídeo: no se ha podido observar nada." if s.without_video else "Ningún partido cumple los filtros elegidos."
     counted = status != "pending" and not r.missing     # con denominador cero sí se enseñan los dos términos
     sources = dict.fromkeys(("manual", "auto", "import"), 0)
     for e in (r.events if r.tagged is None else r.tagged) if not r.missing else []:
@@ -214,10 +243,14 @@ def value(metric_id: str, s: Scope) -> db.Row:
     return _value(REGISTRY[metric_id], s)
 
 
+def blank(conn: sqlite3.Connection, project_id: str, query: db.Row) -> Scope:
+    """Ámbito sin partidos: las cifras salen sin dato y con su motivo, no a cero."""
+    return Scope(conn, query, criteria.for_project(conn, project_id), "player" if query.get("player_id") else "team", [])
+
+
 def compute(conn: sqlite3.Connection, query: db.Row) -> db.Row:
     """MetricsResult."""
-    s = load(conn, query)
-    return _result(s)
+    return result(load(conn, query))
 
 
 KEPT = 24
@@ -253,7 +286,8 @@ def remembered(conn: sqlite3.Connection, name: str, query: db.Row, make: Callabl
     return answer
 
 
-def _result(s: Scope) -> db.Row:
+def result(s: Scope) -> db.Row:
+    """MetricsResult de un ámbito ya leído."""
     return {"query": s.query, "exposure": exposure_of(s), "metrics": _values(s),
             "source_revisions": {p.id: p.match["revision"] for p in s.parts}, "criteria_version": s.criteria["version"], "warnings": s.warnings}
 
@@ -286,14 +320,17 @@ def _exposure_part(p: MatchScope) -> db.Row:
 
 
 def exposure_of(s: Scope) -> db.Row:
-    """Exposure de todos los partidos de la consulta. Un sumando desconocido deja desconocida la suma."""
+    """Exposure de todos los partidos de la consulta. Un sumando desconocido deja desconocida la suma.
+
+    De los partidos sin vídeo solo entran los minutos jugados que consten."""
     items = [p.once("exposure", _exposure_part) for p in s.parts]
+    unseen = [x for p in s.without_video if (x := p.once("exposure", _exposure_part))["played_min"] is not None]
 
     def total(key: str) -> float | None:
-        values = [x[key] for x in items]
+        values = [x[key] for x in (items + unseen if key == "played_min" else items)]
         return None if not values or None in values else _round(sum(values))
 
-    sources = {x["played_source"] for x in items}
+    sources = {x["played_source"] for x in items + unseen}
     played = total("played_min")
     several = len(s.parts) > 1
     return {
@@ -433,8 +470,8 @@ def pitch(conn: sqlite3.Connection, query: db.Row) -> db.Row:
 # ── Comparar ─────────────────────────────────────────────────────────────────────────────────
 
 
-def _row_note(m: Metric, cells: list[db.Row], columns: list[db.Row], c: db.Row) -> tuple[bool, str | None]:
-    """¿Se pueden poner estas celdas una al lado de otra? Y por qué no, o con qué cuidado."""
+def _row_note(m: Metric, cells: list[db.Row], columns: list[db.Row], played: list[set[str]], c: db.Row) -> tuple[bool, str | None]:
+    """¿Se pueden poner estas celdas una al lado de otra? Y por qué no, o con qué cuidado. `played`: los roles que mezcla cada columna."""
     formats, roles = {x["format"] for x in columns}, {x["role"] for x in columns}
     empty = [x["label"] for x, cell in zip(columns, cells, strict=True) if cell["status"] in ("pending", "unavailable")]
     if empty:
@@ -445,6 +482,8 @@ def _row_note(m: Metric, cells: list[db.Row], columns: list[db.Row], c: db.Row) 
         return False, "Se calcularon con criterios distintos."
     if len(roles - {None}) > 1:
         return False, "Los roles son distintos: la diferencia puede deberse a la posición."
+    if len(columns) > 1 and (mixed := [x["label"] for x, found in zip(columns, played, strict=True) if len(found) > 1]):
+        return False, f"{', '.join(mixed)}: mezcla partidos en roles distintos. Filtra por rol para comparar la misma posición."
     ratios = [cell["coverage"]["ratio"] or 0.0 for cell in cells]
     if max(ratios) - min(ratios) > c["compare_coverage_gap"] and not (m.denominator or m.rate):
         return False, "La cobertura es muy distinta."
@@ -464,18 +503,22 @@ def compare(conn: sqlite3.Connection, body: db.Row) -> db.Row:
     """CompareResult. Las filas van en el orden del registro: nunca se ordenan por diferencia."""
     if not body.get("columns"):
         raise AppError("sin_columnas", "Elige qué quieres comparar.", status=422)
-    scopes = [load(conn, {**col["query"], "metric_ids": None, "areas": None}) for col in body["columns"]]
+    return compare_scopes([(col["label"], load(conn, {**col["query"], "metric_ids": None, "areas": None})) for col in body["columns"]], body.get("metric_ids"))
+
+
+def compare_scopes(asked: list[tuple[str, Scope]], ids: list[str] | None = None) -> db.Row:
+    scopes = [s for _, s in asked]
     if len({s.parts[0].match["project_id"] for s in scopes if s.parts}) > 1:
         raise AppError("proyectos_distintos", "Las columnas son de proyectos distintos y pueden usar criterios diferentes.", status=422)
-    columns = []
-    for i, (col, s) in enumerate(zip(body["columns"], scopes, strict=True)):
-        roles = {r for p in s.parts if (r := s.query.get("role") or p.role_of(p.player_id))} if s.kind == "player" else set()
+    columns, played = [], []
+    for i, (label, s) in enumerate(asked):
+        roles = {r for p in s.parts for r in ({s.query["role"]} if s.query.get("role") else p.roles_of(p.player_id)) if r} if s.kind == "player" else set()
+        played.append(roles)
         formats = {p.match["format"] for p in s.parts}
         notes = [*s.warnings, *(["Mezcla partidos en roles distintos."] if len(roles) > 1 else [])]
-        columns.append({"key": str(i), "label": col["label"], "exposure": exposure_of(s), "role": roles.pop() if len(roles) == 1 else None,
+        columns.append({"key": str(i), "label": label, "exposure": exposure_of(s), "role": next(iter(roles)) if len(roles) == 1 else None,
                         "format": formats.pop() if len(formats) == 1 else None, "warnings": notes})
     kinds = {s.kind for s in scopes}
-    ids = body.get("metric_ids")
     metrics = _chosen({"metric_ids": ids}, "") if ids else [m for m in REGISTRY.values() if kinds <= set(m.subjects) and m.area not in ("exposure", "context")]
     rows = []
     for m in metrics:
@@ -483,7 +526,7 @@ def compare(conn: sqlite3.Connection, body: db.Row) -> db.Row:
         if not ids and all(cell["status"] in ("pending", "unavailable") for cell in cells):
             continue
         crit = scopes[0].criteria
-        comparable, note = _row_note(m, cells, columns, crit)
+        comparable, note = _row_note(m, cells, columns, played, crit)
         small = any(cell["n"] < crit["small_sample_n"] if m.needs else (cell["coverage"]["observed_min"] or 0) < crit["small_sample_min"] for cell in cells)
         rows.append({"metric_id": m.id, "name": m.name, "unit": m.unit, "cells": cells, "comparable": comparable, "note": note, "small_sample": small})
     warnings = []
@@ -501,36 +544,33 @@ def compare(conn: sqlite3.Connection, body: db.Row) -> db.Row:
 # ── Ficha de jugador ─────────────────────────────────────────────────────────────────────────
 
 
-def profile_scopes(conn: sqlite3.Connection, player_id: str, match_ids: list[str] | None = None) -> list[str]:
-    """Partidos del jugador, del más antiguo al más reciente."""
-    found = db.rows(conn, """SELECT m.id FROM matches m WHERE m.main_player_id=:p
-        OR EXISTS (SELECT 1 FROM participations x WHERE x.match_id=m.id AND x.player_id=:p)
-        OR EXISTS (SELECT 1 FROM events e WHERE e.match_id=m.id AND e.player_id=:p AND e.review_status<>'rejected')
-        ORDER BY m.date IS NULL, m.date, m.created_at""", {"p": player_id})
-    ids = [r["id"] for r in found]
-    return [i for i in ids if i in match_ids] if match_ids else ids
+def each_match(whole: Scope) -> list[tuple[MatchScope, Scope]]:
+    """El mismo sujeto partido a partido, en el orden pedido. Cada partido se lee una vez: sirve para su fila y para el total."""
+    order = {m: i for i, m in enumerate(whole.query["match_ids"])}
+    return [(p, replace(whole, query={**whole.query, "match_ids": [p.id]}, skipped=[], parts=[p] if p in whole.parts else [], without_video=[] if p in whole.parts else [p]))
+            for p in sorted(whole.parts + whole.without_video, key=lambda p: order[p.id])]
 
 
 def profile(conn: sqlite3.Connection, player_id: str, match_ids: list[str] | None = None) -> db.Row:
     """Datos de PlayerProfile que dependen de métricas; las fichas de partido y jugador las pone la API."""
-    db.get(conn, "players", player_id)
-    ids = profile_scopes(conn, player_id, match_ids)
+    from ..domain import people
+
+    player = db.get(conn, "players", player_id)
+    ids = [m["id"] for m in people.season_matches(conn, player_id) if not match_ids or m["id"] in match_ids]
     query = {"match_ids": ids, "player_id": player_id}
     if not ids:
-        blank = Scope(conn, query, {"version": 0, "coverage_complete": 1.0}, "player", [])
-        return {"matches": [], "totals": {**_result(blank), "metrics": []}, "evolution_metrics": EVOLUTION}
+        return {"matches": [], "totals": {**result(blank(conn, player["project_id"], query)), "metrics": []}, "evolution_metrics": EVOLUTION}
     return remembered(conn, "profile", query, lambda: _profile(conn, query))
 
 
 def _profile(conn: sqlite3.Connection, query: db.Row) -> db.Row:
     whole = load(conn, query)
     matches = []
-    for p in whole.parts:       # cada partido se lee una vez: sus trayectorias sirven para su columna y para el total
-        s = replace(whole, query={**query, "match_ids": [p.id]}, parts=[p], skipped=[])
+    for p, s in each_match(whole):
         part = p.participation or {}
         matches.append({"match_id": p.id, "role": p.role_of(p.player_id), "position_label": part.get("position_label") or "", "number": part.get("number"),
                         "exposure": exposure_of(s), "metrics": _values(s)})
-    return {"matches": matches, "totals": _result(whole), "evolution_metrics": EVOLUTION}
+    return {"matches": matches, "totals": result(whole), "evolution_metrics": EVOLUTION}
 
 
 # ── CSV ──────────────────────────────────────────────────────────────────────────────────────
@@ -539,6 +579,13 @@ CSV_COLUMNS = ["id", "area", "metrica", "definicion", "unidad", "valor", "estado
                "minutos_observados", "minutos_del_ambito", "cobertura", "ambito", "tasa", "tasa_por_min", "tasa_descripcion", "manual", "automatico", "importado",
                "partido", "sujeto", "partes", "filtros", "version_metrica", "version_criterios", "revision_origen"]
 CSV_FILTERS = {"zone": ("Zona", derived.ZONES), "phase": ("Fase", PHASES), "score_state": ("Marcador", SCORE_STATES), "pressure": ("Presión", PRESSURES)}
+
+
+def csv_value(v: db.Row) -> tuple:
+    """Las columnas de una cifra, de `id` a `importado`."""
+    cov, rate = v["coverage"], v["rate"] or {}
+    return (v["id"], AREAS[v["area"]], v["name"], REGISTRY[v["id"]].definition, v["unit"], v["value"], v["status"], v["reason"], v["numerator"], v["denominator"], v["unknown"], v["n"],
+            cov["observed_min"], cov["scope_min"], cov["ratio"], cov["basis"], rate.get("value"), rate.get("per_min"), rate.get("label"), v["sources"]["manual"], v["sources"]["auto"], v["sources"]["import"])
 
 
 def _cell(value: Any) -> str:
@@ -565,9 +612,5 @@ def stats_csv(conn: sqlite3.Connection, match_id: str, *, player_id: str | None 
     writer = csv.writer(out, delimiter=";", lineterminator="\r\n")
     writer.writerow(CSV_COLUMNS)
     for v in _values(s):
-        cov, rate = v["coverage"], v["rate"] or {}
-        writer.writerow([_cell(x) for x in (
-            v["id"], AREAS[v["area"]], v["name"], REGISTRY[v["id"]].definition, v["unit"], v["value"], v["status"], v["reason"], v["numerator"], v["denominator"], v["unknown"], v["n"],
-            cov["observed_min"], cov["scope_min"], cov["ratio"], cov["basis"], rate.get("value"), rate.get("per_min"), rate.get("label"), v["sources"]["manual"], v["sources"]["auto"], v["sources"]["import"],
-            match["title"], subject, periods, filters, v["version"], v["criteria_version"], match["revision"])])
+        writer.writerow([_cell(x) for x in (*csv_value(v), match["title"], subject, periods, filters, v["version"], v["criteria_version"], match["revision"])])
     return "\ufeff" + out.getvalue()

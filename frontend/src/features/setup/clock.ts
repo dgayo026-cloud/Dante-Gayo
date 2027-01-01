@@ -3,6 +3,7 @@
  * Es el mismo cálculo que backend/entrelineas/clocks.py; lo que se guarda y se exporta sale siempre de allí.
  */
 import type { Id, MatchDetail, Period, Segment, SegmentKind } from '@/api/types'
+import { isAnchored } from '@/features/player/matchClock'
 import { t } from '@/i18n'
 import { fmtTime } from '@/lib/time'
 
@@ -12,7 +13,7 @@ export const isLive = (s: Segment) => COUNTED.includes(s.review_status)
 type ClockMatch = Pick<MatchDetail, 'clock_convention' | 'periods' | 'segments' | 'assets'>
 
 export interface LiveClock {
-  /** "63:12", "45+02:10" o null si ahí no hay ninguna parte. */
+  /** "63:12", "45+02:10" o null si ahí no hay ninguna parte o, en un vídeo con cortes, no se sabe el minuto. */
   text: string | null
   period: Period | null
   /** Tramo que no cuenta en ese instante (descanso, repetición…). */
@@ -41,6 +42,7 @@ export function clockAt(match: ClockMatch, assetId: Id, time: number): LiveClock
   const blocked = (other?.kind ?? null) as LiveClock['blocked']
   const period = match.periods.find((p) => p.id === seg?.period_id) ?? null
   if (!seg || !period) return { text: null, period: null, blocked }
+  if (!isAnchored(seg, match.assets)) return { text: null, period, blocked }
   return { text: clockText(period, (seg.period_start_s ?? 0) + local - seg.t_start, match.clock_convention), period, blocked }
 }
 

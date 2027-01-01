@@ -2,25 +2,48 @@ import { useQuery } from '@tanstack/react-query'
 import { FileVideo, Trash2 } from 'lucide-react'
 import { useId, useState } from 'react'
 import { api } from '@/api/client'
-import { keys, refresh, refreshMatch, useAction } from '@/api/queries'
-import type { Id, Match, VideoAsset } from '@/api/types'
+import { keys, refresh, refreshCatalog, refreshMatch, useAction } from '@/api/queries'
+import type { Fixture, Id, Match, MatchDetail, VideoAsset } from '@/api/types'
+import { FixturePicker } from '@/features/catalog/FixturePicker'
+import { badLink } from '@/features/catalog/labels'
+import { MatchCalendar } from '@/features/catalog/MatchCalendar'
 import { t, tn } from '@/i18n'
 import { Button, Check, ErrorBox, Field, Input, Loading, Modal, Notice, Segmented, toast } from '@/ui'
 import { fmtBytes } from './format'
-import { draftOf, draftPayload, MatchFields } from './MatchFields'
+import { draftOf, draftPayload, MatchFields, type MatchDraft } from './MatchFields'
+
+/** Lo que el servidor acaba de cambiar entra en el formulario; lo que la persona estaba escribiendo se queda, salvo en los campos que ha pedido. */
+export function mergeDraft(draft: MatchDraft, before: Match, after: Match, asked: readonly string[] = []): MatchDraft {
+  const old = draftOf(before), now = draftOf(after)
+  return Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, v === old[k as keyof MatchDraft] || asked.includes(k) ? now[k as keyof MatchDraft] : v])) as unknown as MatchDraft
+}
 
 export function EditMatchDialog({ match, onClose }: { match: Match; onClose: () => void }) {
   const [draft, setDraft] = useState(() => draftOf(match))
+  /** El partido tal como lo dejó el último cambio con el calendario. */
+  const [saved, setSaved] = useState(match)
+  const [picking, setPicking] = useState(false)
   const [ready, setReady] = useState(match.review_state === 'ready')
   const formId = useId()
   const save = useAction(() => api.updateMatch(match.id, { ...draftPayload(draft), review_state: ready ? 'ready' : 'open' }), {
     onSuccess: () => { refreshMatch(match.id); refresh(['tags']); toast(t('biblioteca.guardado')); onClose() },
   })
+  const changed = (after: MatchDetail, asked?: readonly string[]) => { setDraft((d) => mergeDraft(d, saved, after, asked)); setSaved(after); refreshMatch(match.id); refreshCatalog() }
+  const link = useAction((f: Fixture) => api.matchFromFixture(f.id, { project_id: match.project_id, match_id: match.id }), { onSuccess: (m) => { changed(m); setPicking(false); toast(t('calendario.partido_vinculado')) } })
+  const invalid = !draft.title.trim() || badLink(draft.reference_url)
   const noTitle = !draft.title.trim()
+  if (picking) {
+    return (
+      <Modal key="elegir" open wide title={t('calendario.elegir_partido')} onClose={() => setPicking(false)} footer={<Button onClick={() => setPicking(false)}>{t('comun.volver')}</Button>}>
+        <FixturePicker projectId={match.project_id} unlinked onPick={(f) => link.mutate(f)} />
+      </Modal>
+    )
+  }
   return (
-    <Modal open wide title={t('biblioteca.editar_titulo')} onClose={onClose}
-      footer={<><Button onClick={onClose}>{t('comun.cancelar')}</Button><Button variant="primary" type="submit" form={formId} busy={save.isPending} disabled={noTitle}>{t('comun.guardar')}</Button></>}>
-      <form id={formId} className="col" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
+    <Modal key="datos" open wide title={t('biblioteca.editar_titulo')} onClose={onClose}
+      footer={<><Button onClick={onClose}>{t('comun.cancelar')}</Button><Button variant="primary" type="submit" form={formId} busy={save.isPending} disabled={invalid}>{t('comun.guardar')}</Button></>}>
+      {draft.kind === 'match' && <MatchCalendar matchId={match.id} onLink={() => setPicking(true)} onChange={changed} />}
+      <form id={formId} className="col" noValidate onSubmit={(e) => { e.preventDefault(); if (!invalid) save.mutate() }}>
         <Field label={t('biblioteca.campo_title')} error={noTitle ? t('biblioteca.titulo_falta') : null}>
           {(p) => <Input {...p} value={draft.title} maxLength={200} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />}
         </Field>
@@ -86,7 +109,7 @@ export function DeleteMatchDialog({ match, onClose }: { match: Match; onClose: (
   const storage = useQuery({ queryKey: ['storage'], queryFn: api.storage })
   const clips = useQuery({ queryKey: keys.clips({ match_id: match.id }), queryFn: () => api.clips({ match_id: match.id }) })
   const remove = useAction(() => api.deleteMatch(match.id), {
-    onSuccess: () => { refresh(['matches'], ['jobs'], ['storage'], ['clips'], ['collections'], ['exports'], ['reports'], ['player']); toast(t('biblioteca.borrado', { titulo: match.title })); onClose() },
+    onSuccess: () => { refresh(['matches'], ['jobs'], ['storage'], ['clips'], ['collections'], ['exports'], ['reports'], ['player'], ['catalog'], ['season']); toast(t('biblioteca.borrado', { titulo: match.title })); onClose() },
   })
   const size = storage.data?.matches.find((m) => m.match_id === match.id)
   const copied = detail.data?.assets.filter((a) => a.storage === 'copied') ?? []

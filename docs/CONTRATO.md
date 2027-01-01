@@ -48,6 +48,23 @@ clip_range(event, criteria, asset) -> tuple[float, float]
 # domain/taxonomy.py
 base() -> dict; for_project(conn, project_id) -> list[dict]; find_type(definitions, type_id) -> dict | None
 # domain/sharing.py  (borrado de archivos de un partido, uso de disco)
+# domain/catalog.py
+fixture_view(conn, project_id, rows) -> list[dict]      # Fixture de filas de catalog_fixtures, en su orden y con un número fijo de consultas
+fixtures_of_team(conn, team_id, season=None, group=None, *, competition=None, kind=None, date_from=None, date_to=None) -> list[dict]
+    # Fixture de todas las inscripciones vinculadas con el equipo, por fecha y los sin fecha al final. group: nombre o id
+entries(conn, project_id, chosen: dict, *, q=None, team_id=None, limit=100) -> dict      # {total, entries}; chosen: niveles de CatalogFilterQuery
+group(conn, group_id, project_id) -> dict               # CatalogGroup
+match_fixture(conn, match) -> dict | None               # MatchFixture; None sin vincular
+differences(conn, match, fixture, filled) -> list[dict]      # FixtureDifference; filled es el de catalog_match_links. La usa también domain/season.py
+PROVIDERS: dict[str, Provider]                          # vacío; fetch(source) -> (nombre, contenido)
+# domain/season.py
+select(conn, *, project_id, team_id=None, player_id=None, filters=None) -> Selection
+    # La única que convierte SeasonFilters en partidos: .matches (del más antiguo al más reciente), .ids y .excluded (LeftOut: match_id, title, reason, asked)
+# domain/people.py
+matches_of(player_sql) -> str; acted_in(conn, player_id) -> set[str]; players_in(conn, match_ids) -> dict[str, list[str]]      # «sus partidos», una sola definición
+team_in(match, participation, player); role_in(participation, player); roles_in(…); did_play(participation) -> bool | None      # cómo estuvo en ese partido
+# domain/catalog_import.py
+preview(conn, filename, content, defaults=None) -> dict; run(conn, filename, content, defaults=None, *, skip_invalid=False, provider=None) -> dict
 
 # metrics/criteria.py
 DEFAULTS: dict[str, CriteriaDef]; for_project(conn, project_id) -> dict    # valores vigentes + "version"
@@ -81,6 +98,11 @@ player_track_metric(conn, match_id, player_id, ground=None) -> list[dict]
 field_at(conn, asset_id, t, img_points) -> list[tuple[float, float] | None]
 # vision/review.py
 rebuild(conn, match_id) -> int                # regenera la bandeja respetando lo resuelto
+# vision/summary.py
+summary(conn, settings, match_id, player_id=None) -> dict      # ReviewSummary
+ball_seen(conn, run_id, max_gap) -> list[Interval]             # ratos en que un análisis ve el balón
+# domain/foreign.py   eventos de otros programas; reglas en docs/ESQUEMA_EVENTOS.md
+inspect(conn, match_id, fmt, content, columns=None) -> dict    # ImportInspection
 
 # reports/build.py
 build(conn, kind, match_ids, player_id=None, team_id=None) -> dict          # content de Report
@@ -94,7 +116,7 @@ to_html(conn, report) -> str                  # imprimible y autocontenido
 ## Trabajos
 
 `jobs/core.py`. Un proceso por carril y, dentro de cada uno, por orden: `export` (clips y montajes), `media` (importar, copias de
-seguridad y `models`, que baja los modelos de detección), `cuts` (buscar planos, que empieza solo al importar) y `analysis` (seguimiento, propuestas, movimiento de la calibración). Así
+seguridad y `models`, que baja los modelos de detección), `cuts` (buscar planos, que empieza solo al importar) y `analysis` (seguimiento, propuestas, camisetas (`shirts`), movimiento de la calibración). Así
 exportar un clip no espera a nada que dure lo que un partido. `Health.workers` trae uno por carril. Etapas persistidas, latido, recuperación y cancelación. Al arrancar se quitan
 los restos de procesos que murieron a medias (`core.sweep`).
 
@@ -119,6 +141,16 @@ y hacia dónde ataca en cada parte, salvo que vengan en la misma petición. Para
 (`{ids, review_status: "confirmed" | "rejected"}`) son todo o nada y un solo paso de deshacer. Los límites se comprueban contra cómo quedan
 los demás de la lista, no contra cómo estaban: dos tramos vecinos pueden mover su frontera común en la misma petición. Una lista
 vacía devuelve `[]` y no gasta un paso.
+
+**Importar eventos de fuera.** `POST /matches/{id}/events/import/inspect` admite además `columns` (`{columna: campo | null}`): con él, `values` se recalcula
+para las columnas que ha elegido la persona. Los campos posibles son `t`, `t_end`, `minute`, `second`, `period`, `type`, `outcome`, `player`, `player_number`,
+`team`, `secondary_player`, `tags`, `notes` y `external_id`. `import` con `mapping` crea propuestas; con un archivo nuestro (`ours`) lo ignora. En `errors` y
+`warnings`, la fila 0 es el archivo entero. `possible_duplicates` viene siempre, aunque sea vacía.
+
+**Resumen de revisión.** `GET /matches/{id}/review/summary` cuenta solo dentro de lo analizado y, con las partes marcadas, del juego observado. Un dato que no
+se guardó es `null` con `reason`; `reason` con cifra es una salvedad. `gaps` trae los 80 intervalos más largos de cada asunto, en orden de vídeo, y `gaps_left_out`
+dice cuántos faltan; `n` y `seconds` los cuentan todos. En `no_ball` y `player_lost`, los ratos de menos de 2 y 1 s suman en `seconds` pero no en `n`. En `cut`, `n`
+son cortes y `seconds`, repeticiones, primeros planos y ratos sin campo.
 
 **Colecciones.** `PUT /collections/{id}/items` manda el orden completo, así que podría borrar lo que otra ventana acaba de añadir. Con
 `expected_updated_at` responde 409 `coleccion_cambiada` si la colección es más nueva. Cambiar sus elementos mueve su `updated_at`.
@@ -147,6 +179,43 @@ datos ni un archivo. Una que ya estaba se conserva aunque ahora no se vea (`exis
 y huella), se reconecta: mismo `VideoAsset`, mismas etiquetas. Si además faltan la copia de reproducción o las miniaturas, vuelve
 a `pending` y se preparan. Es lo que pasa tras restaurar una copia sin vídeos. Solo mira en ese partido.
 
+**Calendario.** Formato, claves y reglas en `docs/CALENDARIO.md`. En `CatalogPreview`, `stats` cuenta todo el archivo, pero `rows`, `errors` y
+`warnings` traen como mucho 1.000. `GET /catalog/entries` y `/fixtures` rechazan con 422 un filtro que no conocen. `POST /catalog/fixtures/{id}/match`
+se puede repetir: devuelve el mismo partido. `POST /matches/{id}/fixture/apply` solo aplica campos que salgan en `differences`; un hueco del calendario no borra nada.
+
+**Temporada.** «Sus partidos» son aquellos en los que está en la lista, tiene una acción confirmada o es el jugador principal; una propuesta sin
+confirmar no cuenta y un entrenamiento no es un partido de temporada. Equipo, dorsal, rol, sede y rival son los de aquel día: al cambiar la
+ficha, lo que los partidos anteriores tenían en blanco se queda con el valor que venían usando. Los filtros se llaman como en `SeasonFilters` y uno
+desconocido da 422, también en `/matches` (allí el tipo de competición es `competition_kind`, porque `kind` es partido o entrenamiento). Lo que el
+partido no dice (temporada, competición, grupo, jornada, fecha) se toma del encuentro vinculado.
+
+- `Coverage.reviewed_min`: minutos con Participación, Pase, Ataque y Defensa revisados **a la vez**; `explanation` dice qué hay por separado.
+- `counts.reviewed` lo marca la persona; `counts.partial` son los demás con algún minuto revisado. `called` y `starts` son `null` si no se apuntan.
+- `SeasonCompare.used[].minutes`: minutos observados de los que sale la comparación; `null`, no hay ninguno.
+- El total de un equipo sale de sus acciones, no de sumar jugadores. Lo que no es de nadie está en `attribution`.
+
+**Unir fichas.** Mueve todo lo de una ficha a otra en una transacción, también lo guardado para deshacer, y sube la revisión de los partidos
+afectados. `POST /player-merges/{id}/undo` la recupera con lo suyo; lo añadido después en los partidos que trajo se va con ella. Añadir a alguien por
+nombre crea siempre una ficha nueva: para usar una que existe hay que mandar `player_id`.
+
+**Antes de importar.** `POST /media/inspect` (`{path}`) y `GET /assets/{id}/inspection` leen la cabecera y los primeros paquetes, sin copiar ni preparar
+nada. Lo que no se puede saber es `null`. `warnings` no impide importar.
+
+**Montajes.** Con `VideoAsset.material` en `speedrun` o `clips`, el tiempo del vídeo no es el del partido: un tramo de juego solo da minuto si la
+persona ha escrito con cuál empieza (`period_start_s`). Sin él, el reloj de sus jugadas es `null` y su `label`, el tiempo de vídeo. `segments.auto_start_s` es el
+inicio que puso la aplicación: es lo que se quita al pasar a montaje y lo que vuelve al dejar de serlo. `Timeline.clocked` son los tramos con minuto.
+
+**Camisetas del partido.** `Match.kits` es de ese partido: no sale del club ni lo cambia. Qué grupo de color es cada equipo se decide, por este orden, con las
+camisetas dichas para el partido, con los jugadores confirmados y con el color del club, que no cuenta si ese día lo llevaba el otro. Si nada lo aclara,
+queda sin equipo. `POST …/shirts/sample` mira 16 fotogramas y se puede pedir antes de analizar. `PUT`, `POST …/swap` y cambiar `kits` con `PATCH /matches/{id}` son un paso de
+deshacer y recolocan lo analizado: pistas y propuestas cambian de equipo (`proposals_changed` dice cuántas propuestas), lo confirmado y los equipos puestos a mano no. Si cambia
+quién va con quién, y no solo el lado, las propuestas se vuelven a buscar en segundo plano. Si las dos se parecen (`similar`), hacen falta al menos dos
+`examples` de cada una. Un portero solo tiene equipo si se dice su color; el árbitro y los demás grupos, nunca.
+
+**Alineación.** `PUT /matches/{id}/lineup` manda la lista entera de un equipo y es todo o nada. Un campo que no viene se queda como está, y los ratos en el
+campo no se tocan. `GET …/lineup/suggestion` no guarda nada. `POST …/substitutions` cierra el rato de quien sale y abre el de quien entra, también en las
+partes siguientes; a un titular sin ratos se le suponen las partes enteras. `stints[].number` es el dorsal de ese rato, si no es el del partido.
+
 **Recalibrar.** Volver a marcar un fotograma sustituye a su calibración solo en el tramo nuevo. Lo que queda fuera sigue con la anterior,
 partida en dos si hace falta, así que `t_ref` puede caer fuera de `[t_start, t_end)`.
 
@@ -165,6 +234,26 @@ partida en dos si hace falta, así que `t_ref` puede caer fuera de `[t_start, t_
 | 422 `equipo_no_valido` | Se pregunta al asistente por un equipo que no juega esos partidos | Elegir uno de los dos |
 | 409 `original_no_encontrado` | El vídeo enlazado no está en su ruta | Volver a importarlo: si es el mismo archivo se conecta con el vídeo que ya había, sin duplicarlo |
 | 409 `original_cambiado` | En la ruta del vídeo enlazado hay ahora otro archivo | No se corta ni se analiza: saldrían imágenes de otra cosa |
+| 422 `filas_no_validas` | El calendario trae filas con errores | No se ha guardado nada. `detail.errors` las cita; repetir con `skip_invalid` guarda las demás |
+| 422 `faltan_datos` | El archivo no dice algo obligatorio | `detail.needs` son claves de `CatalogDefaults` |
+| 409 `fuente_mezclada` | Datos de prueba y reales con el mismo proveedor | Cambiar el proveedor de uno de los dos |
+| 409 `fuente_de_archivo` | Se pide actualizar una fuente que es un archivo | Importar el archivo nuevo |
+| 502 al actualizar una fuente | No responde, o lo que manda no vale | El calendario sigue como estaba; `CatalogSource.last_error` lo recuerda |
+| 409 `fuente_en_uso` | La fuente que se quita tiene vínculos | `detail` trae `teams` y `matches`; con `force` se pierden los vínculos, no los partidos |
+| 409 `equipo_ya_vinculado` | La inscripción ya es de otro equipo con jugadores o más partidos (`detail.team_id`) | Desvincularlo antes |
+| 409 `equipo_en_el_grupo` | Ese equipo ya es otra inscripción del mismo grupo | Elegir otro |
+| 409 `encuentro_ya_vinculado`, `partido_ya_vinculado` | Uno de los dos ya tiene pareja (`detail.match_id`) | Desvincular antes |
+| 409 `fichas_en_el_mismo_partido` | Las dos fichas coinciden en algún partido: pueden ser dos personas | No se une nada. `GET /players/{id}/merge` dice en cuáles (`in_both`) |
+| 409 `ya_separadas` | La unión que se quiere deshacer ya se deshizo | Volver a cargar la ficha |
+| 422 `montaje_sin_sincronizar` | Se pide sincronizar un montaje con otro vídeo | Escribir en sus tramos el minuto en que empiezan |
+| 409 `video_no_listo` | Se piden las camisetas sin ningún vídeo preparado | Esperar a que termine |
+| 409 `camisetas_cambiadas` | Los colores se han vuelto a mirar y el grupo elegido ya no existe | Volver a cargar y elegir |
+| 409 `sin_camisetas` | Se intercambian sin saber cuál lleva cada uno | Elegirlas primero |
+| 422 `misma_camiseta`, `nadie_ahi` | El mismo grupo para los dos, o no se ve a nadie donde se ha señalado | Señalar jugadores de cada equipo; otro momento |
+| 409 `jugador_con_datos` | Se quita de la lista a quien tiene jugadas, recorrido o minutos | No se ha guardado nada. `detail.players` dice quién y qué tiene |
+| 409 `en_el_otro_equipo` | Ese jugador ya está con el otro equipo del partido | Quitarlo de allí primero |
+| 422 `dorsal_repetido`, `jugador_repetido`, `no_jugo_con_minutos` | La lista se contradice | El mensaje dice con quién |
+| 422 `ya_esta_en_el_campo`, `no_esta_en_el_campo`, `ya_entra_despues`, `minuto_fuera`, `no_esta_en_la_lista`, `equipos_distintos` | Un cambio imposible | No se ha apuntado |
 | 507 `sin_espacio`, 503 `ocupado` | Disco lleno o base ocupada | Lo último no se ha guardado; se dice así |
 
 Los dos avisos del vídeo enlazado salen también en `VideoAsset.notices`, sin esperar a que falle una exportación.

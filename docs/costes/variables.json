@@ -1,0 +1,48 @@
+{
+  "_como_se_usa": "Cambia los «valor» y ejecuta: python3 docs/costes/calcular.py. Origen: medido (en este proyecto), publicado (tarifa del proveedor, leída en un buscador el 31-12-2026), tercero (lo dice otra web), supuesto (hay que confirmarlo en el piloto). Importes en euros, sin IVA.",
+  "partido": {
+    "grabacion_min": {"valor": 110, "origen": "supuesto", "nota": "Dos partes de 45, descanso y colas"},
+    "juego_min": {"valor": 94, "origen": "supuesto", "nota": "Lo que se analiza de un partido entero, sin el descanso"},
+    "tramo_min": {"valor": 25, "origen": "supuesto", "nota": "Lo que se analiza cuando solo interesan unos minutos"},
+    "original_gb": {"valor": 6, "origen": "supuesto", "nota": "Falta un MP4 de Veo real. Otras webs dicen de 5 a 22 GB"},
+    "derivados_mb_por_min": {"valor": 14.0, "origen": "medido", "nota": "Copia de reproducción, índice y miniaturas. Vídeo sintético de 1280 × 720"},
+    "informe_mb": {"valor": 1, "origen": "supuesto", "nota": "Informe y datos, sin clips"},
+    "clips_mb": {"valor": 60, "origen": "supuesto", "nota": "Diez clips de 10 s"},
+    "veces_que_se_abre": {"valor": 5, "origen": "supuesto", "nota": "Aperturas de un informe ya generado, por partido"},
+    "video_visto_gb": {"valor": 1.5, "origen": "supuesto", "nota": "Copia de reproducción vista al revisar, por partido"}
+  },
+  "calculo": {
+    "importar_s_por_min": {"valor": 15.5, "origen": "medido", "nota": "Linux, 4 núcleos, vídeo sintético de 1280 × 720 (docs/BENCHMARK.md)"},
+    "rapido_min_por_min": {"valor": 3.5, "origen": "medido", "nota": "Linux, 4 núcleos, partidos reales a 1080p: de 2,7 a 4,2"},
+    "detallado_min_por_min": {"valor": 8.3, "origen": "medido", "nota": "Linux, 4 núcleos, partidos reales a 1080p: de 8,0 a 8,6"},
+    "reetiquetar_min": {"valor": 3, "origen": "supuesto", "nota": "Cambiar camisetas: no vuelve a mirar el vídeo. Falta medirlo con un partido entero"},
+    "factor_nube": {"valor": 1.5, "origen": "supuesto", "nota": "Un vCPU alquilado no rinde como un núcleo propio"},
+    "holgura": {"valor": 1.15, "origen": "supuesto", "nota": "Arrancar la máquina, subir el vídeo y repetir lo que falla"}
+  },
+  "tarifas": {
+    "cpu_eur_hora": {"valor": 0.117249, "origen": "publicado", "nota": "Scaleway PRO2-XS, 4 vCPU y 16 GB, desde el 1-1-2027"},
+    "almacen_eur_gb_mes": {"valor": 0.0168, "origen": "publicado", "nota": "Scaleway, objetos en varias zonas, desde el 1-1-2027"},
+    "salida_eur_gb": {"valor": 0.01, "origen": "publicado", "nota": "Scaleway, tras 75 GB gratis al mes que aquí no se descuentan"},
+    "servicios_opcionales_eur": {"valor": 0, "origen": "supuesto", "nota": "No se usa ninguno: ni modelos de lenguaje ni mapas"},
+    "cobro_porcentaje": {"valor": 1.5, "origen": "publicado", "nota": "Stripe, tarjeta europea estándar"},
+    "cobro_fijo_eur": {"valor": 0.25, "origen": "publicado", "nota": "Stripe, por cobro. Pesa mucho en importes pequeños"}
+  },
+  "retencion": {
+    "original_meses": {"valor": 1, "origen": "supuesto", "nota": "Después se borra el original y queda la copia de reproducción"},
+    "derivados_meses": {"valor": 10, "origen": "supuesto", "nota": "Una temporada"}
+  },
+  "fijos": {
+    "servidor_eur_mes": {"valor": 45, "origen": "supuesto", "nota": "Web, base de datos y copias siempre encendidas"},
+    "legal_y_seguridad_eur_mes": {"valor": 60, "origen": "supuesto", "nota": "Contrato de encargado con cada club, revisión de protección de datos y avisos, repartido en el año"},
+    "soporte_horas_equipo_mes": {"valor": 0.25, "origen": "supuesto", "nota": "Dudas y partidos atascados. Es lo que más mueve el resultado"},
+    "soporte_eur_hora": {"valor": 18, "origen": "supuesto", "nota": ""}
+  },
+  "ofertas": {
+    "local": {"nombre": "Licencia local", "precio_eur": 6, "cada": "equipo y mes (72 € al año, un cobro)", "cobros_al_mes": 0.0833, "partidos_mes": 4, "en_nube": false, "fijo_eur_mes": 25,
+              "nota": "El análisis corre en el ordenador del equipo. Solo paga web de descarga, avisos y soporte. En el piloto es gratis"},
+    "por_partido": {"nombre": "Pago por partido en nube", "precio_eur": 7, "cada": "partido entero", "cobros_al_mes": 4, "partidos_mes": 4, "en_nube": true, "fijo_eur_mes": null,
+                    "nota": "Un cobro por partido: la parte fija de la comisión se paga cada vez"},
+    "mensual": {"nombre": "Plan mensual por equipo", "precio_eur": 24, "cada": "equipo y mes, con cuatro partidos", "cobros_al_mes": 1, "partidos_mes": 4, "en_nube": true, "fijo_eur_mes": null,
+                "nota": "Cupo de cuatro partidos o 440 minutos. Lo que pase del cupo, al precio por partido"}
+  }
+}

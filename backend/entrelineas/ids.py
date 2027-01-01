@@ -15,6 +15,8 @@ PREFIX = {
     "identity_links": "idl", "calibrations": "cal", "review_items": "rev", "annotations": "ann",
     "clips": "clp", "collections": "col", "collection_items": "cit", "objectives": "obj",
     "rival_patterns": "pat", "reports": "rep", "exports": "exp", "jobs": "job", "change_groups": "chg",
+    "catalog_sources": "src", "catalog_snapshots": "snp", "catalog_clubs": "clb", "catalog_groups": "grp", "catalog_entries": "ent",
+    "catalog_fixtures": "fix", "catalog_team_links": "tel", "catalog_match_links": "mal", "player_merges": "mrg",
 }
 
 

@@ -27,6 +27,7 @@ CASES = {
     "25 fps": (cfr(4, 25), {}),
     "30 fps": (cfr(4, 30), {}),
     "50 fps": (cfr(4, 50), {}),
+    "59,94 fps": (cfr(4, 60000 / 1001), {}),
     "variable, girado 90, empieza en 0,7 s": (vfr(4, 3), {"size": (180, 320), "rotation": 90, "start_offset": 0.7}),
     "girado 180": (cfr(4, 25), {"rotation": 180}),
     "girado 270": (cfr(4, 25), {"size": (180, 320), "rotation": 270}),
@@ -61,6 +62,29 @@ def test_corte_exacto(tmp_path, name):
             assert heard[:len(inside)] == pytest.approx([t - idx[wanted[0]] for t in inside], abs=0.01)
         else:
             assert beeps(out) is None
+
+
+@pytest.mark.parametrize("audio", [True, False])
+def test_el_ultimo_fotograma_no_se_pierde(tmp_path, audio):
+    """De 1,0 a 2,5 s a 25 fps son los fotogramas 25 a 62: con FFmpeg 7.1 el 62 estaba en el archivo, pero ningún reproductor lo enseñaba."""
+    src = write_coded_video(tmp_path / "v.mp4", cfr(5, 25), beeps=[1, 3], audio=audio)
+    info, idx = opened(src)
+    r = cut(src, tmp_path / "c.mp4", 1.0, 2.5, info, times=idx)
+    assert (r["n_frames"], r["verified"], r["last_t"]) == (38, True, pytest.approx(2.48))
+    assert codes(tmp_path / "c.mp4") == list(range(25, 63))
+
+
+def test_la_duracion_del_ultimo_fotograma_la_pone_la_aplicacion(tmp_path):
+    """La causa del fotograma perdido: esa duración quedaba a lo que adivinara cada versión de FFmpeg, y la 7.1 la deja en cero.
+
+    Con un par de fotogramas más juntos que el resto, FFmpeg supone 50 por segundo (20 ms); el índice dice que un fotograma dura 40."""
+    src = write_coded_video(tmp_path / "v.mp4", sorted([*cfr(3, 25), 0.42, 0.46]), audio=False)
+    info, idx = opened(src)
+    cut(src, tmp_path / "c.mp4", 1.0, 2.5, info, times=idx)
+    proxy.build(src, tmp_path / "p.mp4", info, idx)
+    for name, last in (("c.mp4", 1.48), ("p.mp4", 2.96)):
+        out = json.loads(proxy.ffmpeg.probe(tmp_path / name, "-show_entries", "packet=pts_time,duration_time", "-of", "json")[0])["packets"][-1]
+        assert (float(out["pts_time"]), float(out["duration_time"])) == (pytest.approx(last, abs=1e-6), pytest.approx(0.04, abs=1e-6)), name
 
 
 def test_sonido_e_imagen_siguen_juntos_tras_cortar(tmp_path):

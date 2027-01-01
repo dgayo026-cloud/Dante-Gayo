@@ -1,6 +1,6 @@
 /** Panel lateral que reproduce los eventos o clips que sostienen una cifra. No bloquea la pantalla: se puede pulsar otra cifra con él abierto. */
 import { useQuery } from '@tanstack/react-query'
-import { Clapperboard, SquarePen, X } from 'lucide-react'
+import { ArrowLeft, Clapperboard, SquarePen, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router'
 import { refresh, refreshMatch, useAction, useProject } from '@/api/queries'
@@ -38,12 +38,14 @@ function useEvidence(request: EvidenceRequest | null) {
   return given ? { items: given, lost: 0, isError: false, error: null, refetch: q.refetch, isPending: false } : { items: q.data?.items, lost: q.data?.lost ?? 0, isError: q.isError, error: q.error, refetch: q.refetch, isPending: !q.data && !q.isError && (q.fetchStatus !== 'idle' || (!tax && !labels.isError)) }
 }
 
-export function EvidenceDrawer({ request, onClose }: { request: EvidenceRequest | null; onClose: () => void }) {
+/** `onBack`: de dónde se viene, cuando estas jugadas son una parte de otra lista. */
+type Props = { onClose: () => void; onBack?: { label: string; run: () => void } }
+export function EvidenceDrawer({ request, ...rest }: Props & { request: EvidenceRequest | null }) {
   if (!request) return null
-  return <Drawer request={request} onClose={onClose} />
+  return <Drawer request={request} {...rest} />
 }
 
-function Drawer({ request, onClose }: { request: EvidenceRequest; onClose: () => void }) {
+function Drawer({ request, onClose, onBack }: Props & { request: EvidenceRequest }) {
   const panel = useRef<HTMLElement>(null)
   const { items, lost, isError, error, refetch, isPending } = useEvidence(request)
   const [index, setIndex] = useState(0)
@@ -69,6 +71,7 @@ function Drawer({ request, onClose }: { request: EvidenceRequest; onClose: () =>
   return (
     <aside ref={panel} className="ev" role="dialog" aria-label={request.title} tabIndex={-1}>
       <header className="ev-head">
+        {onBack && <Button variant="ghost" aria-label={onBack.label} icon={<ArrowLeft size={18} />} onClick={onBack.run} />}
         <div className="grow"><h3>{request.title}</h3><p className="small muted">{items ? tn('analisis.ev_n', items.length) : t('comun.cargando')}{request.note && ` · ${request.note}`}</p></div>
         <Button variant="ghost" aria-label={t('comun.cerrar')} icon={<X size={18} />} onClick={onClose} />
       </header>

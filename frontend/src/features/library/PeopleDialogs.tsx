@@ -9,7 +9,7 @@ import { ColorField } from './ColorField'
 import { ROLES } from './roles'
 
 /** Un nombre cambia en fichas, partidos, clips e informes. */
-const refreshPeople = () => refresh(['players'], ['player'], ['teams'], ['matches'], ['match'], ['m'])
+const refreshPeople = () => refresh(['players'], ['player'], ['teams'], ['matches'], ['match'], ['m'], ['season'], ['compare'])
 
 export function PlayerDialog({ projectId, player, teams, onClose }: { projectId: Id; player: Player | null; teams: Team[]; onClose: () => void }) {
   const [d, setD] = useState({
@@ -37,6 +37,7 @@ export function PlayerDialog({ projectId, player, teams, onClose }: { projectId:
           <Field label={t('biblioteca.jugador_posicion')}>{(p) => <Input {...p} value={d.position_label} placeholder={t('biblioteca.jugador_posicion_ejemplo')} onChange={(e) => setD({ ...d, position_label: e.target.value })} />}</Field>
           <Field label={t('biblioteca.jugador_pie')}>{(p) => <Select {...p} value={d.dominant_foot} onChange={(e) => setD({ ...d, dominant_foot: e.target.value })}><option value="">{t('biblioteca.sin_indicar')}</option>{(['right', 'left', 'both'] as const).map((f) => <option key={f} value={f}>{t(`biblioteca.pie_${f}`)}</option>)}</Select>}</Field>
         </div>
+        {player && <p className="small muted">{t('temporada.ficha_futuro')}</p>}
         <Field label={t('biblioteca.campo_notes')}>{(p) => <Textarea {...p} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })} />}</Field>
       </form>
     </Modal>

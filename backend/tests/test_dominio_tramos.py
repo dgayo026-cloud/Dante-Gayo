@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from entrelineas import db
+from entrelineas.clocks import Timeline
 from entrelineas.domain import events
 
 
@@ -131,6 +133,86 @@ def test_reloj_coherente_entre_tramos_de_la_misma_parte(client, bare, conn):
     assert gap["period_start_s"] == 1200, "la cámara se paró diez minutos: es posible"
     e = events.create(conn, bare.id, {"type": "touch", "t": 710.0})
     assert e["clock"]["label"] == "20:10"
+
+
+# ── Montajes: vídeos con cortes que nadie ha apuntado ────────────────────────────────────────
+
+
+def material(client, asset_id: str, what: str) -> dict:
+    r = client.patch(f"/api/assets/{asset_id}", json={"material": what})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def label(client, m, t: float) -> str:
+    return client.get(f"/api/matches/{m.id}/locate", params={"asset_id": m.asset["id"], "t": t}).json()["label"]
+
+
+def test_un_montaje_solo_da_minuto_en_los_tramos_anclados(client, conn, make, m):
+    """Partido entero que resulta ser un Speedrun. La 1ª parte está marcada desde el saque y la 2ª, a propósito, desde su minuto 10."""
+    second = client.get(f"/api/matches/{m.id}").json()["segments"][1]
+    client.patch(f"/api/segments/{second['id']}", json={"period_start_s": 600})
+    e = events.create(conn, m.id, {"type": "touch", "t": 260.0})
+    assert (label(client, m, 260), label(client, m, 3612)) == ("03:20", "55:12")
+    before = db.rows(conn, "SELECT id, t_start, t_end, period_id FROM segments ORDER BY t_start"), db.get(conn, "events", e["id"])
+
+    a = material(client, m.asset["id"], "speedrun")
+    assert [n["code"] for n in a["notices"]] == ["montaje"] and "no es el del partido" in a["notices"][0]["message"]
+    assert label(client, m, 260) == "vídeo 04:20", "nadie ha dicho en qué minuto empieza ese tramo"
+    assert label(client, m, 3612) == "55:12", "ese sí"
+    assert (db.rows(conn, "SELECT id, t_start, t_end, period_id FROM segments ORDER BY t_start"), db.get(conn, "events", e["id"])) == before, "no se borra ni se mueve nada"
+    seen = events.load(conn, ids=[e["id"]])[0]
+    assert seen["counts"] and seen["clock"]["period_id"] == m.h1["id"] and seen["clock"]["period_s"] is None, "la jugada sigue siendo de la 1ª parte"
+    line = Timeline.load(conn, m.id)
+    assert {p: [(round(x), round(y)) for x, y in spans] for p, spans in line.recorded().items()} == {m.h2["id"]: [(600, 3300)]}
+    assert line.period_clock(m.asset["id"], np.array([260.0, 3612.0]))[0].tolist() == ["", m.h2["id"]]
+
+    first = client.get(f"/api/matches/{m.id}").json()["segments"][0]
+    assert first["period_start_s"] is None
+    client.patch(f"/api/segments/{first['id']}", json={"period_start_s": 0})
+    assert label(client, m, 260) == "03:20", "anclado a propósito, aunque sea al minuto cero"
+
+    assert material(client, m.asset["id"], "full")["notices"] == []
+    assert (label(client, m, 260), label(client, m, 3612)) == ("03:20", "55:12")
+
+
+def test_montaje_que_vuelve_a_ser_partido_recupera_sus_minutos(client, conn, m):
+    revision = db.get(conn, "matches", m.id)["revision"]
+    material(client, m.asset["id"], "clips")
+    assert label(client, m, 260) == "vídeo 04:20" and db.get(conn, "matches", m.id)["revision"] > revision, "los informes hechos antes dejan de estar al día"
+    material(client, m.asset["id"], "speedrun")
+    material(client, m.asset["id"], "")
+    assert (label(client, m, 260), label(client, m, 3612)) == ("03:20", "45:12")
+
+
+def test_en_un_montaje_no_se_supone_el_reloj_ni_al_deshacer(client, conn, bare):
+    h1 = client.post(f"/api/matches/{bare.id}/periods", json={"kind": "H1", "name": "1ª parte"}).json()
+    url, base = f"/api/matches/{bare.id}/segments", {"asset_id": bare.asset["id"], "kind": "play", "period_id": h1["id"]}
+    a = client.post(url, json={**base, "t_start": 0, "t_end": 100}).json()
+    client.patch(f"/api/segments/{a['id']}", json={"t_end": 90})
+    material(client, bare.asset["id"], "clips")
+    b = client.post(url, json={**base, "t_start": 100, "t_end": 200}).json()
+    assert b["period_start_s"] is None and label(client, bare, 192) == "vídeo 03:12"
+    # Dos jugadas sueltas pueden ir en cualquier orden.
+    assert client.patch(f"/api/segments/{b['id']}", json={"period_start_s": 1200}).json()["period_start_s"] == 1200
+    assert client.post(url, json={**base, "t_start": 300, "t_end": 400, "period_start_s": 60}).status_code == 201
+    assert label(client, bare, 192) == "21:32"
+    for _ in range(4):
+        client.post(f"/api/matches/{bare.id}/undo")
+    assert client.get(f"/api/matches/{bare.id}").json()["segments"][0]["t_end"] == 100
+    assert label(client, bare, 50) == "vídeo 00:50", "deshacer un paso de cuando era un partido entero no le devuelve el minuto"
+
+
+def test_un_montaje_no_se_sincroniza_con_otra_camara(client, conn, make, m):
+    """Con un solo corte ya no hay desfase que valga: ni se admite ni se usa el que hubiera."""
+    other = make.asset(m.id, 3000.0)
+    sync = {"sync_ref_asset_id": m.asset["id"], "sync_points": [{"t_this": 10, "t_ref": 70}]}
+    assert client.patch(f"/api/assets/{other['id']}", json=sync).status_code == 200
+    where = {"asset_id": other["id"], "t": 20}
+    assert client.get(f"/api/matches/{m.id}/locate", params=where).json()["label"] == "00:20"
+    material(client, other["id"], "speedrun")
+    assert client.get(f"/api/matches/{m.id}/locate", params=where).json()["label"] == "vídeo 00:20"
+    assert code(client.patch(f"/api/assets/{other['id']}", json=sync)) == (422, "montaje_sin_sincronizar")
 
 
 def test_tramos_propuestos_no_cuentan_hasta_confirmarlos(client, conn, bare):

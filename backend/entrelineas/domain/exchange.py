@@ -14,6 +14,7 @@ import logging
 import math
 import re
 import sqlite3
+from bisect import bisect
 from collections.abc import Iterator
 from contextlib import contextmanager
 from operator import itemgetter
@@ -23,6 +24,8 @@ from .. import __version__, db, journal
 from ..clocks import Timeline
 from ..errors import AppError
 from ..ids import now_iso
+from ..intervals import EPS
+from ..metrics.criteria import for_project
 from . import events, taxonomy
 from .text import fold, slug, storable
 
@@ -197,8 +200,8 @@ def _read_json(content: str) -> tuple[list[tuple[int, dict]], dict]:
     return out, vocabulary
 
 
-def _read_csv(content: str) -> tuple[list[tuple[int, dict]], list[dict]]:
-    """Registros con su número de fila, contando la cabecera como fila 1, y avisos sobre las columnas."""
+def read_table(content: str) -> list[list[str]]:
+    """Celdas de un CSV desde su cabecera, con el separador que use."""
     text = content.removeprefix("\ufeff")
     head = text.lstrip().splitlines()[0] if text.strip() else ""
     delimiter = max((";", ",", "\t"), key=head.count)
@@ -210,6 +213,12 @@ def _read_csv(content: str) -> tuple[list[tuple[int, dict]], list[dict]]:
         table.pop(0)
     if not table:
         raise _unreadable("El archivo está vacío.")
+    return table
+
+
+def _read_csv(content: str) -> tuple[list[tuple[int, dict]], list[dict]]:
+    """Registros con su número de fila, contando la cabecera como fila 1, y avisos sobre las columnas."""
+    table = read_table(content)
     known_attrs = set(taxonomy.base()["attributes"])
     header, warnings = [], []
     for title in table[0]:
@@ -253,6 +262,13 @@ def _read_csv(content: str) -> tuple[list[tuple[int, dict]], list[dict]]:
 
 
 # ── Interpretar valores ──────────────────────────────────────────────────────────────────────
+
+
+EXTRA_CELLS = "La fila tiene más celdas que columnas la cabecera. Revisa si falta alguna comilla."
+
+
+def digest_of(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]
 
 
 class _Bad(Exception):
@@ -364,6 +380,53 @@ def _attribute(attr: dict[str, Any], value: Any, field: str) -> Any:
     return str(value)
 
 
+# ── La misma jugada dos veces ────────────────────────────────────────────────────────────────
+
+NEAR_S = 2.0            # quien etiqueta a mano en otro programa no clava el instante: se mira algo más lejos que entre propuestas propias
+SAME_ACTION = {"control": "reception", "interception": "recovery"}      # otro programa puede llamar así a la misma jugada
+
+
+def action(event_type: str) -> str:
+    return SAME_ACTION.get(event_type, event_type)
+
+
+def provenance(event: db.Row) -> dict[str, Any] | None:
+    """De qué programa y archivo vino (`foreign.py`), o None si no es de fuera."""
+    origin = event["evidence"].get("import")
+    return origin if isinstance(origin, dict) else None
+
+
+def told_apart(a: db.Row, b: db.Row) -> bool:
+    """¿Las dos vienen del mismo programa, que ya las da por jugadas distintas? Mismo archivo, o con identificador propio cada una."""
+    x, y = provenance(a), provenance(b)
+    return bool(x and y) and slug(x.get("provider")) == slug(y.get("provider")) and (x.get("file") == y.get("file") or bool(x.get("id") and y.get("id")))
+
+
+def compatible(a: db.Row, b: db.Row) -> bool:
+    return not any(a[k] and b[k] and a[k] != b[k] for k in ("player_id", "team_id"))
+
+
+class _Nearby:
+    """Lo que ya hay en el partido, para encontrar la jugada que una fila puede estar repitiendo."""
+
+    def __init__(self, timeline: Timeline, existing: list[db.Row], tolerance: float):
+        self.timeline, self.tolerance = timeline, max(tolerance, NEAR_S)
+        self.found: dict[tuple[str, str], list[tuple[float, db.Row]]] = {}
+        for e in existing:
+            if e["asset_id"] and not e["is_replay"] and e["review_status"] != "rejected":
+                asset, t = timeline.to_reference(e["asset_id"], e["t"])
+                self.found.setdefault((action(e["type"]), asset), []).append((t, e))
+        for group in self.found.values():
+            group.sort(key=itemgetter(0))
+
+    def find(self, new: db.Row) -> db.Row | None:
+        asset, t = self.timeline.to_reference(new["asset_id"], new["t"])
+        group = self.found.get((action(new["type"]), asset), [])
+        i, j = (bisect(group, x, key=itemgetter(0)) for x in (t - self.tolerance - EPS, t + self.tolerance + EPS))
+        near = [(abs(u - t), k) for k, (u, e) in enumerate(group[i:j]) if compatible(new, e) and not told_apart(new, e)]
+        return group[i + min(near)[1]][1] if near else None
+
+
 # ── Importar ─────────────────────────────────────────────────────────────────────────────────
 
 
@@ -383,15 +446,22 @@ def import_events(conn: sqlite3.Connection, match_id: str, *, fmt: str, content:
     else:
         records, warnings = _read_csv(content)
         run = _Import(conn, match_id, asset_id, create_players, author, {}, warnings)
+    return write(run, records, dry_run)
+
+
+def write(run: _Import, records: list[tuple[int, dict]], dry_run: bool, total: int | None = None) -> dict[str, Any]:
+    """Guarda los registros en un solo paso de deshacer, o lo ensaya."""
+    conn = run.conn
     try:
         with db.tx(conn):
-            with journal.change(conn, match_id, "Importar eventos", author) as ch:
+            with journal.change(conn, run.ctx.match["id"], "Importar eventos", run.author) as ch:
                 run.execute(ch, records)
             if dry_run:
                 raise _Rollback
     except _Rollback:
         pass
-    return {"dry_run": dry_run, "total": len(records), "created": run.created, "updated": run.updated, "skipped": run.skipped,
+    return {"dry_run": dry_run, "total": len(records) if total is None else total, "created": run.created, "updated": run.updated, "skipped": run.skipped,
+            "possible_duplicates": sorted(run.twins, key=itemgetter("row")),
             "errors": sorted(run.errors, key=itemgetter("row")), "warnings": sorted(run.warnings, key=itemgetter("row"))}
 
 
@@ -404,6 +474,7 @@ class _Import:
         self.file_vocabulary = vocabulary
         self.created = self.updated = self.skipped = 0
         self.errors: list[dict] = []
+        self.twins: list[dict] = []
         self.warnings: list[dict] = warnings
         if asset_id is not None and asset_id not in self.ctx.assets:
             raise AppError("video_no_valido", "El vídeo elegido no es de este partido.", status=422)
@@ -419,6 +490,7 @@ class _Import:
         self.by_id = {r["id"]: r for r in db.rows(self.conn, "SELECT * FROM events WHERE match_id=?", (mid,))}
         self.by_external = {r["external_id"]: r for r in self.by_id.values() if r["external_id"]}
         self.absorbed = {x for r in self.by_id.values() for x in r["evidence"].get("merged_external_ids", [])}
+        self.near = _Nearby(self.timeline, list(self.by_id.values()), for_project(self.conn, self.ctx.match["project_id"])["proposal_tolerance_s"])
         done: dict[str, str] = {}      # identificador en el archivo -> evento
         links: list[tuple[int, str, dict]] = []
         readable = []
@@ -454,7 +526,7 @@ class _Import:
     @contextmanager
     def _whole(self, ch: journal.Change) -> Iterator[None]:
         """Una fila entra entera o no deja nada: si falla después de crear a su jugador, el jugador también se va, y con él su aviso."""
-        counts, warned, touched = (self.created, self.updated, self.skipped), len(self.warnings), len(ch.touched)
+        counts, warned, touched, twins = (self.created, self.updated, self.skipped), len(self.warnings), len(ch.touched), len(self.twins)
         known = [(d, set(d)) for d in (self.ctx.players, self.ctx.participations)]
         self.conn.execute("SAVEPOINT fila")
         try:
@@ -463,7 +535,7 @@ class _Import:
             if self.conn.in_transaction:        # con el disco lleno, SQLite ya la ha deshecho por su cuenta
                 self.conn.execute("ROLLBACK TO fila")
             self.created, self.updated, self.skipped = counts
-            del self.warnings[warned:], ch.touched[touched:]
+            del self.warnings[warned:], ch.touched[touched:], self.twins[twins:]
             for d, before in known:
                 for new in set(d) - before:
                     del d[new]
@@ -504,7 +576,8 @@ class _Import:
 
     def _one(self, ch: journal.Change, n: int, raw: dict, done: dict[str, str]) -> str | None:
         if raw.pop("_extra_cells", False):
-            raise _Bad(None, "La fila tiene más celdas que columnas la cabecera. Revisa si falta alguna comilla.")
+            raise _Bad(None, EXTRA_CELLS)
+        origin = raw.pop("_origin", None)       # de otro programa: entra como propuesta (foreign.py)
         file_id, external = (str(raw[k]) if raw.get(k) else None for k in ("id", "external_id"))
         for key in (file_id, external):
             if key and key in done:
@@ -514,11 +587,12 @@ class _Import:
             self.skipped += 1  # se fusionó con otro evento: volver a crearlo repetiría el duplicado
             return None
         # Huella de la fila tal como vino: si no ha cambiado, lo corregido después en la aplicación manda.
-        digest = hashlib.sha256(json.dumps(raw, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]
+        digest = digest_of(raw)
         for key in NESTED:
             if key in raw:
                 raw[key] = _nested(raw[key], key)
-        if current and "evidence" not in raw and current["evidence"].get("import_row") == digest:
+        reviewed = origin is not None and current is not None and current["review_status"] != "proposed"     # lo que ya dijo la persona manda
+        if current and "evidence" not in raw and (reviewed or current["evidence"].get("import_row") == digest):
             self.skipped += 1
             return current["id"]
         for s in raw.get("sightings") or []:
@@ -533,7 +607,7 @@ class _Import:
                 self.fail(n, *p)
             raise _Bad(*problems[0])
 
-        seen = {} if "evidence" in raw else {"evidence": {**row["evidence"], "import_row": digest}}
+        seen = {} if "evidence" in raw else {"evidence": {**row["evidence"], **({"import": origin} if origin else {}), "import_row": digest}}
         if current:
             diff = {k: v for k, v in row.items() if v != current[k]}
             if diff:
@@ -551,10 +625,20 @@ class _Import:
                 stamps["id"] = file_id
             elif file_id and row["external_id"] is None:
                 row["external_id"] = file_id
-            event_id = ch.insert("events", {**row, **seen, **stamps})["id"]
+            new = ch.insert("events", {**row, **seen, **stamps})
+            event_id = new["id"]
             self.created += 1
+            if origin and (twin := self.near.find(new)):
+                self.twins.append({"row": n, "event_id": twin["id"], "message": self._twin_text(new, twin)})
         self._sightings(ch, n, event_id, row["asset_id"], raw.get("sightings") or [])
         return event_id
+
+    def _twin_text(self, new: db.Row, old: db.Row) -> str:
+        who = (self.ctx.players.get(old["player_id"] or "") or self.ctx.teams.get(old["team_id"] or "") or {}).get("name")
+        apart = abs(self.timeline.to_reference(new["asset_id"], new["t"])[1] - self.timeline.to_reference(old["asset_id"], old["t"])[1])
+        state = "sin revisar" if old["review_status"] in ("proposed", "deferred") else "ya en el partido"
+        return (f"Puede ser la misma que «{self.ctx.vocabulary.label(old)}»{f' de {who}' if who else ''} ({state}), "
+                f"en {self.timeline.locate(old['asset_id'], old['t']).label}, a {apart:.1f} s.".replace(f"{apart:.1f}", f"{apart:.1f}".replace(".", ",")))
 
     def _data(self, ch: journal.Change, n: int, raw: dict, current: db.Row | None) -> db.Row:
         """Traduce un registro del archivo a los campos de un evento. Lo que no viene en el archivo no se toca."""
@@ -690,19 +774,28 @@ class _Import:
         raise _Bad("team", f"No hay un equipo «{raw['team']}» en este proyecto." if not named else f"Hay varios equipos llamados «{raw['team']}».", raw["team"])
 
     def _player(self, ch: journal.Change, n: int, name: Any, number: Any, player_id: str | None, team_id: str | None, field: str) -> str | None:
-        """Busca por identificador, por nombre o por dorsal. Con homónimos, el dorsal o el equipo deciden."""
+        """Busca por identificador y, si no, entre quienes juegan el partido: por nombre o por dorsal y equipo.
+
+        Un nombre igual fuera del partido no basta: puede ser otra persona. Con homónimos, el dorsal o el equipo deciden."""
         players, here = self.ctx.players, self.ctx.participations
         if player_id in players:
             return player_id
         shirt = None if number is None else _shirt(number)
+        wears = [pid for pid, p in here.items() if shirt is not None and p["number"] == shirt and p["team_id"] == team_id is not None]
+        same = [p for p in players.values() if name and fold(p["name"]) == fold(name)]
         if name:
-            found = [p for p in players.values() if fold(p["name"]) == fold(name)]
+            found = [p for p in same if p["id"] in here]
+            if len(wears) == 1 and wears[0] not in {p["id"] for p in found}:
+                if not found:
+                    self.warn(n, field, f"«{_short(name)}» se toma por «{players[wears[0]]['name']}», que lleva el {shirt} de su equipo en este partido.")
+                    return wears[0]
+                if len(found) == 1:
+                    self.warn(n, field, f"El dorsal {shirt} es de «{players[wears[0]]['name']}» en este partido. Se deja la jugada a «{found[0]['name']}» por el nombre.")
         elif shirt is not None:
             found = [players[pid] for pid, p in here.items() if p["number"] == shirt]
         else:
             return None
-        checks = (lambda p: p["id"] in here,
-                  lambda p: shirt is not None and (here.get(p["id"]) or {}).get("number", p["default_number"]) == shirt,
+        checks = (lambda p: shirt is not None and here[p["id"]]["number"] == shirt,
                   lambda p: team_id is not None and (self.ctx.team_of(p["id"]) or p["team_id"]) == team_id)
         for check in checks:
             if len(found) > 1:
@@ -714,6 +807,8 @@ class _Import:
             field = "player_number"  # la celda que hay que corregir
         if found:
             raise _Bad(field, f"Hay {len(found)} jugadores que encajan con {who}. Añade el dorsal o el equipo para distinguirlos.", name or number)
+        if same:
+            raise _Bad(field, f"Hay alguien llamado {who} en el proyecto, pero no juega este partido, y puede ser otra persona. Añade a quien sea a la lista del partido.", name)
         if not name or not self.create_players:
             hint = "Añádelo a la lista del partido, o importa con la opción de crear jugadores." if name else "Ponle ese dorsal a un jugador del partido."
             raise _Bad(field, f"No se encuentra {who} en este partido. {hint}", name or number)

@@ -8,7 +8,7 @@ import { keys, refreshMatch, useAction } from '@/api/queries'
 import type { AnalysisRun, Id, MatchDetail } from '@/api/types'
 import { fmtNumber, t, tn } from '@/i18n'
 import { Button, Chip, toast } from '@/ui'
-import { JobRow } from './JobRow'
+import { JobRow, LastTimes } from './JobRow'
 import { isActive, relevantJobs } from './useJobs'
 
 type Found = Partial<Record<'proposed' | 'found' | 'ball_visible_s', number>>
@@ -46,6 +46,7 @@ export function Proposals({ match, assetId, span, primary }: { match: MatchDetai
     <div className="job-propose">
       {p.job && <JobRow job={p.job} />}
       {p.last && <p className="small">{proposalText(p.last)}{match.n_open_reviews > 0 && <> · <Link to={`/partido/${match.id}/revision`}>{t('biblioteca.revisar')}</Link></>}</p>}
+      <LastTimes jobs={match.jobs} kinds={['tracking', 'proposals']} assetId={assetId} />
       <Button size="sm" variant={primary && !p.last ? 'primary' : undefined} icon={<ScanSearch size={15} />} busy={p.start.isPending} onClick={() => p.start.mutate()}>{t(p.last ? 'biblioteca.proponer_otra_vez' : 'biblioteca.proponer')}</Button>
       {!p.last && <p className="xs muted">{t('biblioteca.proponer_ayuda')}</p>}
       <p className="xs muted"><Chip outline>{t('biblioteca.experimental')}</Chip> {t('biblioteca.proponer_experimental')}</p>

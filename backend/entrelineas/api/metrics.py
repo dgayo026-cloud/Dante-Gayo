@@ -8,7 +8,7 @@ from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import db
-from ..domain import matches
+from ..domain import matches, people
 from ..metrics import engine, registry
 from .deps import Read
 
@@ -88,12 +88,10 @@ def compare(conn: Read, body: CompareBody) -> dict:
 @router.get("/players/{player_id}/profile")
 def player_profile(conn: Read, player_id: str, match_id: Annotated[list[str] | None, Query()] = None) -> dict:
     data = engine.profile(conn, player_id, match_id)
-    player = db.get(conn, "players", player_id)
-    team = db.find(conn, "teams", player["team_id"]) if player["team_id"] else None
     rows = [db.get(conn, "matches", m["match_id"]) for m in data["matches"]]
     cards = {m["id"]: m for m in matches.summaries(conn, rows)}
     return {
-        "player": {**player, "team_name": team and team["name"], "n_matches": len(data["matches"])},
+        "player": people.view(conn, player_id),
         "matches": [{"match": cards[m["match_id"]], **{k: v for k, v in m.items() if k != "match_id"}} for m in data["matches"]],
         "totals": data["totals"],
         "objectives": db.rows(conn, "SELECT * FROM objectives WHERE player_id=? ORDER BY created_at DESC", (player_id,)),

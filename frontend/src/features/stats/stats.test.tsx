@@ -10,7 +10,6 @@ import { EvolutionChart } from './EvolutionChart'
 import { ExposureBars, niceMax } from './ExposureBars'
 import { readFilters, scopeOf, toQuery } from './filters'
 import { Highlights, MetricTable } from './MetricTable'
-import { pickMatches, readPlayerFilters, writePlayerFilters } from './playerFilters'
 import { commonText, fmtCoverage, fmtPart, fmtRate, fmtRatio, positionText, withUnit } from './value'
 
 const metric = (over: Partial<MetricValue> = {}): MetricValue => ({
@@ -203,12 +202,5 @@ describe('filtros y columnas en la dirección', () => {
   it('solo se aparta la fila que no dice nada en ninguna columna', () => {
     expect(isFlat({ cells: [metric({ value: 0 }), metric({ value: null })] })).toBe(true)
     expect(isFlat({ cells: [metric({ value: 0 }), metric({ value: 1 })] })).toBe(false)
-  })
-  it('la ficha de un jugador se filtra por partido, rol, rival y sede', () => {
-    const game = (id: string, home: string, away: string, role: string) => ({ match: { id, home_team_id: home, away_team_id: away, own_side: null }, role }) as unknown as PlayerProfile['matches'][number]
-    const played = [game('a', 'mio', 'x', 'winger'), game('b', 'y', 'mio', 'midfielder'), game('c', 'x', 'mio', 'winger')]
-    const of = (q: string) => pickMatches(played, 'mio', readPlayerFilters(new URLSearchParams(q))).map((x) => x.match.id)
-    expect([of(''), of('sede=home'), of('rival=x'), of('rol=winger&sede=away'), of('partido=a&partido=b')]).toEqual([['a', 'b', 'c'], ['a'], ['a', 'c'], ['c'], ['a', 'b']])
-    expect(writePlayerFilters(new URLSearchParams('otra=1&rol=winger'), { matches: ['a'], role: null, rival: 'x', venue: null }).toString()).toBe('otra=1&partido=a&rival=x')
   })
 })

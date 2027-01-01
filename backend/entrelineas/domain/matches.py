@@ -7,6 +7,7 @@ from typing import Any
 
 from .. import db, geometry, journal
 from ..errors import AppError, Conflict
+from . import people
 from .text import fold, matches_words
 
 # Trabajos que preparan o analizan un partido. Exportar un clip no lo devuelve a «analizando».
@@ -17,8 +18,11 @@ JOB_FIELDS = ("id", "project_id", "match_id", "asset_id", "kind", "payload", "st
               "progress", "message", "attempts", "max_attempts", "result", "error", "created_at", "started_at", "finished_at")
 
 
-def job_view(row: db.Row) -> dict[str, Any]:
-    return {k: row[k] for k in JOB_FIELDS}
+def job_view(row: db.Row, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    """`Job` de types.ts. Lo que falta solo se calcula con `conn`: recién encolado da igual, y sale en la siguiente consulta."""
+    from ..jobs import meter
+    return {**{k: row[k] for k in JOB_FIELDS}, "metrics": {k: v for k, v in row["metrics"].items() if k != "now"},
+            "eta_s": meter.remaining(conn, row) if conn else None}
 
 
 # ── Estado ───────────────────────────────────────────────────────────────────────────────────
@@ -67,12 +71,12 @@ def _grouped(conn: sqlite3.Connection, ids: list[str], sql: str) -> dict[str, li
     return out
 
 
-def summaries(conn: sqlite3.Connection, rows: list[db.Row]) -> list[dict[str, Any]]:
-    """`Match` de types.ts con lo calculado, en un número fijo de consultas."""
+def summaries(conn: sqlite3.Connection, rows: list[db.Row], assets: dict[str, list[db.Row]] | None = None) -> list[dict[str, Any]]:
+    """`Match` de types.ts con lo calculado, en un número fijo de consultas. `assets`: los vídeos de cada partido, si ya se han leído."""
     from ..media.service import asset_view
 
     ids = [m["id"] for m in rows]
-    assets = _grouped(conn, ids, "SELECT * FROM video_assets WHERE match_id IN (:ids) ORDER BY ord, id")
+    assets = assets or _grouped(conn, ids, "SELECT * FROM video_assets WHERE match_id IN (:ids) ORDER BY ord, id")
     jobs = _grouped(conn, ids, "SELECT * FROM jobs WHERE match_id IN (:ids) ORDER BY created_at DESC, rowid DESC")
     counts = _grouped(conn, ids, """SELECT m.id AS match_id,
         (SELECT count(*) FROM events e WHERE e.match_id=m.id AND e.review_status IN ('confirmed','corrected')) AS events,
@@ -101,13 +105,18 @@ def summaries(conn: sqlite3.Connection, rows: list[db.Row]) -> list[dict[str, An
 
 def search(conn: sqlite3.Connection, *, project_id: str | None = None, season: str | None = None, team_id: str | None = None,
            rival_id: str | None = None, player_id: str | None = None, tag: str | None = None, status: str | None = None,
-           kind: str | None = None, q: str | None = None) -> list[dict[str, Any]]:
+           kind: str | None = None, q: str | None = None, competition: str | None = None, group: str | None = None, competition_kind: str | None = None,
+           date_from: str | None = None, date_to: str | None = None, format: str | None = None) -> list[dict[str, Any]]:
     where, params = ["1"], {}
-    simple = {"project_id": project_id, "season": season, "kind": kind}
+    simple = {"project_id": project_id, "season": season, "kind": kind, "competition": competition, "group_name": group, "competition_kind": competition_kind, "format": format}
     for column, value in simple.items():
         if value:
             where.append(f"m.{column} = :{column}")
             params[column] = value
+    for name, compare, value in (("since", ">=", date_from), ("until", "<=", date_to)):
+        if value:
+            where.append(f"m.date {compare} :{name}")
+            params[name] = value
     if team_id:
         where.append(":team IN (m.home_team_id, m.away_team_id)")
         params["team"] = team_id
@@ -115,7 +124,7 @@ def search(conn: sqlite3.Connection, *, project_id: str | None = None, season: s
         where.append("((m.home_team_id = :rival AND m.own_side IS NOT 'home') OR (m.away_team_id = :rival AND m.own_side IS NOT 'away'))")
         params["rival"] = rival_id
     if player_id:
-        where.append("(m.main_player_id = :player OR EXISTS (SELECT 1 FROM participations p WHERE p.match_id=m.id AND p.player_id=:player))")
+        where.append(f"m.id IN {people.matches_of(':player')}")
         params["player"] = player_id
     if tag:
         where.append("""(EXISTS (SELECT 1 FROM json_each(m.tags) WHERE value = :tag)
@@ -147,23 +156,25 @@ def detail(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
 
 def _detail(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
     from ..media.service import asset_view
-
+    from . import catalog  # también crea partidos con este módulo
     match = db.get(conn, "matches", match_id)
     one = (match_id,)
     undo, redo = journal.next_steps(conn, match_id)
     jobs = db.rows(conn, "SELECT * FROM jobs WHERE match_id=? ORDER BY status IN ('running','queued') DESC, created_at DESC, rowid DESC LIMIT 40", one)
+    videos = db.rows(conn, "SELECT * FROM video_assets WHERE match_id=? ORDER BY ord, id", one)
     return {
-        **summaries(conn, [match])[0],
-        "assets": [asset_view(a) for a in db.rows(conn, "SELECT * FROM video_assets WHERE match_id=? ORDER BY ord, id", one)],
+        **summaries(conn, [match], {match_id: videos})[0],
+        "assets": [asset_view(a) for a in videos],
         "periods": db.rows(conn, "SELECT * FROM periods WHERE match_id=? ORDER BY ord", one),
         "segments": db.rows(conn, "SELECT s.* FROM segments s JOIN video_assets a ON a.id=s.asset_id WHERE s.match_id=? ORDER BY a.ord, s.t_start", one),
         "participations": db.rows(conn, f"{PARTICIPATIONS_SQL} WHERE pa.match_id=? ORDER BY pa.team_id, pa.number IS NULL, pa.number, p.name", one),
         "coverage": db.rows(conn, "SELECT * FROM review_coverage WHERE match_id=? ORDER BY asset_id, t_start", one),
         "teams": db.rows(conn, f"""{TEAMS_SQL} WHERE t.id IN (:home, :away) OR t.id IN (SELECT team_id FROM participations WHERE match_id=:id)
             ORDER BY t.id IS NOT :home, t.id IS NOT :away, t.name""", {"home": match["home_team_id"], "away": match["away_team_id"], "id": match_id}),
-        "jobs": [job_view(j) for j in jobs],
+        "jobs": [job_view(j, conn) for j in jobs],
         "can_undo": undo is not None, "can_redo": redo is not None,
         "undo_label": undo, "redo_label": redo,
+        "fixture": catalog.match_fixture(conn, match),
     }
 
 
@@ -304,7 +315,8 @@ def participation(conn: sqlite3.Connection, participation_id: str) -> dict[str, 
 
 
 def add_participation(conn: sqlite3.Connection, match_id: str, data: db.Row) -> dict[str, Any]:
-    """Añade un jugador al partido, existente o escrito por su nombre. Los homónimos se admiten."""
+    """Añade un jugador al partido, existente o escrito por su nombre. Un nombre igual no identifica a nadie: escribirlo crea una ficha nueva,
+    y para usar la que ya hay se manda su `player_id`."""
     match = db.get(conn, "matches", match_id)
     name = (data.pop("player_name", None) or "").strip()
     with journal.change(conn, match_id, "Añadir jugador al partido") as ch:
@@ -313,17 +325,16 @@ def add_participation(conn: sqlite3.Connection, match_id: str, data: db.Row) -> 
         if not player_id:
             if not name:
                 raise AppError("falta_jugador", "Elige un jugador o escribe su nombre.", status=422)
-            same = [p for p in db.rows(conn, "SELECT * FROM players WHERE project_id=? ORDER BY created_at", (match["project_id"],))
-                    if fold(p["name"]) == fold(name) and p["id"] not in here and p["team_id"] == data.get("team_id")]
-            player = same[0] if same else db.insert(conn, "players", {"project_id": match["project_id"], "team_id": data.get("team_id"), "name": name,
-                                                                      "default_number": data.get("number"), "role": data.get("role"), "position_label": data.get("position_label") or ""})
-            player_id = player["id"]
+            player_id = db.insert(conn, "players", {"project_id": match["project_id"], "team_id": data.get("team_id"), "name": name, "default_number": data.get("number"),
+                                                    "role": data.get("role"), "position_label": data.get("position_label") or ""})["id"]
         elif db.get(conn, "players", player_id)["project_id"] != match["project_id"]:
             raise AppError("otro_proyecto", "Ese jugador es de otro proyecto.", status=422)
         if player_id in here:
             raise Conflict("ya_participa", "Ese jugador ya está en la lista del partido.", {"player_id": player_id})
         given = {k: v for k, v in data.items() if v is not None}
+        before = people.team_in(match, None, db.get(conn, "players", player_id))
         row = ch.insert("participations", _checked(conn, match, {**_entry(conn, match, player_id), **given, "player_id": player_id}))
+        _follow_team(conn, ch, row, before)
     return participation(conn, row["id"])
 
 
@@ -332,8 +343,18 @@ def update_participation(conn: sqlite3.Connection, participation_id: str, patch:
     match = db.get(conn, "matches", old["match_id"])
     patch.pop("player_name", None)
     with journal.change(conn, match["id"], "Editar datos del jugador en el partido") as ch:
-        ch.update("participations", participation_id, _checked(conn, match, patch))
+        new = ch.update("participations", participation_id, _checked(conn, match, patch))
+        _follow_team(conn, ch, new, people.team_in(match, old, db.get(conn, "players", old["player_id"])))
     return participation(conn, participation_id)
+
+
+def _follow_team(conn: sqlite3.Connection, ch: journal.Change, now: db.Row, before: str | None) -> None:
+    """Al corregir con qué equipo jugó, lo suyo en ese partido va con él, en el mismo paso. Lo que alguien apuntó a otro equipo no se toca."""
+    if not now["team_id"] or now["team_id"] == before:
+        return
+    for table in ("events", "control_intervals"):
+        for r in db.rows(conn, f"SELECT id FROM {table} WHERE match_id=? AND player_id=? AND (team_id IS NULL OR team_id=?)", (now["match_id"], now["player_id"], before)):
+            ch.update(table, r["id"], {"team_id": now["team_id"]})
 
 
 def _checked(conn: sqlite3.Connection, match: db.Row, row: db.Row) -> db.Row:

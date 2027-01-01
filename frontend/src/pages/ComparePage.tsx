@@ -4,16 +4,15 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { api } from '@/api/client'
 import { keys, useMetricCards, useProject } from '@/api/queries'
-import type { CompareResult, Id, Match, MatchDetail, Player, Team } from '@/api/types'
+import type { Id, Match, MatchDetail, Player, Team } from '@/api/types'
 import { EvidenceDrawer, type EvidenceRequest } from '@/features/evidence/EvidenceDrawer'
-import { COLUMN_ALL, COLUMN_FILTERS, COLUMN_LABEL, columnParam, columnQuery, filterOptions, isFlat, MAX_COLUMNS, parseColumn, proposal, validFilters, type Column } from '@/features/stats/columns'
+import { CompareMates } from '@/features/season/CompareMates'
+import { COLUMN_ALL, COLUMN_FILTERS, COLUMN_LABEL, columnParam, columnQuery, filterOptions, MAX_COLUMNS, parseColumn, proposal, validFilters, type Column } from '@/features/stats/columns'
 import { parseSubject, subjectValue, type Subject } from '@/features/stats/filters'
+import { CompareTable } from '@/features/stats/CompareTable'
 import { MatchPicker } from '@/features/stats/MatchPicker'
-import { Figure } from '@/features/stats/MetricTable'
-import { MetricStatusTag } from '@/features/stats/MetricStatusTag'
-import { commonText, fmtMinutes, fmtRate, fmtRatio, hasValue } from '@/features/stats/value'
 import { t, tn } from '@/i18n'
-import { Button, cx, Empty, ErrorBox, Loading, Notice, Select, Status } from '@/ui'
+import { Button, cx, Empty, ErrorBox, Loading, Notice, Segmented, Select } from '@/ui'
 
 export function Component() {
   const project = useProject(), id = project.project?.id ?? ''
@@ -23,10 +22,26 @@ export function Component() {
   const failed = [project, players, teams, matches].find((q) => q.isError)
   if (failed) return <div className="page"><ErrorBox error={failed.error} onRetry={() => void failed.refetch()} /></div>
   if (!players.data || !teams.data || !matches.data) return <div className="page"><Loading height={420} /></div>
-  return <Compare players={players.data} teams={teams.data} matches={matches.data} />
+  return <Modes projectId={id} players={players.data} teams={teams.data} matches={matches.data} />
 }
 
-function Compare({ players, teams, matches }: { players: Player[]; teams: Team[]; matches: Match[] }) {
+type Props = { players: Player[]; teams: Team[]; matches: Match[] }
+/** Los enlaces de antes llevan `col` y siguen abriendo sus columnas. Sin nada en la dirección, compañeros si hay con quién. */
+function Modes({ projectId, ...data }: Props & { projectId: Id }) {
+  const [params, setParams] = useSearchParams(), asked = params.get('modo')
+  const mates = asked ? asked !== 'columnas' : !params.has('col') && (params.has('jugador') || data.players.length > 1)
+  return (
+    <div className="st-page">
+      <header className="pl-head"><h1 className="grow">{t('comun.nav_comparar')}</h1>
+        {data.players.length > 1 && <Segmented label={t('temporada.modo')} value={mates ? 'companeros' : 'columnas'} onChange={(v) => setParams((old) => { const p = new URLSearchParams(old); p.set('modo', v); return p }, { replace: true })}
+          options={[{ value: 'companeros', label: t('temporada.modo_companeros') }, { value: 'columnas', label: t('temporada.modo_columnas') }]} />}
+      </header>
+      {mates ? <CompareMates projectId={projectId} players={data.players} /> : <Compare {...data} />}
+    </div>
+  )
+}
+
+function Compare({ players, teams, matches }: Props) {
   const [params, setParams] = useSearchParams()
   const [evidence, setEvidence] = useState<EvidenceRequest | null>(null)
   const zones = useMetricCards().data?.zones ?? []
@@ -64,10 +79,9 @@ function Compare({ players, teams, matches }: { players: Player[]; teams: Team[]
   const result = useQuery({ queryKey: keys.compare(body), queryFn: () => api.compare(body), enabled: ready, placeholderData: (old) => old })
   const noMatches = columns.filter((c) => !c.matches.length && playedBy(c.subject)?.length === 0)
 
-  if (!first) return <div className="page"><h1>{t('comun.nav_comparar')}</h1><Empty title={t('analisis.comparar_nadie')}>{t('analisis.comparar_nadie_texto')}</Empty></div>
+  if (!first) return <Empty title={t('analisis.comparar_nadie')}>{t('analisis.comparar_nadie_texto')}</Empty>
   return (
-    <div className="st-page">
-      <header className="pl-head"><h1 className="grow">{t('comun.nav_comparar')}</h1></header>
+    <>
       <div className="cmp-cols">
         {columns.map((c, i) => <ColumnPicker key={i} n={i + 1} column={c} players={players} teams={teams} matches={matches.filter((m) => c.matches.includes(m.id) || (playedBy(c.subject)?.includes(m.id) ?? true))} detail={detailOf(c.matches)} options={optionsFor(c.subject)} onChange={(x) => put(columns.map((y, j) => (j === i ? x : y)))} onRemove={() => put(columns.filter((_, j) => j !== i))} onCopy={columns.length < MAX_COLUMNS ? () => put([...columns.slice(0, i + 1), c, ...columns.slice(i + 1)]) : undefined} />)}
         {columns.length < MAX_COLUMNS && !suggesting && <Button icon={<Plus size={16} />} onClick={() => put([...columns, columns.at(-1) ?? { subject: first, matches: [], period: null, filters: {} }])}>{t('analisis.comparar_anadir')}</Button>}
@@ -75,9 +89,9 @@ function Compare({ players, teams, matches }: { players: Player[]; teams: Team[]
       {suggested && !chosen.length && <p className="small muted">{t('analisis.comparar_propuesta')}</p>}
       {noMatches.length > 0 && <Notice tone="warn">{t('analisis.comparar_sin_partidos', { quien: noMatches.map(nameOf).join(', ') })}</Notice>}
       {suggesting ? <Loading height={360} /> : columns.length < 2 ? <Empty title={t('analisis.comparar_elige')}>{t('analisis.comparar_elige_texto')}</Empty>
-        : result.isError ? <ErrorBox error={result.error} onRetry={() => void result.refetch()} /> : !result.data ? !noMatches.length && <Loading height={360} /> : <div className={cx(result.isPlaceholderData && 'st-refetching')}><Table data={result.data} onEvidence={setEvidence} /></div>}
+        : result.isError ? <ErrorBox error={result.error} onRetry={() => void result.refetch()} /> : !result.data ? !noMatches.length && <Loading height={360} /> : <div className={cx(result.isPlaceholderData && 'st-refetching')}><CompareTable data={result.data} onEvidence={setEvidence} /></div>}
       <EvidenceDrawer request={evidence} onClose={() => setEvidence(null)} />
-    </div>
+    </>
   )
 }
 
@@ -102,43 +116,5 @@ function ColumnPicker({ n, column: c, players, teams, matches, detail, options, 
       </details>
       <div className="row">{onCopy && <Button size="sm" variant="ghost" icon={<Copy size={14} />} onClick={onCopy}>{t('analisis.duplicar')}</Button>}<Button size="sm" variant="ghost" icon={<X size={15} />} onClick={onRemove}>{t('comun.quitar')}</Button></div>
     </fieldset>
-  )
-}
-
-export function Table({ data, onEvidence }: { data: CompareResult; onEvidence: (r: EvidenceRequest) => void }) {
-  const cards = useMetricCards().data
-  const [all, setAll] = useState(false)
-  const areaOf = new Map(cards?.metrics.map((m) => [m.id, m.area])), n = data.columns.length
-  const flat = data.rows.filter(isFlat).length, rows = all ? data.rows : data.rows.filter((r) => !isFlat(r))
-  const groups = (cards?.areas ?? []).map((a) => ({ ...a, rows: rows.filter((r) => areaOf.get(r.metric_id) === a.id) })).filter((g) => g.rows.length)
-  // Lo que se repite se lee una vez: las notas, arriba y numeradas; lo que comparten las cifras de una columna, en su cabecera. En la fila queda lo suyo.
-  const notes = [...new Set(rows.flatMap((r) => r.note ?? []))].filter((x) => rows.filter((r) => r.note === x).length > 1)
-  const noteOf = (note: string) => (notes.includes(note) ? t('analisis.comparar_nota_n', { n: notes.indexOf(note) + 1 }) : note)
-  const common = data.columns.map((_, i) => { const cells = rows.map((r) => r.cells[i]).filter(hasValue); return { reason: commonText(cells.map((m) => m.reason)), rate: commonText(cells.flatMap((m) => m.rate?.label || [])) } })
-  return (
-    <div className="col">
-      {data.warnings.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
-      <p className="small muted">{t('analisis.comparar_nota')}</p>
-      {notes.map((x) => <p key={x} className="small muted"><strong>{noteOf(x)}.</strong> {x}</p>)}
-      {rows.length > 0 && <div className="cmp-scroll" tabIndex={0} role="region" aria-label={t('comun.nav_comparar')}><table className="table cmp">
-        <thead><tr><th>{t('analisis.col_metrica')}</th>{data.columns.map((c, i) => (
-          <th key={c.key} scope="col"><strong>{c.label}</strong><span className="xs muted">{[c.format, c.role && t(`biblioteca.rol_${c.role}` as 'biblioteca.rol_other')].filter(Boolean).join(' · ')}</span><span className="xs muted">{t(c.exposure.played_min === null ? 'analisis.comparar_minutos_sin' : 'analisis.comparar_minutos', { jugados: fmtMinutes(c.exposure.played_min), revisados: fmtMinutes(c.exposure.reviewed_min) })}</span>
-            {[common[i].reason, common[i].rate && t('analisis.comparar_tasas', { texto: common[i].rate! })].map((x) => x && <span key={x} className="xs muted">{x}</span>)}{c.warnings.map((w) => <span key={w} className="xs">{w}</span>)}</th>
-        ))}<th>{t('analisis.comparar_se_puede')}</th></tr></thead>
-        {groups.map((g) => (
-          <tbody key={g.id}><tr className="cmp-area"><th colSpan={n + 2} scope="colgroup">{g.label}</th></tr>
-            {g.rows.map((r) => (
-              <tr key={r.metric_id} className={cx(!r.comparable && 'cmp-no')}>
-                <th scope="row">{r.name}</th>
-                {r.cells.map((m, i) => <td key={i}><div className="cmp-top"><Figure metric={m} onEvidence={(e) => onEvidence({ ...e, title: `${r.name} · ${data.columns[i].label}` })} />{m.status !== 'ok' && <MetricStatusTag status={m.status} className="xs" title={m.reason} />}</div>
-                  {(hasValue(m) ? [[fmtRatio(m), fmtRate(m.rate, common[i].rate)].filter(Boolean).join(' · '), m.reason !== common[i].reason && m.reason] : [m.reason]).map((x) => x && <span key={x} className="xs muted">{x}</span>)}</td>)}
-                <td className="cmp-note small">{!r.comparable ? <Status tone="warn">{t('analisis.comparar_no')}</Status> : r.small_sample ? <Status tone="info">{t('analisis.comparar_muestra')}</Status> : null}{r.note && <span className="xs muted" title={r.note}>{noteOf(r.note)}</span>}</td>
-              </tr>
-            ))}</tbody>
-        ))}
-      </table></div>}
-      {!data.rows.length ? <Empty title={t('analisis.comparar_vacio')}>{t('analisis.sin_eventos_texto')}</Empty> : !rows.length && <Empty title={t('analisis.comparar_todo_cero')}>{t('analisis.comparar_todo_cero_texto')}</Empty>}
-      {flat > 0 && <Button className="cmp-flat" size="sm" onClick={() => setAll(!all)}>{all ? t('analisis.comparar_iguales_ocultar') : tn('analisis.comparar_iguales', flat)}</Button>}
-    </div>
   )
 }

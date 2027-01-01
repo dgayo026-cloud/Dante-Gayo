@@ -25,7 +25,7 @@ export function EvolutionChart({ evolution: e, onEvidence }: { evolution: Evolut
               aria-label={t('analisis.evo_punto', { partido: p.title, valor: fmtNumber(p.value), unidad: e.unit, base: p.base })} onClick={() => onEvidence({ title: `${e.name} · ${p.title}`, event_ids: p.metric!.event_ids })}><b className="num">{fmtNumber(p.value)}</b><i /></button>
           ))}
         </div>
-        <ol className="evo-x">{e.points.map((p) => <li key={p.match_id}><Link to={`/partido/${p.match_id}/datos`} title={p.title}>{p.date ? fmtDate(p.date) : t('analisis.sin_fecha')}</Link><span className={cx('num', p.value === null && 'muted')}>{p.value === null ? t('analisis.sin_dato_corto') : p.base}</span>{mixed && <span className="muted">{p.format}</span>}</li>)}</ol>
+        <ol className="evo-x">{e.points.map((p) => <li key={p.match_id}><Link to={`/partido/${p.match_id}/datos`} title={p.title}>{p.matchday !== null && <b className="num">{t('temporada.jornada_corta', { n: p.matchday })} </b>}{p.date ? fmtDate(p.date) : t('analisis.sin_fecha')}</Link><span className={cx('num', p.value === null && 'muted')}>{p.value === null ? t('analisis.sin_dato_corto') : p.base}</span>{mixed && <span className="muted">{p.format}</span>}</li>)}</ol>
       </div></div>
       {!e.joinable && e.points.some((p) => p.value !== null) && n > 1 && <p className="xs muted">{t('analisis.evo_sin_unir')}</p>}
     </figure>

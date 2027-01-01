@@ -69,6 +69,21 @@ def hdr_filter() -> str | None:
     return "scale" if re.search(r"^\s+out_transfer\s", out, re.M) else None
 
 
+@lru_cache(maxsize=1)
+def _can_set_duration() -> bool:
+    out = subprocess.run([tool("ffmpeg"), "-hide_banner", "-h", "bsf=setts"], capture_output=True, text=True, check=False).stdout
+    return re.search(r"^\s+-?duration\s", out, re.M) is not None
+
+
+def frame_duration(ticks: int) -> list[str]:
+    """Duración con la que se escribe cada fotograma, en unidades de la base de tiempo de salida. En MP4 solo cuenta la del último.
+
+    Sin decirla, depende de la versión: en FFmpeg 7.1 `setpts` la borra, el último fotograma se queda en cero, la lista de edición
+    acaba justo en su instante y ningún reproductor lo enseña. Con frecuencia variable se libraba solo por el redondeo a milisegundos.
+    """
+    return ["-bsf:v", f"setts=duration={max(1, ticks)}"] if _can_set_duration() else []     # antes de FFmpeg 5 no se puede, ni hace falta
+
+
 def source(path: Path, *options: str) -> list[str]:
     """Argumentos de una entrada. `file:` evita que el nombre se interprete como opción o como otro protocolo."""
     return [*_GUARD, *options, "-i", f"file:{path}"]

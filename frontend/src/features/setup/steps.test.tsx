@@ -50,6 +50,12 @@ describe('equipos al revés', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Intercambiar local y visitante' })) })
     expect(save).toHaveBeenCalledExactlyOnceWith('m', { home_team_id: 'b', away_team_id: 'a' })
   })
+  it('cada uno se lleva su camiseta', async () => {
+    const save = vi.spyOn(api, 'updateMatch').mockResolvedValue({} as never)
+    show(<TeamsStep />, match({ home_team_id: 'a', away_team_id: 'b', home_team_name: 'Norte', away_team_name: 'Sur', kits: { home: { shirt: '#1f4fb2', keeper: '#1c8a43' } } }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Intercambiar local y visitante' })) })
+    expect(save).toHaveBeenCalledExactlyOnceWith('m', { home_team_id: 'b', away_team_id: 'a', kits: { home: {}, away: { shirt: '#1f4fb2', keeper: '#1c8a43' } } })
+  })
   it('con un solo equipo no hay nada que intercambiar', () => {
     show(<TeamsStep />, match({ home_team_id: 'a', home_team_name: 'Norte' }))
     expect(screen.queryByRole('button', { name: /Intercambiar/ })).toBeNull()

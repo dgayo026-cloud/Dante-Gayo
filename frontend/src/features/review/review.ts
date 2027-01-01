@@ -51,3 +51,24 @@ export function loopOf(i: Pick<ReviewItem, 't_start' | 't_end'>, duration: numbe
   const start = Math.max(0, i.t_start - margin)
   return { start, end: Math.min(duration, Math.max(i.t_end + margin, start + 2)) }
 }
+
+/** Qué se corrige al marcar un tramo: quién es alguien, o dónde empieza y acaba un corte. Sin seguimiento detrás no hay nada que repartir. */
+export function spanKind(i: Pick<ReviewItem, 'kind' | 'event'>): 'identity' | 'segment' | null {
+  if (i.kind === 'cut') return 'segment'
+  return isIdentity(i.kind) || (i.kind === 'event_proposal' && typeof i.event?.evidence?.track_id === 'string') ? 'identity' : null
+}
+export interface Span { kind: 'identity' | 'segment'; start: number | null; end: number | null; trackId: Id | null; who: Id | null }
+/** Marca un extremo. Si deja el otro del revés, ese se vuelve a pedir. */
+export function markSpan(s: Span, side: 'start' | 'end', at: number): Span {
+  return side === 'start' ? { ...s, start: at, end: s.end !== null && s.end <= at ? null : s.end } : { ...s, end: at, start: s.start !== null && s.start >= at ? null : s.start }
+}
+/** Qué falta para poder guardar el tramo. Con un solo extremo vale: el otro es donde acaba el seguimiento de esa persona. */
+export function spanLacks(s: Span): TextKey | null {
+  if (s.kind === 'segment') return s.start === null || s.end === null ? 'editor.marca_un_rango' : null
+  return !s.trackId ? 'editor.rv_tramo_senala' : !s.who ? 'editor.rv_tramo_sin_quien' : s.start === null && s.end === null ? 'editor.rv_tramo_falta' : null
+}
+
+const BOUNCE_MS = 300
+export interface Answered { target: Id; action: string; at: number }
+/** Un doble clic, o una tecla que rebota, caería en el asunto siguiente, que nadie ha mirado todavía. */
+export const isBounce = (last: Answered | null, target: Id, action: string, now: number) => last !== null && last.target !== target && last.action === action && now - last.at < BOUNCE_MS

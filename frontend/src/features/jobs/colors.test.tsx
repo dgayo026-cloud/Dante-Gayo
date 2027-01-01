@@ -17,3 +17,8 @@ it('no molesta con los dos puestos, ni en un entrenamiento', () => {
   expect(text({ home_team_id: 'a', away_team_id: 'b', teams: [team('a', '#1f55c8'), team('b', '#f0dc28')] })).toBe('')
   expect(text({ kind: 'training' as MatchDetail['kind'] })).toBe('')
 })
+it('mira las camisetas de este partido antes que el color del club', () => {
+  const teams = { home_team_id: 'a', away_team_id: 'b', teams: [team('a', null), team('b', null)] }
+  expect(text({ ...teams, kits: { home: { shirt: '#1f4fb2' }, away: { shirt: '#f2f2f0' } } })).toBe('')
+  expect(text({ ...teams, kits: { home: { shirt: '#1f4fb2' } } })).toContain('Falta el color')
+})

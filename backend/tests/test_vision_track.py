@@ -121,6 +121,20 @@ def test_lo_dudoso_continua_pistas_pero_no_las_abre():
     assert (out[0].samples["flags"] == LOW_QUALITY).tolist() == [False] * 10 + [True] * 10
 
 
+def test_lo_dudoso_del_balon_alarga_el_rastro_que_venia_y_no_inventa_otro():
+    t = np.arange(40) / 10
+    where = [ball(.2 + .01 * i) for i in range(40)]
+    sure = [dets([b], .5 if i < 15 or i >= 30 else .04, BALL) for i, b in enumerate(where)]
+    out = track_ball(t, sure, [None] * 40, set(), ASPECT)
+    assert len(out) == 1 and out[0].n_observed == 40 and out[0].samples["x"] == pytest.approx(.2 + .01 * np.arange(40))
+    # Lo mismo de dudoso, pero sin nadie que viniera hacia ahí: ni una pista.
+    assert track_ball(t, [dets([b], .04, BALL) for b in where], [None] * 40, set(), ASPECT) == []
+    # Una duda apartada de la trayectoria no la desvía: el hueco se queda como hueco.
+    aside = [dets([ball(b[0], .4 if i < 15 or i >= 30 else .46)], .5 if i < 15 or i >= 30 else .04, BALL) for i, b in enumerate(where)]
+    out = track_ball(t, aside, [None] * 40, set(), ASPECT)
+    assert [r.n_observed for r in out] == [15, 10] and all(r.samples["y"] == pytest.approx(.4) for r in out)
+
+
 def test_un_destello_no_es_una_pista():
     assert follow([(i / 10, [at(.3)] if i in (5, 6) else NOTHING, .9, None) for i in range(20)]) == []
 

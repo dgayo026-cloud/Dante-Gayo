@@ -32,6 +32,7 @@ from .. import db
 from ..config import Settings
 from ..errors import AppError, from_system
 from ..ids import new_id, now_iso
+from .meter import Meter
 
 STALE_AFTER_S = 45.0
 HEARTBEAT_EVERY_S = 5.0
@@ -78,6 +79,7 @@ JOB_MODULES = [
     "entrelineas.media.jobs",       # ingest
     "entrelineas.media.export_jobs",  # export_clip, export_montage
     "entrelineas.vision.jobs",      # cuts, tracking, proposals, calibration_motion, models
+    "entrelineas.vision.shirts",    # shirts
     "entrelineas.backup",           # backup
 ]
 # Un proceso por carril. Dentro de uno se espera turno, así que lo que se pide y se quiere ya (exportar) no va con lo que dura lo que
@@ -86,7 +88,7 @@ LANES = {
     "export": ("export_clip", "export_montage"),
     "media": ("ingest", "backup", "models"),
     "cuts": ("cuts",),
-    "analysis": ("tracking", "proposals", "calibration_motion"),
+    "analysis": ("tracking", "proposals", "calibration_motion", "shirts"),
 }
 
 
@@ -110,6 +112,7 @@ def load_registry() -> dict[str, JobSpec]:
 class JobContext:
     def __init__(self, conn: sqlite3.Connection, settings: Settings, row: db.Row):
         self.conn, self.settings, self.job = conn, settings, row
+        self.meter = Meter(conn, row)
         self.payload: dict[str, Any] = row["payload"]
         self._last_write = 0.0
         self._last_check = 0.0
@@ -141,6 +144,10 @@ class JobContext:
         if r is None or r["cancel_requested"]:
             raise Canceled()
 
+    def measure(self, **facts: Any) -> None:
+        """Con qué se ha hecho y sobre cuánto vídeo (`JobMetrics` de types.ts). Cuanto antes, mejor: de ahí sale lo que falta."""
+        self.meter.note(**facts)
+
     def progress(self, fraction: float, message: str | None = None, force: bool = False) -> None:
         """Avance de la etapa actual, 0..1. Se traduce al tramo global reservado para la etapa."""
         self.check()
@@ -148,6 +155,7 @@ class JobContext:
         if not force and now - self._last_write < 0.4:
             return
         self._last_write = now
+        self.meter.pace(fraction)
         a, b = self._span
         value = a + (b - a) * min(1.0, max(0.0, fraction))
         if message is None:
@@ -168,7 +176,15 @@ class JobContext:
                           (name, message, start, now_iso(), self.id))
         self.check(force=True)
         done = list(db.get(self.conn, "jobs", self.id)["stages_done"])
-        yield name in done
+        self.meter.begin(name, start, end)
+        began = time.monotonic()
+        try:
+            yield name in done
+        except BaseException:       # lo gastado cuenta; se escribe al cerrar, cuando la base ya no tenga nada a medias
+            self.meter.add(name, time.monotonic() - began, name in done)
+            raise
+        self.meter.add(name, time.monotonic() - began, name in done)
+        self.meter.save()
         if name not in done:
             self.conn.execute("UPDATE jobs SET stages_done=?, progress=? WHERE id=?", ([*done, name], end, self.id))
 
@@ -277,7 +293,7 @@ def claim_next(conn: sqlite3.Connection, worker_id: str, kinds: tuple[str, ...])
 
 
 @contextmanager
-def heartbeat(settings: Settings, job_id: str) -> Iterator[None]:
+def heartbeat(settings: Settings, job_id: str, look: Callable[[], None] = lambda: None) -> Iterator[None]:
     """Late mientras dura el trabajo, desde otro hilo: un cálculo largo sin `progress` no parece un proceso muerto."""
     stop = threading.Event()
 
@@ -286,6 +302,7 @@ def heartbeat(settings: Settings, job_id: str) -> Iterator[None]:
         try:
             while not stop.wait(HEARTBEAT_EVERY_S):
                 conn.execute("UPDATE jobs SET heartbeat_at=? WHERE id=? AND status='running'", (time.time(), job_id))
+                look()
         finally:
             conn.close()
 
@@ -350,12 +367,12 @@ def sweep(conn: sqlite3.Connection, settings: Settings) -> None:
 
 def run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> db.Row:
     """Ejecuta un trabajo ya reclamado y deja su estado final. No propaga errores del trabajo."""
-    with awake(), heartbeat(settings, row["id"]):
-        return _run_claimed(conn, settings, row)
-
-
-def _run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> db.Row:
     ctx = JobContext(conn, settings, row)
+    with awake(), heartbeat(settings, row["id"], ctx.meter.look):
+        return _run_claimed(conn, settings, row, ctx)
+
+
+def _run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row, ctx: JobContext) -> db.Row:
     spec = load_registry().get(row["kind"])
     status, error, result, message = "done", None, None, "Terminado"
     try:
@@ -366,6 +383,7 @@ def _run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> d
     except Closing:     # vuelve a la cola con sus etapas hechas y sin gastar un intento
         if conn.in_transaction:
             conn.execute("ROLLBACK")
+        ctx.meter.close()
         conn.execute("UPDATE jobs SET status='queued', worker_id=NULL, attempts=max(0, attempts-1), message='En cola', updated_at=? WHERE id=? AND status='running'",
                      (now_iso(), row["id"]))
         return db.find(conn, "jobs", row["id"]) or {**row, "status": "queued"}
@@ -380,6 +398,7 @@ def _run_claimed(conn: sqlite3.Connection, settings: Settings, row: db.Row) -> d
                  "trace": traceback.format_exc()[-4000:]}
     if conn.in_transaction:
         conn.execute("ROLLBACK")
+    ctx.meter.close()
     conn.execute(
         "UPDATE jobs SET status=?, error=?, result=?, message=?, progress=CASE WHEN ?='done' THEN 1.0 ELSE progress END, finished_at=?, updated_at=? WHERE id=?",
         (status, error, result, message, status, now_iso(), now_iso(), row["id"]))

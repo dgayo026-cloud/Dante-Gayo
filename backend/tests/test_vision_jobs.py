@@ -96,6 +96,10 @@ def everything(lab, run_id) -> np.ndarray:
     return np.sort(s, order=["t", "x", "y"])
 
 
+def pieces(lab):
+    return sorted(service.home(lab.settings, lab.m.asset).glob("analisis/visto-*/*.npz"), key=lambda p: int(p.name.partition("-")[0]))
+
+
 def test_no_se_analiza_un_enlazado_que_ahora_es_otro_video(lab, tmp_path):
     """Con otro partido en la misma ruta saldrían pistas y cortes de un vídeo que no es el etiquetado."""
     path = shutil.copyfile(lab.clip.path, tmp_path / "importar" / "partido.mp4")
@@ -114,8 +118,11 @@ def test_un_seguimiento_completo(lab):
     assert (run["t_start"], run["profile"], run["model"]["name"]) == (0.0, "basico", "Verdad") and run["t_end"] == pytest.approx(SECONDS, abs=.05)
     assert run["stats"]["frames"] == 60 and run["stats"]["cuts"] == [] and run["stats"]["decode_errors"] == 0      # 6 s a 10 Hz
     assert run["stats"]["compute_s"] > 0 and run["stats"]["video_s"] == pytest.approx(SECONDS, abs=.05)
-    assert db.one(lab.conn, "SELECT count(*) AS n FROM detection_chunks WHERE run_id=?", (run["id"],))["n"] == 3
-    assert not list(service.home(lab.settings, lab.m.asset).glob("analisis/*"))                                    # lo intermedio se borra
+    assert len(pieces(lab)) == 3
+    medido = job["metrics"]
+    assert medido["video_s"] == pytest.approx(SECONDS, abs=.05) and (medido["profile"], medido["detector"], medido["reused"]) == ("basico", "Verdad", False)
+    assert [s["name"] for s in medido["stages"]] == job["stages_done"] and sum(s["s"] for s in medido["stages"]) <= medido["wall_s"]
+    assert medido["bytes_out"] == sum(p.stat().st_size for p in pieces(lab))
 
     rows = lab.tracks(run["id"])
     assert sum(t["n"] for t in rows if t["cls"] == "ball") > 45
@@ -144,7 +151,9 @@ def test_cancelar_conserva_lo_hecho_y_reanudar_termina_igual(lab):
     reference = lab.track(config={"hz": 10.0})["result"]["run_id"]
     before = everything(lab, reference)
     conn = lab.conn
-    conn.execute("UPDATE analysis_runs SET config_hash='otro' WHERE id=?", (reference,))    # que no se reutilice
+    conn.execute("UPDATE analysis_runs SET config_hash='otro' WHERE id=?", (reference,))    # que no se reutilice, ni lo que se vio
+    for p in pieces(lab):
+        p.unlink()
 
     lab.detector.frames.clear()
 
@@ -156,7 +165,7 @@ def test_cancelar_conserva_lo_hecho_y_reanudar_termina_igual(lab):
     job = lab.track(expect="canceled")
     half = lab.runs("canceled")[0]
     assert not lab.tracks(half["id"]) and [r["id"] for r in lab.runs() if r["is_active"]] == [reference]            # el de antes sigue en servicio
-    assert db.one(conn, "SELECT count(*) AS n FROM detection_chunks WHERE run_id=?", (half["id"],))["n"] == 1
+    assert len(pieces(lab)) == 1
 
     lab.detector.on_frame = None
     lab.detector.frames.clear()
@@ -196,7 +205,40 @@ def test_cambiar_el_color_declarado_vuelve_a_buscar_los_equipos(lab):
         db.update(lab.conn, "teams", team, {"color_primary": color})
     assert lab.track()["result"]["run_id"] == first
     db.update(lab.conn, "teams", home, {"color_primary": "#1040c0"})
-    assert not lab.track()["result"]["reused"]
+    looked = len(lab.detector.frames)
+    job = lab.track()
+    # Es otro análisis, pero el vídeo no se vuelve a mirar: los colores ya estaban vistos.
+    assert not job["result"]["reused"] and job["metrics"]["reused"] and len(lab.detector.frames) == looked
+
+
+def test_ampliar_el_rato_no_repite_lo_ya_visto_y_da_lo_mismo(lab):
+    """Diez minutos primero y la parte entera después: solo se miran los trozos nuevos y el del borde, y sale lo mismo que de una vez."""
+    whole = everything(lab, lab.track()["result"]["run_id"])
+    lab.conn.execute("UPDATE analysis_runs SET config_hash='otro'")
+    for p in pieces(lab):
+        p.unlink()
+    lab.track(t_start=1.0, t_end=4.0)       # trozos 1-2 y 2-4
+    lab.detector.frames.clear()
+    job = lab.track()
+    assert [p.name for p in pieces(lab)] == ["0-2000.npz", "1000-2000.npz", "2000-4000.npz", f"4000-{round(SECONDS * 1000)}.npz"]
+    assert job["metrics"]["reused"] and len(lab.detector.frames) == 20 + 10 + 20      # 0-2 entero, y 4-6 con su segundo de calentamiento
+    after = everything(lab, job["result"]["run_id"])
+    assert len(after) == len(whole)
+    for k in ("t", "x", "y", "w", "h", "flags"):
+        assert after[k] == pytest.approx(whole[k], abs=1e-4)
+
+
+def test_un_trozo_danado_o_de_otros_planos_se_mira_otra_vez(lab):
+    lab.track()
+    lab.conn.execute("UPDATE analysis_runs SET config_hash='otro'")
+    first, second, _ = pieces(lab)
+    first.write_bytes(first.read_bytes()[:200])
+    with np.load(second) as z:
+        data = dict(z)
+    np.savez_compressed(second, **{**data, "breaks": np.array([3.0])})
+    lab.detector.frames.clear()
+    job = lab.track()
+    assert job["status"] == "done" and len(lab.detector.frames) == 40 and lab.runs("done")[-1]["stats"]["resumed_chunks"] == 1
 
 
 def test_un_fallo_a_medias_no_toca_el_analisis_activo(lab):

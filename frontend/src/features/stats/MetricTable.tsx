@@ -13,7 +13,7 @@ import './stats.css'
 export type OpenEvidence = (r: EvidenceRequest) => void
 
 /** Lo que se abre en vídeo detrás de una cifra: sus jugadas y las secuencias que no tienen ninguna. */
-function shown(x: { event_ids?: Id[]; sequences?: { id: Id; match_id: Id }[] }) {
+export function videoOf(x: { event_ids?: Id[]; sequences?: { id: Id; match_id: Id }[] }) {
   const event_ids = x.event_ids ?? [], refs: Ref[] = (x.sequences ?? []).map((s) => ({ kind: 'sequence', id: s.id, match_id: s.match_id, label: t('analisis.secuencia') }))
   return { n: event_ids.length + refs.length, event_ids, ...(refs.length > 0 && { refs }) }
 }
@@ -21,7 +21,7 @@ function shown(x: { event_ids?: Id[]; sequences?: { id: Id; match_id: Id }[] }) 
 /** La cifra. Si hay vídeo detrás, es un botón que lo abre. */
 export function Figure({ metric: m, onEvidence, big }: { metric: MetricValue; onEvidence?: OpenEvidence; big?: boolean }) {
   const text = <><span className={big ? 'st-big' : 'st-num'}>{fmtFigure(m.value, m.unit)}</span>{m.value !== null && shortUnit(m.unit) && <span className="st-unit">{shortUnit(m.unit)}</span>}</>
-  const { n, ...video } = shown(m)
+  const { n, ...video } = videoOf(m)
   if (!onEvidence || !n) return <span className="st-figure num">{text}</span>
   return (
     <button type="button" className="st-figure num" aria-label={t('analisis.ver_jugadas_de', { nombre: m.name, valor: withUnit(m.value, m.unit), n })}
@@ -82,7 +82,7 @@ function Detail({ metric: m, card, criteria, onEvidence }: { metric: MetricValue
       <div className="col">
         {m.reason && <p><MetricStatusTag status={m.status} /> <span>{m.reason}</span></p>}
         {m.breakdown.length > 0 && (
-          <ul className="st-breakdown">{m.breakdown.map((b) => { const { n, ...video } = shown(b); return (
+          <ul className="st-breakdown">{m.breakdown.map((b) => { const { n, ...video } = videoOf(b); return (
             <li key={b.key}>
               <span>{b.label}</span>
               <span className="st-bar" aria-hidden>{top > 0 && b.value !== null && <i style={{ width: `${(100 * b.value) / top}%` }} />}</span>
@@ -149,17 +149,18 @@ function Missing({ metrics, cards, open }: { metrics: MetricValue[]; cards: Map<
   )
 }
 
-/** Pocas cifras grandes, según la posición de la persona. */
-export function Highlights({ metrics, onEvidence }: { metrics: MetricValue[]; onEvidence: OpenEvidence }) {
+/** Pocas cifras grandes, según la posición de la persona. Con `onMetric`, pulsar una no abre el vídeo: avisa de cuál es, para enseñar antes de qué partidos sale. */
+export function Highlights({ metrics, onEvidence, onMetric }: { metrics: MetricValue[] } & ({ onEvidence: OpenEvidence; onMetric?: undefined } | { onEvidence?: undefined; onMetric: (m: MetricValue) => void })) {
   const known = metrics.filter(hasValue), common = commonText(known.map((m) => m.reason)), rate = commonText(known.flatMap((m) => m.rate?.label || [])), rated = known.some((m) => m.rate?.label === rate && m.rate?.value !== null)
   return (<>
     <ul className="st-high">{metrics.map((m) => (
       <li key={m.id}>
         <span className="small muted">{m.name}</span>
-        <Figure metric={m} onEvidence={onEvidence} big />
+        <Figure metric={m} onEvidence={onMetric ? () => onMetric(m) : onEvidence} big />
         <span className="xs muted">{hasValue(m) ? [fmtRatio(m), fmtRate(m.rate, rate)].filter(Boolean).join(' · ') || fmtCoverage(m.coverage) : m.reason}</span>
         <span className="row wrap"><MetricStatusTag status={m.status} title={m.reason} /><SmallSample metric={m} /></span>
         {hasValue(m) && m.reason && m.reason !== common && <span className="xs muted">{m.reason}</span>}
+        {!!m.proposed && <span className="xs muted">{tn('analisis.propuestas', m.proposed)}</span>}
       </li>
     ))}</ul>
     <CommonReason metrics={known} text={common} />

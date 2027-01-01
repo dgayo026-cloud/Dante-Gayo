@@ -1,6 +1,6 @@
 # Esquema de eventos para importar y exportar
 
-Versión **1** de `entrelineas-eventos`. El código está en `backend/entrelineas/domain/exchange.py`.
+Versión **1** de `entrelineas-eventos`. El código está en `backend/entrelineas/domain/exchange.py` y, el de los archivos de otros programas, en `foreign.py`.
 
 Un evento es el mismo registro en CSV y en JSON. Exportar y volver a importar no pierde nada: ni el vídeo de origen, ni el reloj,
 ni el estado de revisión, ni quién lo hizo.
@@ -57,7 +57,7 @@ En la columna «Al importar»: **obligatorio**, *opcional* o *informativo* (se e
 | `period` | opcional | Parte: `H1`, `H2`, `ET1`…, su nombre o su número de orden |
 | `minute` | opcional | Minuto de partido. Con `t` presente es informativo |
 | `period_time` | opcional | Segundos desde el inicio de la parte. Manda sobre `minute`; con `t` presente es informativo |
-| `player`, `player_number` | opcional | Protagonista, por nombre (sin distinguir tildes ni mayúsculas) o por dorsal en el partido, de 0 a 999 |
+| `player`, `player_number` | opcional | Protagonista: por su `player_id`; si no, por nombre (sin distinguir tildes ni mayúsculas) **entre quienes juegan el partido**; si no, por dorsal y equipo del partido, con un aviso. Dorsal de 0 a 999 |
 | `team` | opcional | Nombre del equipo, o `local`, `visitante`, `propio`, `rival`. Si falta, se pone el del jugador |
 | `secondary_player` | opcional | Segundo jugador, por nombre o dorsal. `participants` manda si está |
 | `attrs.<id>` | opcional | Un atributo por columna (`attrs.pressure`). En JSON, un objeto `attrs` |
@@ -90,7 +90,55 @@ En CSV, `participants`, `links`, `sightings` y `evidence` van como JSON dentro d
 - Si la fila es idéntica a la última vez que se importó, se salta, aunque el evento se haya corregido después en la aplicación:
   **lo corregido a mano manda** hasta que cambie el archivo.
 - Un evento que se fusionó con otro no vuelve a aparecer.
-- Los jugadores que no existen dan error en su fila. Solo se crean si se pide (`create_players`).
+- Los jugadores que no existen dan error en su fila. Solo se crean si se pide (`create_players`). Alguien que se llama igual pero no juega
+  ese partido puede ser otra persona: la fila da error, también con `create_players`, hasta que lo añadas al partido.
+
+## Archivos de otros programas
+
+Un CSV o un JSON que no declara `entrelineas-eventos` en `schema` se puede importar diciendo qué es cada cosa. Dos pasos: `POST /matches/{id}/events/import/inspect`
+mira el archivo y propone, y `import` recibe el mapeo que ha decidido la persona.
+
+```text
+Time,Half,Event,Team,Player,Jersey
+12:34,1,Pass complete,Rojas,Ada,8
+47:10,2,Turnover,Azules,,10
+```
+
+**Lo que se decide.**
+
+| Qué | Opciones |
+| --- | --- |
+| Reloj | Segundos del vídeo, minuto de partido (`63:12`, `45+2:10`) o reloj de cada parte, que necesita una columna de parte. Un desfase en segundos se suma al reloj del archivo |
+| Columnas | A `t`, `t_end`, `minute` y `second` (en columnas aparte), `period`, `type`, `outcome`, `player`, `player_number`, `team`, `secondary_player`, `tags`, `notes` o `external_id`. Las demás se ignoran |
+| Equipos y jugadores | Cada valor del archivo, a una ficha del partido o sin asignar. **Un nombre igual no asigna a nadie**: quien no se elija entra sin jugador |
+| Tipos | Cada valor, a un tipo y resultado de la aplicación. Uno sin correspondencia no se importa y se cuenta en `skipped` |
+
+Sin columna de parte, `45+2` es el añadido de la primera y `47:00`, la segunda. Un número suelto en la columna de tiempo se lee como minutos si el reloj es
+de partido o de parte, salvo que alguno pase de 130, que ya no puede ser un minuto: entonces son segundos. Se avisa siempre que se ha deducido algo.
+
+**Cómo entra.**
+
+- Todo entra como **propuesta**: no cuenta en ninguna estadística hasta que alguien la confirma.
+- Cada evento guarda en `evidence.import` el proveedor, su versión, el identificador de fuera, la huella del archivo y lo que decía de tipo, jugador y equipo. Su
+  `external_id` lleva delante el proveedor, para que los de dos programas no choquen. Sin identificador en el archivo, se usa la huella de la fila.
+- Si se parece a una acción que ya está (tipo compatible, a dos segundos o menos y sin equipo ni jugador que lo contradiga), la vista previa la cita en
+  `possible_duplicates`. Al importar entra igualmente como propuesta y la bandeja pregunta si son la misma.
+- Volver a importar el mismo archivo no duplica ni toca lo que ya se ha revisado.
+- Un instante fuera del vídeo o de su parte, una celda que no se entiende o una fila con celdas de más son errores de esa fila. La fila 0 es un aviso sobre todo el archivo.
+
+### Veo
+
+**No hay adaptador para los eventos de Veo.** Su guía dice que los datos de Analytics no se descargan, no se ha encontrado un formato de eventos documentado
+(consultado en diciembre de 2026) ni hay una muestra con la que comprobarlo. Escribirlo de memoria daría un importador que parece funcionar y coloca mal las jugadas. El vídeo descargado sí se importa como cualquier otro MP4.
+
+Para escribirlo hace falta:
+
+1. Una descripción del formato, o un archivo exportado por un club que autorice su uso, sin nombres.
+2. Saber qué cuenta su reloj (el vídeo descargado, la grabación completa o el partido) y desde dónde. Con el vídeo del mismo partido se comprueba en tres jugadas.
+3. La lista de tipos y resultados, y qué significa cada uno.
+4. Si cada evento trae un identificador que no cambia al exportar otra vez.
+
+Mientras tanto, si consigues un CSV o un JSON con instantes y tipos, el mapeo de arriba sirve.
 
 ## CSV
 

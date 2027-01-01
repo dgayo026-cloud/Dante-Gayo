@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import db
-from ..domain import events, exchange, taxonomy
+from ..domain import events, exchange, foreign, taxonomy
 from ..domain.text import slug
 from .deps import Conn, Read
 
@@ -144,12 +144,37 @@ class NewLink(BaseModel):
     kind: str
 
 
+class MappedType(BaseModel):
+    type: str
+    outcome: str | None = None
+
+
+class Mapping(BaseModel):
+    """`ImportMapping` de types.ts."""
+
+    provider: str = ""
+    provider_version: str | None = None
+    columns: dict[str, str | None]
+    clock: Literal["video", "match", "period"]
+    clock_offset_s: Number = 0.0
+    teams: dict[str, str | None] = {}
+    players: dict[str, str | None] = {}
+    types: dict[str, MappedType | None] = {}
+
+
+class Inspect(BaseModel):
+    format: Literal["csv", "json"]
+    content: str
+    columns: dict[str, str | None] | None = None        # las que ya ha elegido la persona, para sacar de ellas los valores
+
+
 class Import(BaseModel):
     format: Literal["csv", "json"]
     content: str
     asset_id: str | None = None
     dry_run: bool = False
     create_players: bool = False
+    mapping: Mapping | None = None
 
 
 @router.get("/events")
@@ -211,8 +236,16 @@ def list_tags(conn: Read, project_id: str) -> list[dict]:
 # ── Archivos ─────────────────────────────────────────────────────────────────────────────────
 
 
+@router.post("/matches/{match_id}/events/import/inspect")
+def inspect_events(conn: Read, match_id: str, body: Inspect) -> dict:
+    return foreign.inspect(conn, match_id, body.format, body.content, body.columns)
+
+
 @router.post("/matches/{match_id}/events/import")
 def import_events(conn: Conn, match_id: str, body: Import) -> dict:
+    if body.mapping:
+        return foreign.import_events(conn, match_id, fmt=body.format, content=body.content, mapping=body.mapping.model_dump(), asset_id=body.asset_id,
+                                     dry_run=body.dry_run, create_players=body.create_players)
     return exchange.import_events(conn, match_id, fmt=body.format, content=body.content, asset_id=body.asset_id,
                                   dry_run=body.dry_run, create_players=body.create_players)
 

@@ -19,7 +19,7 @@ TYPES = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "typ
 
 def fields(name: str) -> set[str]:
     """Campos obligatorios de primer nivel de una interfaz de types.ts."""
-    body = re.search(rf"export interface {name}(?: extends \w+)? (\{{.*?\}})\n(?=export|//|\Z|\n)", TYPES, re.S)[1][1:-1]
+    body = re.search(rf"export interface {name}(?: extends \w+)? (\{{.*?\}})\n(?=export|//|/\*|\Z|\n)", TYPES, re.S)[1][1:-1]
     body = re.sub(r"/\*.*?\*/|//[^\n]*", "", body, flags=re.S)
     while re.search(r"\{[^{}]*\}", body):
         body = re.sub(r"\{[^{}]*\}", "", body)

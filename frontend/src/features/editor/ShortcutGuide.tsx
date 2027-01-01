@@ -7,7 +7,8 @@ import { t } from '@/i18n'
 import { Button, Kbd, Modal, Notice } from '@/ui'
 import { comboOf, keyLabel, type Bindings, type ShortcutDef, type ShortcutGroup } from './shortcuts'
 
-const ORDER: ShortcutGroup[] = ['etiquetar', 'matizar', 'video', 'jugador', 'rangos', 'cronologia', 'revision', 'recibir', 'general']
+/** Lo propio de cada pantalla, primero: ninguna enseña a la vez lo de Revisión, lo de «Antes de recibir» y lo de etiquetar. */
+const ORDER: ShortcutGroup[] = ['revision', 'recibir', 'etiquetar', 'matizar', 'video', 'jugador', 'rangos', 'cronologia', 'general']
 /** Las series numeradas (opción 1…9) se enseñan en una sola línea y no se cambian una a una. */
 const SERIES = /^(matiz|candidato|respuesta)\.(\d)$/
 

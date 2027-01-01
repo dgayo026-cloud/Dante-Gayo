@@ -1,0 +1,46 @@
+/* Competiciones y calendario. Las tablas pasan a tarjetas en pantalla estrecha: nada obliga a desplazar la página de lado. */
+.cal-tight { gap: var(--sp-1); }
+.cal-out { display: inline-flex; align-items: center; gap: 4px; text-underline-offset: 3px; }
+.cal-back { display: inline-flex; align-items: center; gap: 2px; color: var(--ink-2); text-decoration: none; } .cal-back:hover { text-decoration: underline; }
+.cal-from { display: flex; flex-wrap: wrap; gap: 2px var(--sp-3); align-items: center; }
+.cal-dots { display: flex; flex-wrap: wrap; } .cal-dots > *:not(:last-child)::after { content: '·'; margin: 0 6px; }
+.cal-any { overflow-wrap: anywhere; } .cal-block { display: block; } .cal-score { white-space: nowrap; }
+.cal-under { padding-top: var(--sp-2); }
+.cal-facts { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+
+.cal-card { display: flex; flex-direction: column; gap: var(--sp-2); }
+.cal-card dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-2) var(--sp-4); margin: 0; }
+.cal-card dt { font-size: var(--t-xs); color: var(--ink-2); } .cal-card dd { margin: 0; overflow-wrap: anywhere; }
+.cal-scores dl { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-5); margin: 0; } .cal-scores dd { margin: 0; display: flex; flex-direction: column; }
+.cal-scores strong { font-size: var(--t-lg); }
+.cal-diff { list-style: none; margin: var(--sp-2) 0; padding: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+
+.cal-search { display: grid; grid-template-columns: minmax(0, 1fr) 96px 160px; gap: var(--sp-3); align-items: end; }
+.cal-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); }
+.cal-list > li { display: flex; align-items: center; gap: var(--sp-3); padding: 10px 12px; } .cal-list > li + li { border-top: 1px solid var(--line); }
+.cal-list .btn { flex: none; } .cal-actions { flex: none; justify-content: flex-end; } .cal-suggest { gap: var(--sp-2); }
+.cal-day.input { width: auto; max-width: 100%; }
+
+.cal-group, .cal-team { gap: var(--sp-5); }
+.cal-table td { vertical-align: top; } .cal-main { overflow-wrap: anywhere; } .cal-table a { text-underline-offset: 3px; }
+.cal-season td.num, .cal-season .status { white-space: nowrap; }
+.cal-mine td { background: var(--accent-soft); }
+.cal-standings td, .cal-standings th { white-space: nowrap; } .cal-standings abbr { text-decoration: none; }
+
+.cal-file { cursor: pointer; max-width: 100%; } .cal-file:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.cal-needs { margin: 0; padding: var(--sp-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.cal-needs legend { font-weight: 600; padding: 0 6px; }
+.cal-errors { margin: var(--sp-1) 0 0; padding-left: 18px; max-height: 180px; overflow-y: auto; overflow-wrap: anywhere; }
+.cal-scroll { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
+
+@media (max-width: 760px) {
+  .cal-search { grid-template-columns: 1fr 1fr; } .cal-search > :first-child { grid-column: 1 / -1; }
+  .cal-list > li { flex-wrap: wrap; } .cal-list > li > .grow { flex-basis: 100%; }
+  .cal-table, .cal-table tbody { display: block; } .cal-table thead { display: none; }
+  .cal-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px var(--sp-3); padding: var(--sp-3) 0; border-bottom: 1px solid var(--line); }
+  .cal-table td { display: block; padding: 0; border: 0; } .cal-mine td { background: none; } tr.cal-mine { box-shadow: inset 3px 0 var(--accent); padding-left: var(--sp-3); }
+  .cal-table td.cal-main, .cal-table td:last-child, .cal-table td[data-label] { grid-column: 1 / -1; } .cal-table td.right { text-align: left; }
+  .cal-table td[data-label] { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; } .cal-table td[data-label] > .cal-block { flex-basis: 100%; }
+  .cal-table td[data-label]::before { content: attr(data-label) ':'; font-size: var(--t-xs); color: var(--ink-2); } .cal-scroll .cal-table tr { padding-inline: var(--sp-3); }
+  .cal-table .cal-actions { justify-content: flex-start; }
+}
