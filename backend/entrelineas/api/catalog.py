@@ -14,7 +14,8 @@ from .deps import Conn, Read
 
 router = APIRouter(tags=["calendario"])
 Day = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
-SAMPLE = PROGRAM / "docs" / "ejemplos" / "calendario-sintetico"
+SAMPLES = PROGRAM / "docs" / "ejemplos"
+FILES = {"csv": "calendario-sintetico.csv", "json": "calendario-sintetico.json", "blank": "calendario-para-rellenar.csv"}
 
 
 class Strict(BaseModel):
@@ -83,8 +84,8 @@ def import_catalog(conn: Conn, body: Import) -> dict:
     return catalog_import.run(conn, *body.args(), skip_invalid=body.skip_invalid)
 
 
-def _sample(ending: str) -> tuple[str, str]:
-    path = SAMPLE.with_suffix(f".{ending}")
+def _sample(which: str) -> tuple[str, str]:
+    path = SAMPLES / FILES[which]
     try:
         return path.name, path.read_bytes().decode("utf-8")  # tal cual: el CSV lleva BOM y CRLF
     except FileNotFoundError:
@@ -92,7 +93,8 @@ def _sample(ending: str) -> tuple[str, str]:
 
 
 @router.get("/catalog/sample")
-def sample(format: Literal["csv", "json"] = "csv") -> Response:
+def sample(format: Literal["csv", "json", "blank"] = "csv") -> Response:
+    """`blank` es la plantilla para rellenar. Los otros dos son el calendario inventado, marcado como sintético: rellenarlos daría datos de prueba."""
     name, content = _sample(format)
     return Response(
         content,

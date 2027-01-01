@@ -218,6 +218,14 @@ describe('importar un calendario', () => {
     expect(save).toHaveBeenCalledWith({ filename: 'c.csv', content: 'a;b', defaults: { season: '2026/27' }, skip_invalid: false })
     expect(await screen.findByText('Calendario importado')).toBeTruthy()
   })
+  it('la plantilla para rellenar y el ejemplo inventado son dos descargas distintas', async () => {
+    vi.spyOn(api, 'catalogSources').mockResolvedValue([])
+    show('/equipos/competiciones')
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Importar calendario' }))[0])
+    expect((await screen.findByRole('link', { name: 'Descargar plantilla' })).getAttribute('href')).toBe('/api/catalog/sample?format=blank')
+    expect(screen.getByRole('link', { name: 'CSV' }).getAttribute('href')).toBe('/api/catalog/sample?format=csv')
+  })
+
   it('con errores se ven por fila, lo entero no se puede importar y las filas válidas sí', async () => {
     vi.spyOn(api, 'previewCatalog').mockResolvedValue(preview({ stats: { rows: 3, new: 2, updated: 0, unchanged: 0, missing: 0, skipped: 1 }, errors: [{ row: 4, field: 'fecha', message: 'La fecha «31/02» no existe.' }], dropped_columns: ['arbitro'] }))
     const save = vi.spyOn(api, 'importCatalog').mockResolvedValue({ source: catalogSource(), stats: { ...preview().stats, skipped: 1 }, already_imported: false })

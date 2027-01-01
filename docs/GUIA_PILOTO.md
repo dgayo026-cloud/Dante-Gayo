@@ -14,11 +14,13 @@ seguir o parar está en [`COSTES_Y_PILOTO.md`](COSTES_Y_PILOTO.md#propuesta-de-p
 
 3. **Descargar el modelo** en **Ajustes › Modelos y equipo**. Sin él, en vídeo real se escapan muchos jugadores.
 4. **Traer el calendario.** En **Equipos › Competiciones**, pulsa **Importar calendario**. Sirve cualquiera de estos:
-   - el `.ics` de tu equipo, si su ficha en la web de la federación lo ofrece;
-   - la plantilla que se descarga ahí mismo, rellenada a mano. Con las jornadas que vais a grabar basta. Un ejemplo ya relleno, inventado, está en
-     [`ejemplos/calendario-sintetico.csv`](ejemplos/calendario-sintetico.csv).
+   - el `.ics` de tu equipo. Abre la ficha de tu equipo en [fcf.cat](https://www.fcf.cat/ca/competicio) y busca **Calendari (.ics)** cerca del nombre;
+   - la plantilla de **Descargar plantilla**, rellenada en Numbers y exportada como CSV. Basta con las jornadas que vais a grabar; deja en blanco las demás.
 
-   La aplicación **no está conectada a la FCF**. Comprueba tú la categoría y el grupo de esta temporada.
+   Después la aplicación pregunta lo que falte. Copia la competición y el grupo **tal como los escribe la federación**, por ejemplo «Juvenil Primera Divisió»
+   y «Grup 1», y usa siempre el mismo nombre de fuente: así, al importarlo otra vez, se actualiza en lugar de duplicarse.
+
+   La aplicación **no está conectada a la FCF**, y su web no deja entrar a los asistentes de IA: el archivo lo descargas tú.
 5. **Vincular tu equipo.** Búscalo en su grupo y pulsa **Vincular a mi equipo**. Si el club tiene Juvenil A y B, son dos.
 6. **Meter la plantilla** en la ficha del equipo. Basta un alias o un dorsal; el nombre completo no hace falta.
 

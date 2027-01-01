@@ -239,6 +239,13 @@ def test_un_archivo_enorme_se_rechaza(monkeypatch):
     assert err.value.status == 413
 
 
+def test_una_jornada_sin_rellenar_no_es_un_encuentro_y_una_a_medias_si_es_un_error():
+    head = "jornada;fecha;equipo_local;equipo_visitante"
+    sheet = catalog_files.read("a.csv", "\n".join([head, "1;3/10/26;ALFA;BETA", "2;;;", "3;;;", "4;24/10/26;;"]))
+    assert [(r.raw["matchday"], bool(r.errors)) for r in sheet.records] == [("1", False), ("4", True)]
+    assert [w["message"] for w in sheet.warnings] == ["Hay 2 jornadas sin rellenar y no se importan."]
+
+
 def test_una_casilla_de_mas_es_error_de_su_fila():
     sheet = catalog_files.read("a.csv", csv_of(ROW, ROW.replace(";5;", ";6;") + ";algo"))
     assert [len(r.errors) for r in sheet.records] == [0, 1]

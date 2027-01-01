@@ -74,7 +74,8 @@ export function ImportCatalogDialog({ onClose, onDone }: { onClose: () => void; 
       </div>
       {!file && <>
         <p className="small">{t('calendario.ics_ayuda')} <OutLink href="https://www.fcf.cat/ca/competicio">fcf.cat</OutLink></p>
-        <p className="small cal-from"><span>{t('calendario.plantilla')}</span><a className="cal-out" href={api.catalogSampleUrl('csv')} download>CSV<Download size={13} aria-hidden /></a><a className="cal-out" href={api.catalogSampleUrl('json')} download>JSON<Download size={13} aria-hidden /></a></p>
+        <p className="small cal-from"><span>{t('calendario.plantilla')}</span><a className="cal-out" href={api.catalogSampleUrl('blank')} download>{t('calendario.plantilla_descargar')}<Download size={13} aria-hidden /></a></p>
+        <p className="small muted cal-from"><span>{t('calendario.ejemplo_columnas')}</span><a className="cal-out" href={api.catalogSampleUrl('csv')} download>CSV<Download size={13} aria-hidden /></a><a className="cal-out" href={api.catalogSampleUrl('json')} download>JSON<Download size={13} aria-hidden /></a></p>
       </>}
       {file && check.isError && <><ErrorBox error={check.error} onRetry={() => void check.refetch()} /><p className="small muted">{t('calendario.nada_guardado')}</p></>}
       {file && check.isPending && <Loading height={120} label={t('calendario.comprobando')} />}

@@ -13,6 +13,12 @@ nombre del proveedor, en la nota y en `sintetico`. «C.E. Cabrils» aparece como
 El código deja un sitio para una fuente que se pueda consultar sola: `catalog.PROVIDERS`, vacío. Un proveedor es un objeto con
 `fetch(source) -> (nombre, contenido)`, y lo que devuelva pasa por la misma importación que un archivo.
 
+## Rellenarlo a mano
+
+`docs/ejemplos/calendario-para-rellenar.csv` es la plantilla que se baja desde **Importar calendario**: ocho columnas y las jornadas numeradas del 1 al 30.
+Basta con las que se vayan a grabar. Una fila que solo lleva el número de jornada no se importa y se dice cuántas son; una a medias es un error de esa fila.
+La fuente, la temporada, la competición y el grupo se preguntan al importar. No rellenes el calendario sintético: todo lo que salga de él se guarda como dato de prueba.
+
 ## Formato
 
 Un encuentro por fila. Se aceptan CSV (`;`, `,` o tabulador, con o sin BOM), JSON e ICS. Hasta 5 MB y 30.000 encuentros.
@@ -119,8 +125,13 @@ El mismo equipo en otra temporada, o en la copa, es otra inscripción. Se une to
 
 ## Condiciones de uso
 
-**Nada de esto se ha leído en origen.** Desde donde se desarrolló no se podía abrir fcf.cat: lo que sigue viene de extractos de un buscador
-y hay que cotejarlo antes de citarlo. No es asesoría legal.
+Del sitio de la FCF solo se ha leído en origen su [`robots.txt`](https://www.fcf.cat/robots.txt), el 1 de enero de 2027. Dice dos cosas:
+
+- **Los asistentes y rastreadores de IA no pueden leer el sitio**, tampoco cuando actúan a petición de alguien. El aviso legal, pedido desde un programa, respondió 403.
+  Por eso este calendario no lo puede ir a buscar ningún asistente: **lo descarga una persona desde su navegador.**
+- **`/api/` está cerrado a cualquier programa.** La aplicación no lo usa ni debe usarlo sin permiso escrito.
+
+**Lo demás no se ha leído en origen:** viene de extractos de un buscador y hay que cotejarlo antes de citarlo. No es asesoría legal.
 
 - No encontramos ninguna API documentada, exportación masiva ni datos abiertos de competiciones de la FCF. Eso no prueba que no existan.
 - Las fichas públicas de equipo parecen ofrecer «Calendari (.ics)». No lo vimos en una ficha juvenil.
@@ -135,7 +146,7 @@ Lo prudente mientras no haya permiso: descargar a mano el archivo del propio equ
 
 **Al club o a la familia, para empezar ya:**
 
-1. El `.ics` del equipo, descargado de su ficha pública, y la dirección de esa ficha.
+1. El `.ics` del equipo, descargado de su ficha pública, y la dirección de esa ficha. Si no lo ofrece, la plantilla de arriba.
 2. La categoría, la división y el grupo exactos, y si hay equipo B.
 3. Si la intranet del club puede exportar el calendario del grupo.
 

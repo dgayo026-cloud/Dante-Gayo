@@ -86,9 +86,9 @@ convierte también sin el filtro `zscale`, que el FFmpeg de Homebrew no trae, y 
 | Orden | Qué comprueba | Resultado |
 |---|---|---|
 | `cd backend && uv run ruff check .` | Estilo y errores estáticos | Sin avisos |
-| `cd backend && uv run pytest -q` | Backend | 1.346 pasan, 2 se omiten (las que piden los pesos descargados). En tres tandas a la vez, unos 6 minutos |
+| `cd backend && uv run pytest -q` | Backend | 1.348 pasan, 2 se omiten (las que piden los pesos descargados). En tres tandas a la vez, unos 6 minutos |
 | `cd frontend && npx tsc --noEmit -p . && npx oxlint` | Tipos y estilo | Sin avisos |
-| `cd frontend && npx vitest run` | Interfaz | 499 pasan |
+| `cd frontend && npx vitest run` | Interfaz | 500 pasan |
 | `make e2e` | Dos recorridos en Chromium con la aplicación real: uno de un partido y otro de un fin de semana con el equipo | Pasan los 18 pasos del primero y los 16 del segundo |
 | `make bench` | Medidas | [`BENCHMARK.md`](BENCHMARK.md) |
 
@@ -184,6 +184,15 @@ vuelve a abrir. Los que más daño hacían:
 | «First half» de otro programa iba a la primera parte de la lista, aunque fuera la segunda | Va siempre a la 1ª parte |
 | La misma jugada en un trozo y en el partido entero contaba dos veces sin aviso | La bandeja pregunta cuál vale |
 | «Están al revés» no cambiaba las jugadas dejadas para luego | Cambia todo lo que no has revisado |
+
+## Preparar el calendario real (1 de enero de 2027)
+
+- **El calendario de la FCF no se ha podido leer, y no se va a intentar.** Con permiso del usuario se abrió la red a `www.fcf.cat`. Su `robots.txt` excluye por su nombre a los asistentes
+  de IA y cierra `/api/` a todos; el aviso legal respondió 403. Se dejó ahí: ni otro nombre de navegador, ni copias, ni servicios de terceros.
+- **El grupo de esta temporada sigue sin confirmar.** Los extractos de un buscador apuntan a Juvenil Primera Divisió para el equipo A, sin decir el grupo. No se ha escrito en ningún dato.
+- **Plantilla corta para rellenar.** La que se ofrecía era el calendario inventado: 34 columnas y `sintetico = sí`, así que un calendario real hecho sobre ella se habría guardado como
+  dato de prueba. Ahora son dos descargas distintas, y las jornadas sin rellenar no estorban.
+- Los nombres al estilo de la federación («CABRILS, C.E. A», «SPORTING GAVA 2021, FUTBOL CLUB A») se leen bien en un `.ics` inventado. Con uno real sigue sin probarse.
 
 ## Material de prueba y su origen
 

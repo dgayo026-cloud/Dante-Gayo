@@ -31,7 +31,7 @@ export const calendario = {
   equipo_vinculado: '{equipo} ya tiene calendario', equipo_desvinculado: 'Vínculo quitado. El equipo y sus partidos siguen igual.', ver_calendario: 'Ver calendario',
 
   // Importar un calendario
-  importar: 'Importar calendario', importar_ayuda: 'Un archivo CSV, JSON o ICS. Primero ves qué entraría; no se guarda nada hasta que lo confirmas.', elegir_archivo: 'Elegir archivo', probar_ejemplo: 'Probar con un calendario de ejemplo', plantilla: 'Descargar una plantilla para rellenar:',
+  importar: 'Importar calendario', importar_ayuda: 'Un archivo CSV, JSON o ICS. Primero ves qué entraría; no se guarda nada hasta que lo confirmas.', elegir_archivo: 'Elegir archivo', probar_ejemplo: 'Probar con un calendario de ejemplo', plantilla: 'Si no hay archivo, rellena una tabla con las jornadas que vais a grabar y deja en blanco las demás.', plantilla_descargar: 'Descargar plantilla', ejemplo_columnas: 'Todas las columnas que se aceptan, con datos inventados:',
   ics_ayuda: 'Si la página de tu equipo en la web de la federación ofrece «Calendari (.ics)», descárgalo y elígelo aquí.', comprobar: 'Comprobar', comprobando: 'Comprobando el archivo',
   faltan_datos: 'Faltan datos', falta: 'Falta este dato', faltan_datos_ayuda: 'El archivo no los trae. Escríbelos y pulsa «Comprobar».', mas_datos: 'Añadir datos que el archivo no trae', mas_datos_ayuda: 'Es opcional. Lo que diga el archivo manda.',
   d_provider: 'Fuente', d_provider_ayuda: 'Elige la misma de siempre para actualizar su calendario.', fuente_nueva: 'Una fuente nueva', d_provider_name: 'Nombre de la fuente', d_provider_name_ayuda: 'De dónde has sacado el archivo',

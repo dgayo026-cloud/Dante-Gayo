@@ -307,8 +307,11 @@ def _read_csv(text: str) -> Sheet:
             translate(title)
         if repeated := next((k for i, k in enumerate(header) if k and k in header[:i]), None):
             raise unreadable(f"La columna «{label(repeated)}» está repetida, o hay dos que dicen lo mismo.")
+        unfilled = 0
         for cells in reader:
-            if any(c.strip() for c in cells):
+            if len(cells) == len(header) and [k for k, c in zip(header, cells, strict=True) if c.strip()] == ["matchday"]:
+                unfilled += 1  # la plantilla trae las jornadas numeradas: las que nadie ha rellenado no son un encuentro
+            elif any(c.strip() for c in cells):
                 record = Record(reader.line_num, {k: c.strip() for k, c in zip(header, cells, strict=False) if k})
                 if any(c.strip() for c in cells[len(header) :]):
                     record.fail(None, "La fila tiene más casillas que la cabecera: puede haber un separador de más.")
@@ -321,6 +324,8 @@ def _read_csv(text: str) -> Sheet:
                     raise too_many()
     except csv.Error as exc:
         raise unreadable("El CSV está mal formado: revisa que las comillas se abran y se cierren.", str(exc)) from exc
+    if unfilled and sheet.records:
+        sheet.warn(None, "matchday", "Hay una jornada sin rellenar y no se importa." if unfilled == 1 else f"Hay {unfilled} jornadas sin rellenar y no se importan.")
     sheet.columns = {k for k in header if k}
     if "matchday" not in sheet.columns:
         raise unreadable("Falta la columna «jornada».")

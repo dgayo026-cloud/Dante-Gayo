@@ -122,7 +122,7 @@ export const api = {
   previewCatalog: (b: { filename: string; content: string; defaults?: T.CatalogDefaults }) => http<T.CatalogPreview>('POST', `/catalog/preview`, b),
   /** Todo o nada: con una fila mal no se guarda ninguna, salvo que se pida `skip_invalid`. */
   importCatalog: (b: { filename: string; content: string; defaults?: T.CatalogDefaults; skip_invalid?: boolean }) => http<{ source: T.CatalogSource; stats: T.CatalogStats; already_imported: boolean }>('POST', `/catalog/import`, b),
-  catalogSampleUrl: (format: 'csv' | 'json') => `/api/catalog/sample${qs({ format })}`,
+  catalogSampleUrl: (format: 'csv' | 'json' | 'blank') => `/api/catalog/sample${qs({ format })}`,
   catalogSample: () => http<{ filename: string; content: string }>('GET', `/catalog/sample/content`),
   catalogFilters: (q: T.CatalogFilterQuery = {}) => http<T.CatalogFilters>('GET', `/catalog/filters`, undefined, q),
   catalogGroup: (id: T.Id, project_id: T.Id) => http<T.CatalogGroup>('GET', `/catalog/groups/${id}`, undefined, { project_id }),

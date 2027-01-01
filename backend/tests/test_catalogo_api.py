@@ -32,6 +32,24 @@ def test_la_muestra_se_descarga_y_se_importa(client, sample, pid):
     assert (seen["already_imported"], seen["errors"], seen["warnings"]) == (True, [], [])
 
 
+def test_la_plantilla_para_rellenar_no_es_el_ejemplo_inventado(client, pid):
+    r = client.get("/api/catalog/sample", params={"format": "blank"})
+    assert 'filename="calendario-para-rellenar.csv"' in r.headers["content-disposition"]
+    text = r.content.decode("utf-8")
+    body = {"filename": "mio.csv", "content": text}
+    assert client.post("/api/catalog/preview", json=body).json()["error"]["message"] == "El archivo no trae ningún encuentro."
+    body["content"] = text.replace("1;;;;;;;", "1;26/9/26;16:30;ALFA, C.E. A;BETA, C.F. A;;2;1", 1).replace("2;;;;;;;", "2;;;GAMMA, C.E. A;ALFA, C.E. A;;;", 1)
+    assert client.post("/api/catalog/preview", json=body).json()["needs"] == ["provider", "consulted_at", "season", "competition", "group"]
+    given = {"provider": "a-mano", "provider_name": "A mano", "consulted_at": "2027-01-01", "season": "2026/27", "competition": "Juvenil", "group": "Grup 1"}
+    done = client.post("/api/catalog/import", json=body | {"defaults": given}).json()
+    assert (done["source"]["is_synthetic"], done["stats"]["new"], done["stats"]["skipped"]) == (False, 2, 0)
+    seen = client.get("/api/catalog/fixtures", params={"project_id": pid}).json()["fixtures"]
+    assert sorted((f["matchday"], f["date"], f["status"], f["home"]["name"]) for f in seen) == [
+        (1, "2026-09-26", "played", "ALFA, C.E. A"),
+        (2, None, "scheduled", "GAMMA, C.E. A"),
+    ]
+
+
 def test_la_muestra_tiene_los_casos_que_hay_que_ensenar(client, sample, pid):
     fixtures = client.get("/api/catalog/fixtures", params={"project_id": pid}).json()["fixtures"]
     assert {f["status"] for f in fixtures} == {"played", "scheduled", "postponed", "canceled"}
