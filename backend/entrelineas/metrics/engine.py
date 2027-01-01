@@ -30,6 +30,7 @@ from .scope import (
     SCORE_STATES,
     Coverage,
     MatchScope,
+    Needs,
     PeriodTime,
     Scope,
     load,
@@ -81,16 +82,22 @@ def _to_review(m: Metric) -> str:
     return f"Etiqueta y marca como revisado: {'; '.join(items)}." if items else ""
 
 
-def unmatched(cov: Coverage) -> str:
-    """Hay revisión de verdad, pero solo consta cuánto jugó: no se sabe si coincide con su tiempo en el campo."""
-    return (f"Hay {_minutes(cov.loose_s / 60)} min revisados, pero solo consta que jugó {_minutes(cov.scope_s / 60)} min, no en cuáles estuvo en el campo. "
-            "Marca sus tramos para saber qué se ha observado.")
+def unmeasured(parts: list[MatchScope], needs: Needs, cov: Coverage) -> str | None:
+    """Por qué hay revisión y, aun así, ningún minuto observado. None si es que falta revisar: pedirlo cuando ya está hecho no lleva a nada."""
+    if cov.observed_s > 0:
+        return None
+    if cov.loose_s > 0:
+        return (f"Hay {_minutes(cov.loose_s / 60)} min revisados, pero solo consta que jugó {_minutes(cov.scope_s / 60)} min, no en cuáles estuvo en el campo. "
+                "Marca sus tramos para saber qué se ha observado.")
+    if any(p.reviewed_untimed(needs) for p in parts):
+        return "Hay tramos revisados, pero el vídeo es un montaje sin minuto de partido: no se puede medir. Escribe con qué minuto empieza cada tramo."
+    return None
 
 
 def _status(m: Metric, s: Scope, r: Result, cov: Coverage) -> tuple[str, float | None, str | None]:
     """(estado, valor, motivo). Es la única regla de estados de la aplicación."""
     seen = cov.observed_s > 0
-    lost = unmatched(cov) if cov.loose_s > 0 and not seen else None
+    lost = unmeasured(s.parts, m.needs, cov)
     pending = lost or f"Sin etiquetar ni revisar: no es un cero. {r.doubt or _to_review(m)}".strip()
     enough = cov.ratio is not None and cov.ratio >= s.criteria["coverage_complete"]
     if r.missing:
@@ -103,7 +110,9 @@ def _status(m: Metric, s: Scope, r: Result, cov: Coverage) -> tuple[str, float |
         aside = f" Hay {r.unknown:g} sin resultado conocido." if r.unknown else ""
         return "unavailable", None, f"El denominador es cero ({m.denominator[0].lower()}{m.denominator[1:]}).{aside}"
     empty = r.value == 0 and not r.size and not r.observed
-    if empty and not seen and not r.exact and not r.unknown:
+    if empty and not seen and not r.exact:
+        if r.unknown:
+            pending = " ".join(x for x in (f"Hay {r.unknown:g} sin resultado conocido{'' if lost else ' y nada revisado'}: no se sabe si es cero.", lost, r.doubt) if x)
         return "pending", None, pending
     notes = [r.doubt] if r.doubt else []
     if empty and r.unknown:
@@ -127,7 +136,8 @@ def _compatible(m: Metric, s: Scope) -> list[tuple[MatchScope, PeriodTime, Cover
 
 
 def _rate(m: Metric, s: Scope, r: Result, cov: Coverage, status: str) -> dict[str, Any] | None:
-    """Tasa sobre los minutos revisados. Numerador y denominador salen siempre del mismo tiempo y de los mismos partidos.
+    """Tasa sobre los minutos revisados. Numerador y denominador salen siempre del mismo tiempo y de los mismos partidos. Si ninguna de sus
+    acciones cae ahí no hay tasa: un cero al lado de acciones confirmadas sería falso.
 
     Lo que se mide sobre su propio tiempo (carga observada) va por minuto: no se extrapola al partido."""
     if not m.rate or status in ("pending", "unavailable") or cov.observed_s <= 0:
@@ -144,16 +154,25 @@ def _rate(m: Metric, s: Scope, r: Result, cov: Coverage, status: str) -> dict[st
     observed = sum(c.observed_s + c.over_s for _, _, c in used) / 60
     whole = {p.id for p, _, c in used if not c.over_s and c.ratio is not None and c.ratio >= 1 - 1e-9}
     times = {p.id: (p, time) for p, time, _ in used}
-    n = r.size if len(whole) == len(s.parts) else sum(
-        1 for e in r.events if e["match_id"] in times and (e["match_id"] in whole or times[e["match_id"]][0].in_time(e, times[e["match_id"]][1])))
+
+    def inside(e: db.Row) -> bool:
+        p, time = times.get(e["match_id"], (None, {}))
+        # La que no tiene minuto solo se sabe dentro si se revisó todo.
+        return p is not None and (p.in_time(e, time) or (p.id in whole and e["clock"]["period_s"] is None))
+
+    n = sum(1 for e in r.events if inside(e))
+    if r.size and not n:
+        which = "su única acción no cae" if r.size == 1 else f"ninguna de sus {r.size} acciones cae"
+        return {"value": None, "per_min": per, "label": f"Sin tasa: {which} en los {_minutes(observed)} min revisados"}
     matches = len(s.parts) + len(s.without_video)
     subset = f"; {len(used)} de {matches} partidos" if len(used) < matches else ""
+    some = f"{n} de sus {r.size} acciones" if n < r.size else ""
     if not all(c.played_known for _, _, c in used):
-        label = f"por {per} min revisados ({_minutes(observed)} min; no constan los minutos jugados{subset})"
+        label = f"por {per} min revisados ({_minutes(observed)} min; no constan los minutos jugados{subset}{some and f'; {some}'})"
     elif cov.bounded and not subset and cov.ratio is not None and cov.ratio >= s.criteria["coverage_complete"]:
-        label = f"por {per} min"
+        label = f"por {per} min{some and f' ({some})'}"
     else:
-        label = f"por {per} min del tramo observado ({_minutes(observed)} de {_minutes(cov.scope_s / 60)} min{subset})"
+        label = f"por {per} min del tramo observado ({_minutes(observed)} de {_minutes(cov.scope_s / 60)} min{subset}{some and f'; {some}'})"
     if observed < s.criteria["small_sample_min"]:
         label += ", muestra pequeña"
     return {"value": _round(n / observed * per), "per_min": per, "label": label}
@@ -191,14 +210,15 @@ def _small_sample(m: Metric, s: Scope, r: Result) -> str | None:
 
 
 def _value(m: Metric, s: Scope) -> db.Row:
-    r = Result(None, missing=reason) if (reason := _not_applicable(m, s)) else m.compute(s) if s.parts else Result(None)
+    usable = bool(s.parts or (m.declared and s.without_video))
+    r = Result(None, missing=reason) if (reason := _not_applicable(m, s)) else m.compute(s) if usable else Result(None)
     cov = r.coverage or s.coverage(m.needs)
     gap = goals_missing(m, s) if r.size or cov.observed_s > 0 else None
     r.doubt = " ".join(x for x in (r.doubt, _undecided(m, s), gap) if x) or None
     status, value, why = _status(m, s, r, cov)
     small = _small_sample(m, s, r) if value is not None else None
     why = " ".join(x for x in (why, small) if x) or None
-    if not s.parts:
+    if not usable:
         why = "No hay vídeo: no se ha podido observar nada." if s.without_video else "Ningún partido cumple los filtros elegidos."
     counted = status != "pending" and not r.missing     # con denominador cero sí se enseñan los dos términos
     sources = dict.fromkeys(("manual", "auto", "import"), 0)
@@ -494,6 +514,9 @@ def _row_note(m: Metric, cells: list[db.Row], columns: list[db.Row], played: lis
         if all(cell["rate"] and cell["rate"]["value"] is not None for cell in cells):
             return True, "Minutos distintos: compara la tasa, no el total."
         return False, "Los minutos observados son distintos y no hay tasa para todos."
+    unrated = [x["label"] for x, cell in zip(columns, cells, strict=True) if not cell["rate"] or cell["rate"]["value"] is None]
+    if m.rate and unrated and any(cell["rate"] for cell in cells):
+        return False, f"No hay tasa de {', '.join(unrated)}, y los totales solos no se pueden comparar."
     if max(ratios) - min(ratios) > c["compare_coverage_gap"]:
         return True, "La cobertura es muy distinta: cada valor describe solo su tramo observado."
     return True, None

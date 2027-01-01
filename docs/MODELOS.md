@@ -315,6 +315,30 @@ siguiente que hay que mejorar.
 El fallo del rojo de Linz está corregido **después de medir**. Repetido por la misma vía, ese minuto pasa de 0 a 2 aciertos en 2 propuestas, y sus dos minutos anteriores siguen en 0. Las
 tablas de arriba y `BENCHMARK.md` conservan la medida original.
 
+### Dos mejoras del balón, comparadas
+
+Las dos buscan que el balón se vea más veces. Se midieron con el Rápido sobre **las mismas etiquetas** y con el mismo razonamiento detrás, en los 12 minutos de los cuatro partidos:
+
+- **Más permisivo.** Los mosaicos aceptan balones con menos confianza (0,05 en vez de 0,12).
+- **Ventanas.** Tras cada fotograma se mira otra vez de cerca, a tamaño natural, donde debería estar el balón según lo último visto (`vision/focus.py`). Cuesta entre un 5 y un 10 %
+  más de tiempo.
+
+| | Contactos con el balón seguido | Tiempo con balón seguido, 0:00–2:00 / 2:00–3:00 | Jugadas 0:00–2:00 | Jugadas 2:00–3:00 | Las 280: aciertan de lo propuesto / encuentran / F1 |
+|---|---|---|---|---|---|
+| Como está | 106 de 206 | 51 % / 44 % | 65 / 92 / 172 | 8 / 18 / 108 | 66 % / 26 % / 0,37 |
+| Más permisivo | 112 de 206 | 52 % / 49 % | 56 / 84 / 172 | 10 / 28 / 108 | 59 % / 24 % / 0,34 |
+| Ventanas | 110 de 206 | 55 % / 51 % | 59 / 74 / 172 | 10 / 18 / 108 | 75 % / 25 % / 0,37 |
+| Las dos | 119 de 206 | 57 % / 52 % | 58 / 92 / 172 | 12 / 24 / 108 | 60 % / 25 % / 0,35 |
+
+Jugadas: aciertos / propuestas / reales, con 1 s de margen. «Como está» lleva ya el arreglo del rojo de Linz, y por eso no coincide con la tabla de más arriba.
+
+**Ninguna se ha activado.** Las dos siguen mejor el balón y ninguna encuentra más jugadas en conjunto: ver el balón un poco más no basta, porque una jugada necesita dos contactos
+seguidos y saber de quién son. Ser más permisivo, además, propone peor. Las ventanas proponen menos y se equivocan menos, pero la diferencia son unas pocas jugadas en cuatro partidos que
+ya se habían mirado: no llega para decidir. Con umbrales más bajos (0,02) tampoco cambia.
+
+Las ventanas quedan en el banco para probarlas con un vídeo nuevo, sobre tus etiquetas: `--perfil rapido --perfil rapido+ventanas` ([`BENCHMARK.md`](BENCHMARK.md#mide-tu-propio-vídeo)).
+Solo si ahí encuentran más, o igual con menos errores, tiene sentido activarlas.
+
 ### Lo que salió en la primera medida
 
 Dos partidos se reservaron: su referencia se cerró y se subió al repositorio antes de ejecutar nada. **En los dos, la primera medida fue de cero propuestas**:

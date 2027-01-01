@@ -151,6 +151,21 @@ def test_parte_y_minuto_se_llevan_al_video(client, conn, m):
     assert "no está en ningún tramo" in r["errors"][0]["message"] and "no cae dentro" in r["errors"][1]["message"]
 
 
+def test_el_numero_de_la_parte_no_es_su_sitio_en_la_lista(client, conn, m):
+    db.update(conn, "periods", m.h1["id"], {"ord": 3})       # borrada y vuelta a añadir
+    text = "type;period;period_time\npass;1;10:00\npass;2;12:00\n"
+    assert counts(send(client, m, text)) == (2, 0, 0, 0) and [e["t"] for e in events.load(conn, match_ids=[m.id])] == [660.0, 4320.0]
+    r = send(client, m, "type;period;period_time\npass;3;1:00\n")
+    assert [(e["row"], e["field"]) for e in r["errors"]] == [(2, "period")], "la 3 es la prórroga, que no hay"
+    block = db.insert(conn, "periods", {"match_id": m.id, "kind": "BLOCK", "name": "Parte 3", "ord": 4, "clock_start_s": 5400})
+    assert "no está en ningún tramo" in send(client, m, "type;period;period_time\npass;3;1:00\n")["errors"][0]["message"], "una parte libre detrás sí es la 3"
+    conn.execute("DELETE FROM periods WHERE id=?", (block["id"],))
+    # Con cuartos no hay tipo que lo diga: cuenta el orden en que se juegan.
+    conn.execute("UPDATE periods SET kind='Q', name='Q-' || kind")
+    send(client, m, "type;period;period_time\npass;1;20:00\npass;2;22:00\n")
+    assert [e["t"] for e in events.load(conn, match_ids=[m.id])] == [660.0, 1260.0, 4320.0, 4920.0]
+
+
 @pytest.mark.parametrize(("text", "seconds"), [("63", 3780.0), ("63:12", 3792.0), ("45+2:10", 2830.0), ("45+2", 2820.0)])
 def test_minutos(text, seconds):
     assert parse_minute(text) == seconds
@@ -205,6 +220,44 @@ def test_quien_ya_juega_se_encuentra_por_dorsal_y_equipo(client, conn, make, m):
     assert counts(r) == (0, 0, 0, 1) and "puede ser otra persona" in r["errors"][0]["message"]
     assert db.one(conn, "SELECT count(*) AS n FROM players")["n"] == before
     assert counts(send(client, m, f"type;t;player_id\ntouch;3;{twin['id']}\n")) == (1, 0, 0, 0), "por identificador sí"
+
+
+def test_el_dorsal_de_cada_rato_dice_de_quien_es(client, conn, make, m):
+    """Ada lleva el 8 y sale en el 55:00. Carla entra con ese 8, y Bea pasa del 6 al 20 en el 75:00."""
+    sub = make.player(m.project_id, "Carla", team_id=m.home["id"])
+    def stints(player, *rows, **kw):
+        row = db.one(conn, "SELECT id FROM participations WHERE player_id=?", (player["id"],)) or db.insert(conn, "participations", {"match_id": m.id, "player_id": player["id"], "team_id": m.home["id"], **kw})
+        db.update(conn, "participations", row["id"], {"stints": [{"period_id": p["id"], "start_s": a, "end_s": b, "number": n} for p, a, b, n in rows]})
+    stints(m.me, (m.h1, 0, None, None), (m.h2, 0, 600, None))
+    stints(sub, (m.h2, 600, None, 8), number=12)
+    stints(m.mate, (m.h1, 0, None, None), (m.h2, 0, 1800, None), (m.h2, 1800, None, 20))
+    head = "type;minute;period;team;player_number\n"
+    r = send(client, m, head + "pass;50:00;H2;Local;8\npass;55:00;H2;Local;8\npass;79:00;H2;;8\npass;79:00;H2;Local;20\npass;79:30;H2;Local;6\npass;79:40;H2;Local;12\n")
+    assert counts(r) == (6, 0, 0, 0), r
+    assert [e["player_name"] for e in sorted(events.load(conn, match_ids=[m.id]), key=lambda e: (e["t"], e["player_name"]))] == ["Ada Peña", "Carla", "Bea", "Carla", "Bea", "Carla"]
+    # También como segundo jugador, y con un nombre que no está en la lista.
+    conn.execute("DELETE FROM events")
+    assert counts(send(client, m, "type;minute;period;team;player;player_number;secondary_player\npass;79:00;H2;Local;C. López;8;20\n")) == (1, 0, 0, 0)
+    e, = events.load(conn, match_ids=[m.id])
+    assert e["player_name"] == "Carla" and [p["player_id"] for p in e["participants"]] == [m.mate["id"]]
+    # Si el minuto no lo aclara, se pregunta y se dice qué falta.
+    r = send(client, m, "type;t;team;player_number\npass;3000;Local;8\n")
+    assert [(e["field"], e["message"]) for e in r["errors"]] == [("player_number", "Hay 2 jugadores que encajan con el dorsal 8. Añade el nombre para distinguirlos.")]
+    rival = make.player(m.project_id, "Zoe", team_id=m.away["id"])
+    db.insert(conn, "participations", {"match_id": m.id, "player_id": rival["id"], "team_id": m.away["id"], "number": 6})
+    assert "Añade el equipo o el nombre" in send(client, m, "type;t;player_number\npass;700;6\n")["errors"][0]["message"]
+
+
+def test_una_jugada_que_ya_esta_tambien_se_avisa_con_nuestro_csv(client, conn, make, m):
+    mine = events.create(conn, m.id, {"type": "pass", "t": 700.0, "player_id": m.me["id"]})
+    clip = make.asset(m.id, 600.0, ord=1, filename="trozo.mp4")
+    db.insert(conn, "segments", {"match_id": m.id, "asset_id": clip["id"], "period_id": m.h1["id"], "kind": "play", "t_start": 0, "t_end": 600, "period_start_s": 600.0})
+    # El trozo empieza en el 10:00, que en el completo es el segundo 660: su segundo 41,5 es el 701,5.
+    text = "type;t;video;player\npass;700,4;prueba.mp4;Ada Peña\npass;700,4;prueba.mp4;Bea\nshot;700,4;prueba.mp4;\npass;41,5;trozo.mp4;\npass;300;trozo.mp4;\n"
+    r = send(client, m, text, dry_run=True)
+    assert [(d["row"], d["event_id"]) for d in r["possible_duplicates"]] == [(2, mine["id"]), (5, mine["id"])], r
+    assert "a 0,4 s." in r["possible_duplicates"][0]["message"] and "en otro vídeo" in r["possible_duplicates"][1]["message"] and "a 1,5 s." in r["possible_duplicates"][1]["message"]
+    assert counts(send(client, m, text)) == (5, 0, 0, 0), "se avisa, pero entra: nada se une solo"
 
 
 def test_tipo_desconocido_entra_como_propio_con_aviso(client, conn, m):

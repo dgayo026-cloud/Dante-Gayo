@@ -108,7 +108,7 @@ def search(conn: sqlite3.Connection, *, project_id: str | None = None, season: s
            kind: str | None = None, q: str | None = None, competition: str | None = None, group: str | None = None, competition_kind: str | None = None,
            date_from: str | None = None, date_to: str | None = None, format: str | None = None) -> list[dict[str, Any]]:
     where, params = ["1"], {}
-    simple = {"project_id": project_id, "season": season, "kind": kind, "competition": competition, "group_name": group, "competition_kind": competition_kind, "format": format}
+    simple = {"project_id": project_id, "kind": kind, "competition": competition, "group_name": group, "competition_kind": competition_kind, "format": format}
     for column, value in simple.items():
         if value:
             where.append(f"m.{column} = :{column}")
@@ -131,6 +131,10 @@ def search(conn: sqlite3.Connection, *, project_id: str | None = None, season: s
             OR EXISTS (SELECT 1 FROM events e, json_each(e.tags) j WHERE e.match_id=m.id AND j.value = :tag AND e.review_status <> 'rejected'))""")
         params["tag"] = tag
     rows = db.rows(conn, f"SELECT m.* FROM matches m WHERE {' AND '.join(where)} ORDER BY m.date IS NULL, m.date DESC, m.created_at DESC", params)
+    if season:
+        from . import season as seasons  # también usa este módulo
+        same = seasons.of_season(conn, [r["id"] for r in rows], season)
+        rows = [r for r in rows if r["id"] in same]
     found = summaries(conn, rows)
     if status:
         found = [m for m in found if m["status"] == status]
@@ -262,7 +266,7 @@ def update(conn: sqlite3.Connection, match_id: str, patch: db.Row) -> None:
 def _change_teams(conn: sqlite3.Connection, old: db.Row, row: db.Row) -> None:
     """Corregir quién jugó, como un paso que se puede deshacer. Lo etiquetado sigue a su equipo y lo de uno nunca acaba en el otro (`journal.team_moves`).
 
-    Si un equipo cambia de lado, van con él el sentido de ataque, cuál es el tuyo y el marcador: en el vídeo no ha cambiado nada."""
+    Si un equipo cambia de lado, van con él el sentido de ataque, cuál es el tuyo, el marcador y la camiseta: en el vídeo no ha cambiado nada."""
     home, away = journal.SIDES
     new = {**old, **row}
     moves = journal.team_moves(old, new)
@@ -288,6 +292,8 @@ def _change_teams(conn: sqlite3.Connection, old: db.Row, row: db.Row) -> None:
                 patch["own_side"] = other[old["own_side"]]
             if not {"score_home", "score_away"} & set(row):
                 patch |= {"score_home": old["score_away"], "score_away": old["score_home"]}
+            if old["kits"]:
+                patch["kits"] = {to: old["kits"][side] for side, to in (("home", "away"), ("away", "home")) if old["kits"].get(side)}
             for p in db.rows(conn, "SELECT id, home_attacks FROM periods WHERE match_id=? AND home_attacks IS NOT NULL", (old["id"],)):
                 ch.update("periods", p["id"], {"home_attacks": other[p["home_attacks"]]})
         ch.change_teams(patch)

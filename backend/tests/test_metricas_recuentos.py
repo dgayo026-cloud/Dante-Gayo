@@ -55,13 +55,104 @@ def test_por_90_con_cobertura_completa_y_parcial(conn, make):
     v = m.ask("recoveries")
     # Revisados 30 de 60 min y dentro hay 3 (minutos 5, 10 y 15): 3 ÷ 30 × 90 = 9. El 40 y el de la 2ª parte no entran en la tasa.
     assert (v["value"], v["status"]) == (5, "partial")
-    assert v["rate"] == {"value": 9.0, "per_min": 90, "label": "por 90 min del tramo observado (30 de 60 min)"}
+    assert v["rate"] == {"value": 9.0, "per_min": 90, "label": "por 90 min del tramo observado (30 de 60 min; 3 de sus 5 acciones)"}
     assert v["coverage"] == {"observed_min": 30, "scope_min": 60, "ratio": 0.5, "basis": "minutos jugados"}
     m.review(at(1, 30), at(1, 45), "defence")
     m.review(at(2, 0), at(2, 45), "*")                    # revisado de más: solo cuentan sus 15 min
     v = m.ask("recoveries")
     # 5 en 60 min jugados y revisados: 5 ÷ 60 × 90 = 7,5.
     assert (v["value"], v["status"], v["reason"], v["rate"]) == (5, "ok", None, {"value": 7.5, "per_min": 90, "label": "por 90 min"})
+
+
+def test_acciones_fuera_de_lo_revisado_no_dan_una_tasa_cero(conn, make):
+    """3 recuperaciones en la 1ª parte y revisada solo la 2ª: no son 0 por 90. Con 2 más dentro, la tasa sale de esas 2 y lo dice."""
+    m = match_with_player(conn, make, stints=FULL)
+    for minute in (5, 10, 15):
+        m.tag("recovery", at(1, minute))
+    m.review(at(2, 0), at(2, 45), "defence")
+    v = m.ask("recoveries")
+    assert (v["value"], v["rate"]) == (3, {"value": None, "per_min": 90, "label": "Sin tasa: ninguna de sus 3 acciones cae en los 45 min revisados"})
+    for minute in (5, 10):
+        m.tag("recovery", at(2, minute))
+    v = m.ask("recoveries")
+    assert (v["value"], v["rate"]) == (5, {"value": 4.0, "per_min": 90, "label": "por 90 min del tramo observado (45 de 90 min; 2 de sus 5 acciones)"})   # 2 ÷ 45 × 90
+    # Sin ninguna acción confirmada y con minutos revisados, el cero sí se ha observado.
+    m.review(at(2, 0), at(2, 45), "participation")
+    assert m.ask("losses")["rate"]["value"] == 0
+
+
+def test_casi_todo_revisado_no_esconde_lo_que_queda_fuera(conn, make):
+    """88 de 90 min llegan para dar el partido por revisado, pero su única recuperación está en los 2 que faltan."""
+    m = match_with_player(conn, make, stints=FULL)
+    m.tag("recovery", at(1, 1))
+    m.review(at(1, 2), at(1, 45), "defence")
+    m.review(at(2, 0), at(2, 45), "defence")
+    v = m.ask("recoveries")
+    assert (v["value"], v["status"], v["rate"]["value"], v["rate"]["label"]) == (1, "ok", None, "Sin tasa: su única acción no cae en los 88 min revisados")
+    m.tag("recovery", at(2, 10))
+    assert m.ask("recoveries")["rate"] == {"value": round(1 / 88 * 90, 4), "per_min": 90, "label": "por 90 min (1 de sus 2 acciones)"}
+
+
+@pytest.mark.parametrize("until", [44, 45])
+def test_la_tasa_no_cambia_de_regla_al_revisar_el_ultimo_minuto(conn, make, until):
+    """Entra en el 60 y hay 3 recuperaciones suyas en el 5, 6 y 7. Con 29 o con 30 de sus 30 min revisados, ninguna es de esos minutos."""
+    m = match_with_player(conn, make, stints=(("h2", 900, None),))
+    for minute in (5, 6, 7):
+        m.tag("recovery", at(1, minute))
+    m.review(at(2, 15), at(2, until))
+    rate = m.ask("recoveries")["rate"]
+    assert (rate["value"], rate["label"]) == (None, f"Sin tasa: ninguna de sus 3 acciones cae en los {until - 15} min revisados")
+
+
+@pytest.mark.parametrize("reviewed", [False, True])
+def test_sin_ningun_resultado_apuntado_no_hay_cero(conn, make, reviewed):
+    """4 pases y un tiro sin resultado: no se sabe si alguno llegó, fue a puerta o entró, se haya revisado o no."""
+    m = match_with_player(conn, make, stints=FULL)
+    passes = [m.tag("pass", at(1, 5 + i), xy=(40, 34), to=(70, 34))["id"] for i in range(4)]
+    m.tag("shot", at(1, 20))
+    m.tag("shot", at(1, 30), team=m.away)
+    if reviewed:
+        m.review_all(scope="all")
+    v = m.ask("passes", "passes_completed", "passes_progressive", "goals", "shots_on_target", "shots_blocked", "shots_faced")
+    assert v["passes"]["value"] == 4
+    for id_, n in (("passes_completed", 4), ("passes_progressive", 4), ("goals", 1), ("shots_on_target", 1), ("shots_blocked", 1), ("shots_faced", 1)):
+        x = v[id_]
+        assert (x["value"], x["status"], x["rate"], x["unknown"]) == (None, "unavailable", None, n), id_
+        assert x["reason"] == f"Sin resultado apuntado: {n} de {n}. Ponlo en cada jugada.", id_
+    assert v["passes_completed"]["event_ids"] == passes         # lo que se abre son las que faltan por completar
+    # Con que uno lo tenga ya hay algo que contar, y lo que falta se sigue diciendo.
+    m.tag("pass", at(1, 15), "success")
+    assert (m.ask("passes_completed")["value"], m.ask("passes_completed")["unknown"]) == (1, 4)
+
+
+def test_lo_que_depende_de_completar_el_pase_tampoco_es_cero_sin_resultados(conn, make):
+    """Las que salen de otra pregunta o de otro pase: sin saber si los suyos llegaron, tampoco se sabe si hubo alguno."""
+    m = match_with_player(conn, make, stints=FULL)
+    mate = make.player(m.s.project_id, "Mate Prova", team_id=m.home)["id"]
+    for i in range(3):
+        m.tag("pass", at(1, 5 + i), xy=(40, 34), to=(70, 60), receiver=mate)
+    m.tag("pass", at(1, 7) + 4, "success", who=mate, attrs={"assist": True})
+    m.review_all(scope="all")
+    ids = ("passes_key", "passes_vertical", "passes_line_break", "pass_receivers", "lane_changes", "second_assists")
+    v = m.ask(*ids)
+    for id_ in ids:
+        assert (v[id_]["value"], v[id_]["status"]) == (None, "unavailable"), id_
+    assert "Sin resultado apuntado: 3 de 3" in v["passes_key"]["reason"] and "1 de 1" in v["second_assists"]["reason"]
+
+
+def test_un_cero_con_resultados_sin_apuntar_exige_haber_revisado(conn, make):
+    m = match_with_player(conn, make, stints=FULL)
+    m.tag("pass", at(1, 5), "incomplete")
+    m.tag("pass", at(1, 6))
+    v = m.ask("passes_completed")
+    assert (v["value"], v["status"], v["reason"]) == (None, "pending", "Hay 1 sin resultado conocido y nada revisado: no se sabe si es cero.")
+    m.review_all()
+    v = m.ask("passes_completed")
+    assert (v["value"], v["status"], v["reason"]) == (0, "partial", "Hay 1 sin resultado conocido: puede que no sea cero.")
+    m.tag("pass", at(1, 7), "unknown")                          # «No se ve» no se puede completar: no se pide
+    events.delete(conn, db.one(conn, "SELECT id FROM events WHERE outcome='incomplete'")["id"])
+    events.delete(conn, db.one(conn, "SELECT id FROM events WHERE outcome IS NULL")["id"])
+    assert m.ask("passes_completed")["reason"] == "No se ve el resultado: 1 de 1."
 
 
 def test_sin_minutos_jugados_la_tasa_lo_dice(conn, make):

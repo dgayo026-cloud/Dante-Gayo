@@ -11,6 +11,7 @@ from ..config import Settings, get_settings
 from ..errors import AppError
 from . import models
 from .detect import BasicConfig, BasicDetector, Detector, TileConfig, YoloxConfig, YoloxDetector
+from .focus import BallFocus
 
 # La más lenta de las dos tandas medidas con `entrelineas bench --caso real_jugadas` (ver docs/MODELOS.md). Se sustituye por lo medido en cada equipo.
 REFERENCE = "referencia: CPU de 4 núcleos, partido real a 1920 × 1080"
@@ -40,6 +41,8 @@ PROFILES: dict[str, Profile] = {p.id: p for p in (
 # El que se propone si está instalado. En vídeo real de grada el básico ve entre el 2 y el 70 % de los jugadores (docs/MODELOS.md).
 RECOMMENDED = "rapido"
 # Por debajo de 5 Hz alguien que esprinta ya no se solapa consigo mismo entre dos fotogramas.
+# Ajustes que no están en ningún perfil porque no han demostrado dar más jugadas buenas (docs/MODELOS.md). Solo se prueban con el banco.
+TRIALS = {"ventanas": "ball_focus"}
 _LIMITS = {"hz": (5.0, 30.0), "max_width": (320, 3840), "view_px": (208, 1280), "min_conf": (.05, .9)}
 
 
@@ -51,6 +54,9 @@ def resolve(profile_id: str, overrides: dict[str, Any] | None = None) -> dict[st
         raise AppError("perfil_desconocido", "Ese perfil de análisis no existe.", {"profile": profile_id, "perfiles": list(PROFILES)}, status=422)
     config = dict(profile.config)
     for key, value in (overrides or {}).items():
+        if key == "ball_focus" and value is True and profile.model_id and config["ball"]:
+            config[key] = True      # solo consta si se pide: así lo ya analizado sin ella se sigue reutilizando
+            continue
         low, high = _LIMITS.get(key, (None, None))
         ok = key in config and key != "detector" and (
             isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high if low is not None
@@ -72,7 +78,10 @@ def build_detector(config: dict[str, Any], settings: Settings | None = None) -> 
     people = TileConfig(view_px=config["view_px"], min_conf=config["min_conf"])
     # El balón se busca con la misma ventana (así no se repite la inferencia) pero con umbral, fusión y tamaño propios.
     ball = TileConfig(view_px=config["view_px"], min_conf=.12, nms_iou=.3, max_height=.08) if config["ball"] else None
-    return YoloxDetector(YoloxConfig(config["detector"], people, ball), settings)
+    detector = YoloxDetector(YoloxConfig(config["detector"], people, ball), settings)
+    if config.get("ball_focus"):
+        detector.focus = BallFocus(lambda img, x, y, side: detector.ball_window(img, x, y, side, .12))
+    return detector
 
 
 def available(settings: Settings | None = None, conn: sqlite3.Connection | None = None) -> list[dict[str, Any]]:

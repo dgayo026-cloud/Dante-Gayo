@@ -10,6 +10,7 @@ import { relevantJobs } from '@/features/jobs/useJobs'
 import { ColorField, colorName, shirtOf } from '@/features/library/ColorField'
 import { t, tn } from '@/i18n'
 import { Button, ErrorBox, Notice, Segmented, Select, Status, toast } from '@/ui'
+import { useKeepFocus } from '@/ui/focus'
 import { StageOverlay, useFrame, useMatchAction, useSetup } from './context'
 import { assign, confirmation, cropStyle, enoughExamples, MAX_EXAMPLES, MIN_EXAMPLES, reversed, sameRoles, SIDES, startRoles, type Example, type Role, type Roles, type Side } from './shirts'
 
@@ -25,9 +26,10 @@ export function ShirtsPanel() {
   const sample = useMatchAction(() => api.sampleShirts(match.id))
   const job = relevantJobs(match.jobs).find((j) => j.kind === 'shirts')
   const video = match.assets.some((a) => a.play_url), d = shirts.data
+  const box = useKeepFocus<HTMLElement>()
   const seen = !!d?.groups.length      // también mientras se vuelve a mirar: lo de antes sigue valiendo
   return (
-    <section className="cfg-section">
+    <section ref={box} className="cfg-section" aria-label={t('preparar.camisetas_titulo')}>
       <h4>{t('preparar.camisetas_titulo')}</h4>
       <p className="small muted">{t('preparar.camisetas_texto')}</p>
       {shirts.isError && <ErrorBox error={shirts.error} onRetry={() => void shirts.refetch()} />}

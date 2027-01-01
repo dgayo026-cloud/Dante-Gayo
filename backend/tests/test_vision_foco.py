@@ -1,8 +1,12 @@
 """La segunda mirada al balón: qué ventanas se miran, y que solo añade candidatos."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
+from entrelineas.errors import AppError
+from entrelineas.vision import jobs, models, profiles
 from entrelineas.vision import samples as smp
 from entrelineas.vision.focus import BallFocus, FocusConfig
 from entrelineas.vision.motion import Pair
@@ -96,3 +100,51 @@ def test_no_repite_lo_que_ya_estaba_y_puede_traer_lo_dudoso():
     s.focus.step(IMG, dets((smp.BALL, .45, .5, .5), (smp.BALL, .55, .5, .5)), None, 0.0)
     s.i = 1
     assert len(s.focus.step(IMG, dets(), STILL, 1 / HZ)) == 1 and len(s.asked) == 2
+
+
+def test_un_encuadre_degenerado_suelta_el_rastro():
+    """Una cámara mal estimada puede llevar el punto al infinito: cortaba el análisis entero al abrir la ventana."""
+    broken = Pair(np.array([[1.0, 0, 0], [0, 1, 0], [-2, 0, 1]]), .9)      # en x = 0,5 divide entre cero
+    s = Scene(lambda i: (.5, .5), seen=[0], config=FocusConfig(crowd=0))
+    with np.errstate(all="ignore"):
+        out = s.run(4, pair=lambda i: broken if i == 1 else STILL)
+    assert [len(d) for d in out] == [0] * 4 and not s.asked and not s.focus.trails
+
+
+def test_solo_se_usa_si_se_pide(monkeypatch):
+    """Apagada no consta en la configuración, así que lo analizado antes se sigue reutilizando."""
+    assert all("ball_focus" not in profiles.resolve(p) for p in profiles.PROFILES)
+    with pytest.raises(AppError):
+        profiles.resolve("basico", {"ball_focus": True})
+    monkeypatch.setattr(models, "load_session", lambda *_: SimpleNamespace(get_inputs=lambda: [SimpleNamespace(name="x")], get_providers=lambda: ["CPUExecutionProvider"]))
+    assert profiles.build_detector(profiles.resolve("rapido")).focus is None
+    detector = profiles.build_detector(profiles.resolve("rapido", {"ball_focus": True}))
+    assert isinstance(detector.focus, BallFocus)
+
+
+def test_lo_que_encuentra_la_ventana_entra_en_el_analisis():
+    """Los mosaicos ven el balón solo al principio; con la ventana, la pista llega hasta el final."""
+    where = lambda t: (.2 + .1 * t, .5)                                                      # noqa: E731
+
+    class Tiles:
+        grass, model, n = None, {}, 0
+
+        def reset(self):
+            if self.focus:
+                self.focus.reset()
+
+        def detect(self, img):
+            self.n += 1
+            return dets(*([(smp.BALL, *where((self.n - 1) / HZ), .5)] if self.n <= 4 else []))
+
+    def look(img, x, y, side):
+        cx, cy = where((tiles.n - 1) / HZ)
+        return dets((smp.BALL, cx, cy, .3)) if x <= cx * W < x + side and y <= cy * H < y + side else smp.empty(smp.DETECTION)
+
+    frames = [SimpleNamespace(t=i / HZ, img=IMG) for i in range(24)]
+    camera = SimpleNamespace(step=lambda img: STILL, mask=lambda boxes: None, reset=lambda: None)
+    for focus, n in ((None, 4), (BallFocus(look), 24)):
+        tiles = Tiles()
+        tiles.focus = focus
+        seen = jobs.observe(SimpleNamespace(read=lambda a, b: iter(frames)), tiles, camera, 0, 3, np.zeros(0))
+        assert len(seen.dets) == n == seen.count.sum() and np.allclose(seen.dets["t"], [f.t for f in frames[:n]])

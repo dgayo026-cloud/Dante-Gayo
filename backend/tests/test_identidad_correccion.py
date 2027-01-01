@@ -108,6 +108,58 @@ def test_vista_previa_de_rango_conflictos_y_eventos(conn, scene):
     assert _confirmed(conn, rival) == [(mine["id"], 12.0, round(mine["t_end"], 2))]
 
 
+def _announced_and_changed(conn, scene, body):
+    """Lo que anuncia la vista previa y lo que cambia al guardar justo eso. Después se deshace."""
+    who = lambda: {e["id"]: (e["player_id"], e["participants"]) for e in db.rows(conn, "SELECT * FROM events")}  # noqa: E731
+    pre, before = identity.preview(conn, scene.aid, body), who()
+    identity.link(conn, scene.aid, {**body, "t_start": pre["t_start"], "t_end": pre["t_end"]})
+    after = who()
+    journal.undo(conn, scene.mid)
+    assert who() == before and pre["affected_events"] == len(pre["affected_ids"])
+    return set(pre["affected_ids"]), {k for k in before if before[k] != after[k]}
+
+
+def test_la_vista_previa_anuncia_justo_las_jugadas_que_cambian(conn, scene):
+    """También las de la otra pista en la que estaba el jugador, que se quedan sin él; y ninguna que se vaya a quedar igual."""
+    mine, other = scene.seeded.tracks[ME][1], scene.seeded.tracks[6][0]
+    add = lambda t, tr, **kw: db.insert(conn, "events", {"match_id": scene.mid, "asset_id": scene.aid, "type": "pass", "family": "pass", "t": t, "source": "auto",  # noqa: E731
+                                                         "review_status": "proposed", "evidence": {"track_id": tr["id"]}, **kw})["id"]
+    lost = {add(8.0 + i / 2, mine) for i in range(12)}
+    # La aplicación propone que esa pista es suya, pero sus jugadas aún no son de nadie: decir que no es él no cambia ninguna.
+    guess = db.insert(conn, "identity_links", {"match_id": scene.mid, "asset_id": scene.aid, "track_id": mine["id"], "player_id": scene.me, "t_start": mine["t_start"], "t_end": mine["t_end"],
+                                               "status": "proposed", "source": "auto"})
+    is_me, is_not_me = ({"track_id": mine["id"], "player_id": scene.me, "status": status} for status in ("confirmed", "rejected"))
+    assert _announced_and_changed(conn, scene, is_not_me) == (set(), set())
+    assert _announced_and_changed(conn, scene, is_me) == (lost, lost)
+    db.delete(conn, "identity_links", guess["id"])
+
+    identity.link(conn, scene.aid, is_me)
+    assert _announced_and_changed(conn, scene, is_me) == (set(), set())                            # ya era él
+    assert _announced_and_changed(conn, scene, is_not_me) == (lost, lost)
+    won = {add(9.1, other), add(9.6, other)}
+    received = add(10.1, scene.seeded.tracks[7][0], evidence={"track_id": scene.seeded.tracks[7][0]["id"], "other_track_id": other["id"], "other_t": 10.9, "other_role": "receiver"})
+    add(10.3, other, review_status="confirmed", player_id=scene.players[6])                        # la persona ya dijo de quién es
+    there = {"track_id": other["id"], "player_id": scene.me}
+    assert _announced_and_changed(conn, scene, there) == (lost | won | {received},) * 2
+    # En un tramo, solo lo de dentro.
+    inside = {i for i in lost | won if 8.9 < db.get(conn, "events", i)["t"] < 10.2}
+    assert len(inside) == 5 and _announced_and_changed(conn, scene, {**there, "t_start": 8.9, "t_end": 10.2}) == (inside, inside)
+
+
+def test_decir_quien_recibe_completa_el_pase_dado_justo_antes(conn, scene):
+    """El pase sale medio segundo antes del tramo que se señala. Y una jugada dejada para luego sigue sin revisar: también cambia."""
+    mine, passer = scene.seeded.tracks[ME][1], scene.seeded.tracks[6][0]
+    for status in ("proposed", "deferred"):
+        e = db.insert(conn, "events", {"match_id": scene.mid, "asset_id": scene.aid, "type": "pass", "family": "pass", "t": 9.5, "source": "auto", "review_status": status,
+                                       "evidence": {"track_id": passer["id"], "other_track_id": mine["id"], "other_t": 10.3, "other_role": "receiver"}})
+        body = {"track_id": mine["id"], "player_id": scene.me, "t_start": 10.0, "t_end": 12.0}
+        assert _announced_and_changed(conn, scene, body) == ({e["id"]},) * 2, status
+        identity.link(conn, scene.aid, body)
+        assert db.get(conn, "events", e["id"])["participants"] == [{"player_id": scene.me, "role": "receiver"}]
+        journal.undo(conn, scene.mid)
+        db.delete(conn, "events", e["id"])
+
+
 def test_dividir_excluir_y_deshacer(conn, scene):
     tr = scene.seeded.tracks[ME][1]
     ln = identity.link(conn, scene.aid, {"track_id": tr["id"], "player_id": scene.me})

@@ -10,6 +10,7 @@ from informes_ayudas import sembrar
 
 from entrelineas import db, journal
 from entrelineas.domain import events
+from entrelineas.reports import versions
 
 
 @pytest.fixture
@@ -100,6 +101,22 @@ def test_recalcular_un_exportado_crea_version_y_no_toca_la_anterior(client, sett
     assert [v["version"] for v in new["versions"]] == [2, 1]
     listed = client.get("/api/reports", params={"project_id": s.project_id}).json()
     assert [r["id"] for r in listed] == [new["id"]]                            # la lista enseña la última de cada serie
+
+
+def test_actualizar_la_aplicacion_no_caduca_un_informe(conn, s):
+    """La huella de un partido con las columnas de la beta 2 vacías es la que daba la beta 1, que no las tenía. Lo que sí mueve cifras la cambia."""
+    of = lambda: versions._fingerprint(conn, [s.match["id"]])  # noqa: E731
+    now = of()
+    db.update(conn, "matches", s.match["id"], {"matchday": 4, "group_name": "Grup 1", "competition_kind": "league", "reference_url": "https://app.veo.co/x"})
+    assert of() == now
+    db.update(conn, "matches", s.match["id"], {"kits": {"home": {"shirt": "#ff0000"}}})
+    assert of() != now
+    db.update(conn, "matches", s.match["id"], {"kits": {}})
+    conn.execute("DROP INDEX ix_matches_season")
+    for table, column in (("matches", "competition_kind"), ("matches", "group_name"), ("matches", "matchday"), ("matches", "reference_url"), ("matches", "kits"),
+                          ("segments", "auto_start_s"), ("participations", "played"), ("participations", "implied")):
+        conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    assert of() == now
 
 
 def test_un_dibujo_o_una_nota_no_dejan_el_informe_anticuado(client, conn, s, report):

@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { api } from '@/api/client'
 import { keys } from '@/api/queries'
 import type { CatalogGroup, Fixture, Id } from '@/api/types'
+import { nextStep } from '@/features/library/MatchRow'
 import { t, tn } from '@/i18n'
 import { Button, Chip, Empty, ErrorBox, Loading, Select, Status } from '@/ui'
 import './catalog.css'
@@ -33,6 +34,9 @@ export function GroupView({ id, projectId, matchday, onMatchday }: { id: Id; pro
 
 function Group({ group: g, projectId, matchday, onMatchday }: { group: CatalogGroup; projectId: Id; matchday: string | null; onMatchday: (d: string) => void }) {
   const [bring, dialog] = useImport(projectId)
+  const matches = useQuery({ queryKey: keys.matches({ project_id: projectId }), queryFn: () => api.matches({ project_id: projectId }), enabled: g.fixtures.some((f) => f.match_id) })
+  /** Lo mismo que hace «Abrir partido» en las demás pantallas. */
+  const stepOf = (id: Id) => { const m = matches.data?.find((x) => x.id === id); return (m && nextStep(m)?.to) ?? 'configurar' }
   const mine = g.entries.filter((e) => e.team_id).map((e) => e.id)
   const fixtures = g.fixtures.toSorted((a, b) => (a.matchday ?? 9999) - (b.matchday ?? 9999) || (a.date ?? '9999').localeCompare(b.date ?? '9999') || (a.time ?? '').localeCompare(b.time ?? ''))
   const days = [...new Set(fixtures.map(dayOf))], day = matchday !== null && days.includes(matchday) ? matchday : currentMatchday(fixtures, today()), at = days.indexOf(day)
@@ -63,7 +67,7 @@ function Group({ group: g, projectId, matchday, onMatchday }: { group: CatalogGr
                   <td className="cal-main">{ours ? <strong>{fixtureName(f)}</strong> : fixtureName(f)}{f.missing && <span className="cal-block"><Status tone="warn">{t('calendario.ya_no_sale')}</Status></span>}</td>
                   <td><Status tone={FIXTURE_TONE[f.status]}>{t(`calendario.oficial_${f.status}`)}{officialScore(f) && <strong className="num cal-score">{officialScore(f)}</strong>}</Status></td>
                   <td className="muted">{f.venue || '–'}</td>
-                  <td className="right">{f.match_id ? <Link className="btn sm" to={`/partido/${f.match_id}/configurar`}>{t('calendario.abrir_partido')}</Link> : <Button size="sm" variant={ours ? undefined : 'ghost'} icon={<Upload size={15} />} aria-label={t('calendario.anadir_video_a', { que: fixtureName(f) })} onClick={() => bring({ fixture: f })}>{t('biblioteca.anadir_video')}</Button>}</td>
+                  <td className="right">{f.match_id ? <Link className="btn sm" to={`/partido/${f.match_id}/${stepOf(f.match_id)}`}>{t('calendario.abrir_partido')}</Link> : <Button size="sm" variant={ours ? undefined : 'ghost'} icon={<Upload size={15} />} aria-label={t('calendario.anadir_video_a', { que: fixtureName(f) })} onClick={() => bring({ fixture: f })}>{t('biblioteca.anadir_video')}</Button>}</td>
                 </tr>
               )
             })}</tbody>

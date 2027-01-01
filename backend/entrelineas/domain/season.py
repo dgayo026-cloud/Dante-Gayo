@@ -70,7 +70,7 @@ _SQL = """SELECT m.*, f.matchday AS x_matchday, f.date AS x_date, g.season AS x_
         (SELECT group_concat(DISTINCT kind) FROM periods WHERE match_id=m.id) AS x_parts
     FROM matches m LEFT JOIN catalog_match_links l ON l.match_id=m.id LEFT JOIN catalog_fixtures f ON f.id=l.fixture_id
         LEFT JOIN catalog_groups g ON g.id=f.group_id
-    WHERE m.project_id=:project AND {where} ORDER BY coalesce(m.date, f.date) IS NULL, coalesce(m.date, f.date), m.created_at, m.id"""
+    WHERE {where} ORDER BY coalesce(m.date, f.date) IS NULL, coalesce(m.date, f.date), m.created_at, m.id"""
 
 
 def _season(text: str | None) -> str:
@@ -139,7 +139,7 @@ def select(conn: sqlite3.Connection, *, project_id: str, team_id: str | None = N
         where = f"({his} OR m.id IN (SELECT value FROM json_each(:chosen)))"
         stranger = set(f["match_id"]) - {r["id"] for r in conn.execute(f"SELECT m.id FROM matches m WHERE {his}", params)}
     kept, out = [], []
-    for x in _read(conn, where, params):
+    for x in _read(conn, f"m.project_id=:project AND {where}", params):
         m, part = x["match"], listed.get(x["id"])
         x = _placed(x, people.team_in(m, part, player) if player_id else team_id or x["sides"].get(m["own_side"]))
         x |= {"participation": part, "roles": people.roles_in(part, player) if player_id else set()}
@@ -156,6 +156,12 @@ def select(conn: sqlite3.Connection, *, project_id: str, team_id: str | None = N
     found = {x["id"] for x in kept} | {o.match_id for o in out}
     out += [LeftOut(m, "Partido borrado", "ya no está en la biblioteca", False) for m in dict.fromkeys(f.get("match_id") or []) if m not in found]
     return Selection(kept, out)
+
+
+def of_season(conn: sqlite3.Connection, match_ids: list[str], season: str) -> set[str]:
+    """Cuáles de esos partidos son de una temporada, con la misma regla que `select`. La usa el buscador, de donde salen los de «Elegir partidos»."""
+    wanted = _clean({"season": season})
+    return {x["id"] for x in _read(conn, "m.id IN (SELECT value FROM json_each(:chosen))", {"chosen": match_ids}) if _misfit(x, wanted) is None}
 
 
 def _misfit_of_his(x: db.Row, f: Filters, player_id: str | None) -> tuple[str, bool] | None:
@@ -216,15 +222,15 @@ def _states(conn: sqlite3.Connection, cards: dict[str, db.Row]) -> dict[str, str
     out = {}
     for r in db.rows(conn, """SELECT m.id,
             EXISTS (SELECT 1 FROM video_assets a WHERE a.match_id=m.id AND a.status='processing')
-              OR EXISTS (SELECT 1 FROM jobs j WHERE j.match_id=m.id AND j.kind IN ('ingest','tracking','proposals')
-                AND j.status IN ('queued','running')) AS working,
+              OR EXISTS (SELECT 1 FROM jobs j WHERE j.match_id=m.id AND j.kind='ingest' AND j.status IN ('queued','running')) AS preparing,
+            EXISTS (SELECT 1 FROM jobs j WHERE j.match_id=m.id AND j.kind IN ('tracking','proposals') AND j.status IN ('queued','running')) AS working,
             EXISTS (SELECT 1 FROM analysis_runs r WHERE r.match_id=m.id AND r.kind IN ('tracking','proposals') AND r.status='done')
               OR EXISTS (SELECT 1 FROM events e WHERE e.match_id=m.id AND e.review_status<>'rejected')
               OR EXISTS (SELECT 1 FROM review_items i WHERE i.match_id=m.id AND i.status='open')
               OR EXISTS (SELECT 1 FROM review_coverage c WHERE c.match_id=m.id) AS started
             FROM matches m WHERE m.id IN (SELECT value FROM json_each(?))""", (list(cards),)):
         card = cards[r["id"]]
-        out[r["id"]] = ("none" if not card["n_assets"] else "analysing" if r["working"] else "reviewed" if card["review_state"] == "ready"
+        out[r["id"]] = ("none" if not card["n_assets"] else "analysing" if r["working"] else "preparing" if r["preparing"] else "reviewed" if card["review_state"] == "ready"
                         else "to_review" if r["started"] else "imported")
     return out
 
@@ -244,8 +250,8 @@ def _coverage(p: MatchScope) -> db.Row:
     more = {k: s for k in MAIN if (s := p.coverage(p.reviewed((("self", (k,)),))).observed_s) > cov.observed_s + 1}
     each = ", ".join(f"{labels[k]} {_min(s)}" for k, s in more.items())
     notes = []
-    if cov.loose_s > 0 and cov.observed_s <= 0:
-        notes.append(engine.unmatched(cov))
+    if lost := engine.unmeasured([p], WHOLE, cov):
+        notes.append(lost)
     elif cov.observed_s <= 0:
         notes.append("Marcado como revisado, pero sin ningún minuto revisado." if p.match["review_state"] == "ready" and not each
                      else "Sin ningún minuto con todo lo principal revisado.")
@@ -515,8 +521,11 @@ def compare(conn: sqlite3.Connection, player_ids: list[str], mode: str, filters:
              "metric_ids": metric_ids,
              "role": filters.get("role"), "part": filters.get("part")}
     figures = engine.remembered(conn, "season-compare", asked, lambda: _compared(conn, project_id, asked))
+    for pid, left in figures["skipped"].items():        # solo se sabe al leer el vídeo, como que no tenga marcada la parte elegida
+        for m, reason in left.items():
+            why.setdefault(m, {})[pid] = reason
     out = [{"match_id": m, "title": titles[m], "reason": _reasons(reasons, labels)} for m, reasons in why.items()]
-    return {**figures, "mode": mode, "excluded": sorted(out, key=lambda x: x["title"])}
+    return {**{k: v for k, v in figures.items() if k != "skipped"}, "mode": mode, "excluded": sorted(out, key=lambda x: x["title"])}
 
 
 def _reasons(reasons: dict[str, str], labels: dict[str, str]) -> str:
@@ -528,14 +537,15 @@ def _reasons(reasons: dict[str, str], labels: dict[str, str]) -> str:
 
 
 def _compared(conn: sqlite3.Connection, project_id: str, asked: db.Row) -> db.Row:
-    scopes, used, read = [], [], {}
+    scopes, used, skipped, read = [], [], {}, {}
     for pid, label, ids in asked["players"]:
         query = _query(ids, asked, (), player_id=pid) | {"metric_ids": None}
         s = engine.load(conn, query, read) if ids else engine.blank(conn, project_id, query)
         cov = s.coverage(WHOLE)
         scopes.append((label, s))
-        used.append({"player_id": pid, "match_ids": ids, "minutes": round((cov.observed_s + cov.over_s) / 60, 4) or None})
-    return {**engine.compare_scopes(scopes, asked["metric_ids"]), "used": used}
+        skipped[pid] = {p.id: reason.rstrip(".") for p, reason in s.skipped}
+        used.append({"player_id": pid, "match_ids": [m for m in ids if m not in skipped[pid]], "minutes": round((cov.observed_s + cov.over_s) / 60, 4) or None})
+    return {**engine.compare_scopes(scopes, asked["metric_ids"]), "used": used, "skipped": skipped}
 
 
 # ── Archivo ──────────────────────────────────────────────────────────────────────────────────

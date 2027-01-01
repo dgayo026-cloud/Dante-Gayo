@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/api/client'
 import { queryClient } from '@/api/queries'
 import type { ChangeGroup, IdentityLink, MatchEvent, ReviewItem, Segment } from '@/api/types'
-import { clock, event, match, segment, tax } from '@/features/editor/pruebas'
+import { asset, clock, event, match, segment, tax } from '@/features/editor/pruebas'
 import { TimeSource } from '@/features/player/timeSource'
 import { Toasts } from '@/ui'
 import { ReviewDesk } from './ReviewDesk'
@@ -13,7 +13,7 @@ import { ReviewDesk } from './ReviewDesk'
 // El vídeo no se reproduce en jsdom: aquí se prueba la mesa, no el reproductor.
 const time = new TimeSource()
 vi.mock('@/features/editor/ClipStage', () => ({
-  ClipStage: () => null,
+  ClipStage: ({ asset, range }: { asset: { id: string }; range: { start: number } }) => <output data-testid="video">{asset.id} {range.start}</output>,
   useStage: () => ({ time, player: { current: null }, runShortcut: () => false }),
 }))
 
@@ -126,7 +126,7 @@ it('E abre el momento en el editor, con su jugada', async () => {
   await waitFor(() => expect(screen.getByTestId('ruta').textContent).toMatch(/^\/partido\/m\/editor\?.*evento=e-a/))
 })
 
-const reach = (affected_events: number, extra = {}) => ({ t_start: 9, t_end: 12, seconds: 3, conflicts: [], affected_events, ...extra })
+const reach = (affected_events: number, extra = {}) => ({ t_start: 9, t_end: 12, seconds: 3, conflicts: [], affected_events, affected_ids: Array.from({ length: affected_events }, (_, i) => `j${i}`), ...extra })
 const played = (n: number) => Array.from({ length: n }, (_, i) => event(`j${i}`, 9 + i / 10, { source: 'auto', review_status: 'proposed', type_label: `Jugada ${i + 1}`, evidence: { track_id: 't1' } } as Partial<MatchEvent>))
 const who = (id = 'quien') => item(id, 0.9, { kind: 'identity_proposal', event: null, payload: { player_id: 'yo', candidates: [{ track_id: 't1', score: 0.8, reasons: ['Mismo dorsal'], t_start: 9, t_end: 12 }] } })
 
@@ -155,6 +155,13 @@ describe('una corrección que toca muchas jugadas', () => {
     await waitFor(() => expect(resolve).toHaveBeenCalledOnce())
     rerender(tree())
     expect(title()).toBe('Asunto b')
+  })
+  it('salen también las de otra pista que se quedan sin él, y se dice', async () => {
+    vi.spyOn(api, 'previewLink').mockResolvedValue(reach(11, { affected_ids: [...played(10).map((e) => e.id), 'otra'] }))
+    vi.spyOn(api, 'events').mockResolvedValue({ total: 11, events: [...played(10), event('otra', 10, { source: 'auto', type_label: 'De la otra', evidence: { track_id: 't9' } } as Partial<MatchEvent>)] })
+    render(tree()); press('a')
+    const rows = within(await screen.findByRole('dialog', { name: 'Cambian 11 jugadas' })).getAllByRole('listitem').map((x) => x.textContent)
+    expect(rows.filter((x) => /se queda sin/.test(x!))).toEqual([expect.stringContaining('De la otra')])
   })
   it('si se cancela, el asunto sigue ahí', async () => {
     const resolve = vi.spyOn(api, 'resolveReview').mockResolvedValue(who())
@@ -204,7 +211,15 @@ describe('corregir de aquí a aquí', () => {
     render(tree())
     time.set(10); press('['); await screen.findByRole('region', { name: 'Corregir un tramo' })
     press('r')
+    // Lo que cambia se cuenta para lo que se va a guardar: descartarlo no toca las mismas jugadas que confirmarlo.
+    await waitFor(() => expect(api.previewLink).toHaveBeenCalledWith('v1', expect.objectContaining({ track_id: 't1', player_id: 'yo', t_start: 10, status: 'rejected' })))
     await waitFor(() => expect(link).toHaveBeenCalledExactlyOnceWith('v1', { track_id: 't1', player_id: 'yo', t_start: 10, status: 'rejected' }))
+  })
+  it('avisa si a esa hora ya estaba señalado en otro sitio', async () => {
+    vi.spyOn(api, 'previewLink').mockResolvedValue(reach(2, { conflicts: [{ id: 'l', track_id: 't9', player_id: 'yo', player_name: 'Yo' } as IdentityLink] }))
+    render(tree())
+    time.set(10); press('[')
+    expect(await screen.findByText(/estaba señalado en otro sitio/)).toBeTruthy()
   })
   it('sin marcar nada no se guarda, y Escape lo cierra sin responder', async () => {
     const link = vi.spyOn(api, 'linkTrack'), resolve = vi.spyOn(api, 'resolveReview')
@@ -216,6 +231,22 @@ describe('corregir de aquí a aquí', () => {
     expect(resolve).not.toHaveBeenCalled()
     expect(title()).toBe('Asunto quien')
   })
+})
+
+it('una jugada repetida en otro vídeo dice en cuál está y se enseña allí', async () => {
+  game = match({ assets: [asset('v1', { label: 'Completo' }), asset('v2', { label: '' })] })
+  const twins = [event('mia', 10), event('otra', 400, { asset_id: 'v2', source: 'import' })]
+  queryClient.setQueryData(key, [item('repe', 0.9, { kind: 'duplicate', event: null, payload: { event_ids: ['mia', 'otra'] } }), item('b', 0.5)])
+  vi.spyOn(api, 'events').mockResolvedValue({ total: 2, events: twins })
+  const resolve = vi.spyOn(api, 'resolveReview').mockResolvedValue(item('repe', 0.9))
+  render(tree())
+  expect(await screen.findByRole('radio', { name: /^Completo · / })).toBeTruthy()
+  expect(screen.getByTestId('video').textContent).toBe('v1 9')
+  fireEvent.click(screen.getByRole('radio', { name: /^Vídeo 2 · / }))
+  expect(screen.getByTestId('video').textContent).toBe('v2 399')
+  fireEvent.click(screen.getByRole('button', { name: /Es la misma acción/ }))
+  await waitFor(() => expect(resolve).toHaveBeenCalledExactlyOnceWith('repe', { action: 'merge', keep_id: 'otra' }))
+  expect(screen.getByTestId('video').textContent).toBe('v1 9')
 })
 
 describe('un corte propuesto', () => {

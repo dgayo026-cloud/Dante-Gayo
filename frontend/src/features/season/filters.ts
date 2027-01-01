@@ -15,7 +15,8 @@ const PARAM = {
 const KEYS = Object.keys(PARAM) as (keyof SeasonFilters)[]
 /** Lo que no es ninguna de las opciones se ignora: el servidor rechazaría la consulta entera. */
 const ALLOWED: Partial<Record<keyof SeasonFilters, readonly string[]>> = { kind: ['league', 'cup', 'friendly'], venue: ['home', 'away'], role: ROLES, part: ['H1', 'H2', 'ET1', 'ET2', 'PENS', 'Q', 'BLOCK'], format: ['F11', 'F7', 'sala', 'custom'] }
-const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
+/** Al teclear un año, el campo pasa por 0002, 0020 y 0202: ninguno es la fecha que se quiere. */
+export const isDate = (v: string) => /^(19|20)\d{2}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
 const valid = (key: keyof SeasonFilters, v: string) => !!v && (ALLOWED[key]?.includes(v) ?? true) && ((key !== 'from' && key !== 'to') || isDate(v))
 
 export function readSeasonFilters(params: URLSearchParams): SeasonFilters {

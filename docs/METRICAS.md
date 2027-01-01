@@ -15,12 +15,15 @@ que se observe en un vídeo real de grada.
 - **Revisado sin casar.** Si solo consta cuánto jugó y no cuándo, lo revisado de una parte del partido no se puede casar con sus
   minutos: no cuenta como observado y el motivo lo dice. Con los tramos de entrada y salida se resuelve.
 - **Tasa.** Por la duración estándar del formato (90 en fútbol 11, 60 en fútbol 7, 40 en sala, 10 en ejercicios). Usa solo lo que
-  ocurre dentro de los minutos revisados y se rotula como tasa del tramo observado cuando no cubren todo lo jugado. La carga
-  observada (distancia, sprints…) va por minuto rastreado: no se extrapola al partido.
+  ocurre dentro de los minutos revisados y se rotula como tasa del tramo observado cuando no cubren todo lo jugado. Si caen ahí
+  solo algunas de sus acciones, dice cuántas; si no cae ninguna, no hay tasa: no es un 0. La carga observada (distancia,
+  sprints…) va por minuto rastreado: no se extrapola al partido.
 - **Porcentajes.** Numerador ÷ denominador de resultado conocido. Lo desconocido se enseña aparte. Con denominador cero no hay valor.
   Con pocas acciones en el denominador (`small_sample_n`) el valor lleva el aviso de muestra pequeña, aunque la cobertura sea completa.
 - **Preguntas sin contestar.** «Recepciones bajo presión», «Pases clave» y las demás que salen de contestar algo a mano: una acción
   sin contestar no es un «no». Si falta en todas, no hay dato; si falta en algunas, el valor es parcial y dice en cuántas.
+- **Resultado sin apuntar.** En pases completados, tiros a puerta, goles y los demás recuentos que dependen de cómo acaba la acción,
+  si ninguna tiene resultado conocido no hay dato, y si solo falta en algunas, un 0 exige haber revisado.
 - **Goles y resultado.** Si los goles etiquetados no dan el resultado guardado, goles, asistencias, conversión y goles recibidos se
   quedan en parcial y dicen que faltan goles por etiquetar.
 - **Varios partidos.** Se suman numeradores, denominadores y minutos. Nunca se promedian porcentajes. Lo observado se recorta a lo
@@ -40,7 +43,7 @@ que se observe en un vídeo real de grada.
 | `ok` | Hay valor y se ha revisado al menos la parte del ámbito que fija `coverage_complete`. |
 | `zero` | Cero eventos con esa misma cobertura revisada: es un cero observado. |
 | `partial` | Hay valor, pero falta revisar parte del ámbito o algún dato no se pudo clasificar. El motivo lo dice. |
-| `pending` | No hay eventos ni tiempo revisado. No es un cero. |
+| `pending` | No hay eventos que la formen ni tiempo revisado. No es un cero. |
 | `unavailable` | Falta un requisito (ubicación, calibración, medidas, un modelo) o el denominador es cero. El motivo dice cuál. |
 
 ## Filtros

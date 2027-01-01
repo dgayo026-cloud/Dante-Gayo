@@ -11,7 +11,7 @@ export const biblioteca = {
   soltar_titulo: 'Suelta el vídeo para importarlo', soltar_texto: 'MP4, MOV, MKV, AVI, MTS, M2TS o TS. Puedes soltar varios del mismo partido.',
   tipo_match: 'Partido', tipo_training: 'Entrenamiento', tipo_free: 'Vídeo libre',
   tipo_match_ayuda: 'Con partes, reloj y marcador', tipo_training_ayuda: 'Por bloques, sin rival', tipo_free_ayuda: 'Cualquier otra grabación',
-  estado_pending: 'Por empezar', estado_processing: 'Procesando', estado_to_review: 'Por revisar', estado_ready: 'Listo', estado_error: 'Con un problema',
+  estado_pending: 'Por empezar', estado_processing: 'Procesando', estado_to_review: 'Por revisar', estado_ready: 'Revisado', estado_error: 'Con un problema',
   sintetico: 'Vídeo sintético', sintetico_ayuda: 'Vídeo generado por ordenador. Sirve para probar la aplicación, no para saber cuánto acierta con una grabación real de grada.',
   temporada_corta: 'Temporada {t}', siguiendo_a: 'Siguiendo a {nombre}', sin_jugador: 'Sin jugador elegido',
   jugadas_uno: '{n} jugada', jugadas_otros: '{n} jugadas',

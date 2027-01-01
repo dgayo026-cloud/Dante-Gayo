@@ -85,6 +85,37 @@ def test_lo_que_falta_sale_de_trabajos_parecidos(conn):
     assert "now" not in job_view(row, conn)["metrics"]
 
 
+def test_lo_ya_mirado_no_se_cuenta_ni_acelera(conn):
+    """Diez minutos mirados en medio de otros diez, a 2 s por segundo de vídeo: al acabar de buscar planos faltan 600 × 2."""
+    past(conn, {"planos": 60, "deteccion": 1200})
+    now = {"stage": "planos", "from": 0, "to": .03, "todo": {"deteccion": 600.0}}
+    row = db.update(conn, "jobs", waiting(conn)["id"], {"status": "running", "metrics": {"video_s": 1200.0, "now": now}})
+    assert meter.remaining(conn, row) == 120 + 1200
+    # La etapa empieza con la mitad hecha. Con un 2 % más aún no hay ritmo propio; con un 6 % (más de una décima de lo que faltaba), sí: 300 s, a este paso quedan 2200.
+    now = {**now, "stage": "deteccion", "from": .03, "to": .9, "t0": time.time() - 300, "f0": .5}
+    at = lambda done: meter.remaining(conn, db.update(conn, "jobs", row["id"], {"stages_done": ["planos"], "progress": .03 + .87 * done, "metrics": {"video_s": 1200.0, "now": now}}))  # noqa: E731
+    assert [at(.5), at(.52), at(.56)] == [1200, pytest.approx(1152, abs=1), pytest.approx(2200, abs=5)]
+    now["f0"] = 1.0
+    assert at(1.0) == 0
+
+
+def test_a_medias_se_acuerda_de_lo_que_queda(work, conn):
+    """Lo que le queda por mirar se guarda al cancelar, para decirlo en la cola al reanudar; acabado, no deja rastro."""
+    def func(ctx, left=300.0):
+        ctx.measure(video_s=1200.0, profile="rapido")
+        ctx.meter.expect("deteccion", left)
+        with ctx.stage("deteccion", 0, 1):
+            if left:
+                raise core.Canceled
+        return {}
+    row = work(func)
+    past(conn, {"deteccion": 1200})
+    conn.execute("UPDATE jobs SET kind='tracking' WHERE id=?", (row["id"],))
+    assert row["status"] == "canceled" and meter.remaining(conn, core.retry(conn, row["id"])) == 600
+    conn.execute("DELETE FROM jobs")
+    assert "now" not in work(lambda ctx: func(ctx, 0.0))["metrics"]
+
+
 def test_sin_nada_parecido_no_se_inventa(conn):
     row = waiting(conn)
     assert meter.remaining(conn, row) is None

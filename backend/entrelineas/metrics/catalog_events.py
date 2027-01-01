@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from math import hypot
 from statistics import median
 from typing import Any, NamedTuple
@@ -70,6 +71,16 @@ def known(e: Row) -> bool:
     return e["outcome"] not in (None, "unknown")
 
 
+def unresolved(out: Result, pool: list[Row]) -> Result:
+    """El mismo resultado, salvo que ninguna de las acciones que contarían según cómo acaben lo tenga apuntado: eso no es un cero, es que no se sabe.
+    Las acciones que devuelve son las que faltan por completar."""
+    if out.missing or not pool or any(known(e) for e in pool):
+        return out
+    blank = [e for e in pool if e["outcome"] is None]
+    text = f"Sin resultado apuntado: {len(blank)} de {len(pool)}. Ponlo en cada jugada." if blank else f"No se ve el resultado: {len(pool)} de {len(pool)}."
+    return replace(out, missing=text, events=blank or pool, n=0)
+
+
 def marked(key: str, *values: Any) -> Test:
     return lambda e, _: e["attrs"].get(key) in (values or (True,))
 
@@ -90,7 +101,8 @@ def count(id: str, area: str, name: str, definition: str, select: Test, families
     def compute(s: Scope) -> Result:
         found = [e for e in s.mine if select(e, s.criteria)]
         rows = group(found, split, labels) if split and labels else []
-        unknown = sum(1 for e in s.mine if maybe(e, s.criteria) and not known(e)) if maybe else None
+        could = [e for e in s.mine if maybe(e, s.criteria)] if maybe else []
+        unknown = sum(1 for e in could if not known(e)) if maybe else None
         out = Result(len(found), found, numerator=len(found), breakdown=rows, unknown=unknown)
         if asks:
             pool = [e for e in s.mine if asks.base(e, s.criteria)]
@@ -103,7 +115,7 @@ def count(id: str, area: str, name: str, definition: str, select: Test, families
                 out.events, out.n = blank or unseen, 0
             else:
                 out.doubt = text or None
-        return out
+        return unresolved(out, could)
 
     add(Metric(id, area, name, unit, definition, compute, needs=reviewed_self(*families), rate=True, select=select, pool=maybe or (asks.base if asks else select),
                **{"inputs": ("eventos etiquetados",), **card}))
@@ -138,7 +150,7 @@ def flagged(id: str, area: str, name: str, definition: str, base: Test, key: str
         reach = gaps("Acciones sin ubicación ni marca a mano", len(pool) - len(blind), len(pool), PLACE_IT)
         reach["unknown"] += sum(1 for e in yes if not known(e))
         rows = [{"key": "attempted", "label": "Intentos", "value": len(yes), "n": len(yes), "event_ids": [e["id"] for e in yes]}, *outcome_groups(yes, labels)]
-        return Result(len(done), done, numerator=len(done), breakdown=rows if yes else [], **reach)
+        return unresolved(Result(len(done), done, numerator=len(done), breakdown=rows if yes else [], **reach), yes)
 
     add(Metric(id, area, name, "acciones", definition, compute, needs=reviewed_self(*families), rate=True, select=select, pool=base, higher_is_better=True,
                **{"inputs": ("inicio y fin de la acción, o marca a mano", "sentido de ataque"), **card}))
@@ -260,7 +272,7 @@ for _id, _name, _key, _asked, _text in (
     ("passes_key", "Pases clave", "key", "Clave", "Pases completados que marcaste como clave porque la acción acaba en tiro."),
 ):
     count(_id, "pass", _name, _text, lambda e, c, k=_key: is_pass(e, c) and ok(e) and e["attrs"].get(k) is True, ("pass",), unit="pases",
-          inputs=(f"«{_name}» marcado a mano",), criteria=PASS_CRITERIA, higher_is_better=True, maybe=lambda e, c, k=_key: is_pass(e, c) and e["attrs"].get(k) is True,
+          inputs=(f"«{_name}» marcado a mano",), criteria=PASS_CRITERIA, higher_is_better=True, maybe=lambda e, c, k=_key: is_pass(e, c) and e["attrs"].get(k) is not False,
           asks=Asks(lambda e, c: is_pass(e, c) and ok(e), _key, f"Pases completados sin contestar «{_asked}»"))
 share("cross_pct", "pass", "Centros completados %", "Centros que toca un compañero entre los de resultado conocido.", lambda e, _: e["type"] == "pass" and e["attrs"].get("cross") is True, ok, ("pass",),
       labels=PASS_RESULTS, numerator="Centros completados", denominator="Centros con resultado conocido", inputs=("«Centro» marcado", "resultado"), higher_is_better=True)
@@ -300,11 +312,12 @@ def receivers(e: Row) -> list[Row]:
 @metric("pass_receivers", "pass", "Receptores frecuentes", "receptores", "Compañeros distintos que recibieron sus pases completados, y cuántos cada uno.",
         inputs=("receptor marcado en el pase",), needs=reviewed_self("pass"), grows=True, criteria=PASS_CRITERIA)
 def _pass_receivers(s: Scope) -> Result:
-    done = [e for e in s.mine if is_pass(e, s.criteria) and ok(e)]
+    pool = [e for e in s.mine if is_pass(e, s.criteria)]
+    done = [e for e in pool if ok(e)]
     named = [e for e in done if receivers(e)]
     names = {receivers(e)[0]["player_id"]: receivers(e)[0].get("player_name") or "Sin nombre" for e in named}
     rows = sorted(group(named, lambda e: receivers(e)[0]["player_id"], names), key=lambda r: (-r["n"], r["label"]))
-    return Result(len(names), named, breakdown=rows, **gaps("Pases completados sin receptor", len(named), len(done), "Añádelo en el evento."))
+    return unresolved(Result(len(names), named, breakdown=rows, **gaps("Pases completados sin receptor", len(named), len(done), "Añádelo en el evento.")), pool)
 
 
 # ── Ataque ───────────────────────────────────────────────────────────────────────────────────
@@ -327,8 +340,8 @@ ORIGINS = {"open": "Juego abierto", "set_piece": "Balón parado", "penalty": "Pe
 @metric("goals", "attack", "Goles", "goles", "Tiros y penaltis con resultado Gol. El mismo penalti etiquetado como Tiro y como Penalti cuenta una vez. Los goles en propia puerta se registran con un evento Marcador y no suman aquí.",
         inputs=("tiros con resultado",), needs=reviewed_self("attack"), rate=True, goals="own", higher_is_better=True, select=lambda e, _: e["type"] in ("shot", "penalty") and e["outcome"] == "goal")
 def _goals(s: Scope) -> Result:
-    found = [g for p in s.parts for g in goals(p.mine)]
-    return Result(len(found), found, numerator=len(found), breakdown=group(found, goal_origin, ORIGINS), unknown=sum(1 for e in s.mine if e["type"] in ("shot", "penalty") and not known(e)))
+    found, pool = [g for p in s.parts for g in goals(p.mine)], [e for e in s.mine if e["type"] in ("shot", "penalty")]
+    return unresolved(Result(len(found), found, numerator=len(found), breakdown=group(found, goal_origin, ORIGINS), unknown=sum(1 for e in pool if not known(e))), pool)
 
 
 @metric("penalties", "attack", "Penaltis lanzados", "penaltis", "Penaltis etiquetados como Penalti o como Tiro con saque de penalti. Van fuera de tiros, puntería y conversión.",
@@ -440,7 +453,8 @@ def _shots_faced(s: Scope) -> Result:
     for part in s.parts:
         found += [e for e in part.rival_events if e["type"] == "shot" and e["outcome"] in ON_TARGET]
         found += [e for e in part.rival_events if e["type"] == "penalty" and e["outcome"] in ON_TARGET and not any(same_moment(e, o, 5.0) for o in found)]
-    return Result(len(found), found, numerator=len(found), breakdown=outcome_groups(found, SHOT_RESULTS))
+    pool = [e for e in s.pooled("rival_events") if e["type"] in ("shot", "penalty")]
+    return unresolved(Result(len(found), found, numerator=len(found), breakdown=outcome_groups(found, SHOT_RESULTS), unknown=sum(1 for e in pool if not known(e))), pool)
 
 
 count("saves", "goalkeeping", "Paradas", "Paradas etiquetadas. Las que no tienen resultado cuentan como parada; las falladas no.", lambda e, _: e["type"] == "save" and e["outcome"] != "fail",
@@ -485,23 +499,25 @@ count("passes_target", "advanced", "Pases al pie y al espacio", "Pases según el
 @metric("lane_changes", "advanced", "Pases que cambian de carril", "pases", "Pases completados que empiezan y acaban en carriles distintos.",
         inputs=("inicio y fin del pase", "sentido de ataque"), needs=reviewed_self("pass"), rate=True, criteria=("lane_outer", "lane_half", *PASS_CRITERIA))
 def _lane_changes(s: Scope) -> Result:
-    done = [e for e in s.mine if is_pass(e, s.criteria) and ok(e)]
+    pool = [e for e in s.mine if is_pass(e, s.criteria)]
+    done = [e for e in pool if ok(e)]
     placed = [e for e in done if e["derived"].get("lane") and e["derived"].get("end_lane")]
     found = [e for e in placed if e["derived"]["lane"] != e["derived"]["end_lane"]]
-    return Result(len(found), found, numerator=len(found), **gaps("Pases completados sin inicio y fin o sin sentido de ataque", len(placed), len(done), PLACE_IT))
+    return unresolved(Result(len(found), found, numerator=len(found), **gaps("Pases completados sin inicio y fin o sin sentido de ataque", len(placed), len(done), PLACE_IT)), pool)
 
 
 @metric("second_assists", "advanced", "Segundas asistencias", "pases", "Pases completados a quien da después la asistencia, dentro de la ventana de asistencia.",
         inputs=("receptor del pase", "asistencia marcada en el pase siguiente"), needs=(("team", ("pass",)),), rate=True, criteria=("assist_window_s", *PASS_CRITERIA), higher_is_better=True)
 def _second_assists(s: Scope) -> Result:
-    found = []
+    found, pool = [], []
     for part in s.parts:
         assists = [e for e in part.team_events if e["type"] == "pass" and e["attrs"].get("assist") is True]
         for a in assists:
-            before = [e for e in part.mine if is_pass(e, s.criteria) and ok(e) and e["player_id"] != a["player_id"] and a["player_id"] in [r["player_id"] for r in receivers(e)]
+            before = [e for e in part.mine if is_pass(e, s.criteria) and e["player_id"] != a["player_id"] and a["player_id"] in [r["player_id"] for r in receivers(e)]
                       and (gap := seconds_between(e, a)) is not None and 0 < gap <= s.criteria["assist_window_s"]]
-            found += before[-1:]
-    return Result(len(found), found, numerator=len(found))
+            pool += before
+            found += [e for e in before if ok(e)][-1:]
+    return unresolved(Result(len(found), found, numerator=len(found), unknown=sum(1 for e in pool if not known(e))), pool)
 
 
 @metric("final_third_share", "advanced", "Presencia en el último tercio", "%", "Parte de sus toques con zona conocida que ocurre en el último tercio.",

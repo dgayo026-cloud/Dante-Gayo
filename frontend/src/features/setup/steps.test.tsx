@@ -106,7 +106,7 @@ describe('tocar al jugador en la imagen', () => {
     vi.spyOn(api, 'runs').mockResolvedValue([run]); vi.spyOn(api, 'playerPath').mockResolvedValue([]); vi.spyOn(api, 'hardware').mockResolvedValue({ profiles: [] } as never)
     vi.spyOn(api, 'trackWindow').mockResolvedValue({ t_from: 0, t_to: 1, tracks: [track], gaps: [] } as never)
     vi.spyOn(api, 'pickTrack').mockResolvedValue({ track: null, box: null } as never)
-    vi.spyOn(api, 'previewLink').mockResolvedValue({ t_start: 60, t_end: 70, seconds: 10, conflicts: [], affected_events: 0 })
+    vi.spyOn(api, 'previewLink').mockResolvedValue({ t_start: 60, t_end: 70, seconds: 10, conflicts: [], affected_events: 0, affected_ids: [] })
     show(<FindInVideo playerId="yo" name="Medio" />)
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /Tocarlo en la imagen/ })) })
   }

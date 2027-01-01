@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttr
 import { create } from 'zustand'
 import { ApiError } from '@/api/client'
 import { t } from '@/i18n'
+import { focusKeeper, useKeepFocus } from './focus'
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 export { cx }
@@ -74,7 +75,7 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
 
 const FIRST_FIELD = '.body :is(input:not([type="hidden"], [type="file"]), textarea, select):not(:disabled)'
 export function Modal({ open, title, onClose, children, footer, wide }: { open: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
-  const ref = useRef<HTMLDialogElement>(null)
+  const ref = useKeepFocus<HTMLDialogElement>()
   // Tocar el fondo cierra, pero solo si el gesto empezó en él. Al abrir con el dedo, el navegador manda el «click» del toque al
   // diálogo recién puesto; y quien selecciona un texto puede soltar fuera.
   const fromBackdrop = useRef(false)
@@ -82,17 +83,17 @@ export function Modal({ open, title, onClose, children, footer, wide }: { open: 
     const d = ref.current
     if (!d || !open) return
     fromBackdrop.current = false
-    const before = document.activeElement
+    const back = focusKeeper()
     if (!d.open) d.showModal?.()
     // Sin esto el diálogo enfoca «Cerrar»: Intro lo cierra y lo que se teclea se pierde. El `autoFocus` de React no sirve,
     // porque actúa antes de abrir. Un diálogo sin campos conserva el foco que pone el navegador.
-    const field = d.querySelector<HTMLElement>('[autofocus]') ?? d.querySelector<HTMLElement>(FIRST_FIELD)
+    const field = d.querySelector<HTMLElement>('[autofocus], [data-focus]') ?? d.querySelector<HTMLElement>(FIRST_FIELD)
     field?.focus()
     return () => {
       d.close?.()
-      if (before instanceof HTMLElement && before.isConnected && (!document.activeElement || document.activeElement === document.body)) before.focus()
+      back()
     }
-  }, [open])
+  }, [open, ref])
   if (!open) return null
   return (
     <dialog ref={ref} className={cx('modal', wide && 'wide')} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }}

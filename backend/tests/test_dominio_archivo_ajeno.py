@@ -208,9 +208,74 @@ def test_json_con_campos_anidados(client, conn, m):
     assert (e["type"], e["outcome"], e["t"], e["team_id"], e["external_id"]) == ("shot", "goal", 665.0, m.home["id"], "otro:7")
 
 
+def test_un_valor_raro_no_cierra_el_paso_a_los_demas(client, m):
+    got = inspect(client, m, f"tiempo;tipo;dorsal;equipo\n5;Pase;²;Local\n6;Pase;8;Local\n7;Pase;{'9' * 23};Local\n")
+    assert list(got["suggestion"]["players"].values()) == [None, m.me["id"], None]
+    got = inspect(client, m, '[{"time": 5, "type": "pass", "player": "Ana \\ud83d"}]', fmt="json")
+    assert "Ana ?" in json.dumps(got, ensure_ascii=False)
+
+
+def test_borrar_a_alguien_borra_tambien_como_se_llamaba_en_el_archivo(client, conn, m):
+    mapping = simple("t type player", players={"Ada la Importada": m.me["id"], "Bea B.": m.mate["id"]})
+    send(client, m, "t;type;player\n5;pass;Ada la Importada\n6;pass;Bea B.\n7;pass;Ada la Importada\n", mapping)
+    last = stored(conn, m)[2]["id"]
+    assert client.patch(f"/api/events/{last}", json={"player_id": m.mate["id"]}).status_code == 200      # corregida: ya no es suya, pero el archivo la nombraba
+    assert client.delete(f"/api/players/{m.me['id']}?force=true").status_code == 204
+    assert "Ada la Importada" not in "\n".join(conn.iterdump())
+    assert [e["evidence"]["import"]["says"] for e in stored(conn, m)] == [{"type": "pass"}, {"type": "pass", "player": "Bea B."}, {"type": "pass"}]
+
+
 def test_resultado_que_no_existe_se_deja_vacio_y_se_dice(client, conn, m):
     r = send(client, m, "t;type;outcome\n10;pass;tremendo\n", simple("t type outcome"))
     assert counts(r) == (1, 0, 0, 0) and stored(conn, m)[0]["outcome"] is None and any("«tremendo»" in w["message"] for w in r["warnings"])
+
+
+@pytest.mark.parametrize(("first", "second"), [("First half", "Second half"), ("Primera parte", "Segunda parte"), ("1H", "2H"), ("1", "2")])
+def test_la_primera_parte_es_la_primera_aunque_no_lo_sea_en_la_lista(client, conn, m, first, second):
+    text = f"period;minute;type\n{first};10:00;pass\n{second};12:00;pass\n"
+    mapping = simple("period minute type", clock="period")
+    db.update(conn, "periods", m.h1["id"], {"ord": 3})       # borrada y vuelta a añadir: va detrás de la segunda
+    r = send(client, m, text, mapping)
+    assert counts(r) == (2, 0, 0, 0) and [(e["t"], e["notes"]) for e in stored(conn, m)] == [(660.0, ""), (4320.0, "")]
+    conn.execute("DELETE FROM events")
+    # El vídeo solo trae la segunda: la de la primera no se coloca en ella.
+    conn.execute("DELETE FROM segments WHERE period_id=?", (m.h1["id"],))
+    conn.execute("DELETE FROM periods WHERE id=?", (m.h1["id"],))
+    conn.execute("UPDATE segments SET t_start=60, t_end=2760 WHERE period_id=?", (m.h2["id"],))
+    r = send(client, m, text, mapping)
+    assert [(e["row"], e["field"]) for e in r["errors"]] == [(2, "period")] and f"no tiene la parte «{first}»" in r["errors"][0]["message"]
+    assert [e["t"] for e in stored(conn, m)] == [780.0]
+
+
+def test_el_reloj_de_partido_no_depende_del_orden_de_la_lista(client, conn, m):
+    db.update(conn, "periods", m.h1["id"], {"ord": 3})
+    assert counts(send(client, m, "minute;type\n10:00;pass\n50:00;pass\n", simple("minute type", clock="match"))) == (2, 0, 0, 0)
+    assert [e["t"] for e in stored(conn, m)] == [660.0, 3900.0]
+
+
+def test_un_dorsal_que_cambia_de_dueño_es_de_quien_lo_llevaba_entonces(client, conn, make, m):
+    sub = make.player(m.project_id, "Carla", team_id=m.home["id"])
+    db.insert(conn, "participations", {"match_id": m.id, "player_id": sub["id"], "team_id": m.home["id"], "number": 12,
+                                       "stints": [{"period_id": m.h2["id"], "start_s": 600, "end_s": None, "number": 8}]})
+    conn.execute("UPDATE participations SET stints=? WHERE player_id=?", (json.dumps([{"period_id": m.h1["id"], "start_s": 0, "end_s": None}, {"period_id": m.h2["id"], "start_s": 0, "end_s": 600}]), m.me["id"]))
+    text = "minute;type;player_number;team\n50:00;pass;8;Local\n79:00;pass;8;Local\n80:00;pass;12;Local\n"
+    got = inspect(client, m, text)
+    key, other = got["suggestion"]["players"]
+    assert got["suggestion"]["players"] == {key: None, other: sub["id"]}, "el 8 lo llevaron dos: elige la persona"
+    mapping = simple("minute type player_number team", clock="match", teams={"Local": m.home["id"]}, players={key: m.me["id"], other: sub["id"]})
+    r = send(client, m, text, mapping)
+    assert counts(r) == (3, 0, 0, 0) and [e["player_id"] for e in stored(conn, m)] == [m.me["id"], sub["id"], sub["id"]]
+    assert [w["message"] for w in r["warnings"] if "dorsal" in w["message"]] == [f"1 fila de «{key}» para «Carla»: en ese rato llevaba ese dorsal."]
+    # Igual con quien la recibe. Sin elegir a nadie, sigue sin jugador; y si el archivo da el nombre, manda el nombre.
+    conn.execute("DELETE FROM events")
+    send(client, m, "minute;type;secondary_player\n50:00;pass;8\n79:00;pass;8\n", simple("minute type secondary_player", clock="match", players={"8": m.me["id"]}))
+    assert [p["player_id"] for e in events.load(conn, match_ids=[m.id]) for p in e["participants"]] == [m.me["id"], sub["id"]]
+    conn.execute("DELETE FROM events")
+    send(client, m, text, mapping | {"players": {}})
+    assert [e["player_id"] for e in stored(conn, m)] == [None] * 3
+    conn.execute("DELETE FROM events")
+    send(client, m, "minute;type;player_number;team;player\n79:00;pass;8;Local;Ada\n", simple("minute type player_number team player", clock="match", teams={"Local": m.home["id"]}, players={"Ada": m.me["id"]}))
+    assert stored(conn, m)[0]["player_id"] == m.me["id"]
 
 
 # ── Lo que ya estaba ─────────────────────────────────────────────────────────────────────────
@@ -243,6 +308,18 @@ def test_jugadas_seguidas_del_mismo_archivo_no_son_duplicados(client, conn, m):
     moved = send(client, m, "t;type\n10,3;pass\n", simple())
     assert moved["created"] == 1 and len(moved["possible_duplicates"]) == 1
     assert "duplicate" in {i["kind"] for i in review.items(conn, m.id, "open")}
+
+
+def test_la_misma_jugada_en_un_trozo_sin_sincronizar_se_avisa(client, conn, make, m):
+    """El trozo y el completo no se conocen: lo que los une es el minuto de la parte que tienen los dos."""
+    clip = make.asset(m.id, 600.0, ord=1, label="Trozo")
+    db.insert(conn, "segments", {"match_id": m.id, "asset_id": clip["id"], "period_id": m.h2["id"], "kind": "play", "t_start": 0, "t_end": 600, "period_start_s": 600.0})
+    mine = events.create(conn, m.id, {"type": "pass", "t": 100.0, "asset_id": clip["id"]})          # 11:40 de la segunda
+    r = send(client, m, "t;type\n4301;pass\n4320;pass\n760;pass\n", simple(), asset_id=m.asset["id"])       # 11:41 y 12:00 de la segunda, y 11:40 de la primera
+    assert r["created"] == 3 and [(d["row"], d["event_id"]) for d in r["possible_duplicates"]] == [(2, mine["id"])]
+    assert "(ya en el partido, en otro vídeo)" in r["possible_duplicates"][0]["message"] and "a 1,0 s." in r["possible_duplicates"][0]["message"]
+    twin, = [i for i in review.items(conn, m.id, "open") if i["kind"] == "duplicate"]
+    assert mine["id"] in twin["payload"]["event_ids"] and len(stored(conn, m)) == 4, "se pregunta, no se une solo"
 
 
 def test_la_propuesta_importada_se_revisa_en_la_bandeja(client, conn, m):

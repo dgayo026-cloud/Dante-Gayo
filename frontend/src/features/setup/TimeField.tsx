@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { t } from '@/i18n'
 import { fmtTime, parseTime } from '@/lib/time'
 import { Input } from '@/ui'
-import { parseClock } from './clock'
+import { mmss, parseClock } from './clock'
 
 /**
  * Tiempo que se puede leer y escribir. Se guarda al salir del campo o con Intro; Escape lo deja como estaba.
@@ -12,7 +12,7 @@ import { parseClock } from './clock'
 export function TimeField({ value, onCommit, onClear, label, clock, id, decimals = 2, placeholder }: {
   value: number | null; onCommit: (s: number) => void; onClear?: () => void; label?: string; clock?: boolean; id?: string; decimals?: number; placeholder?: string
 }) {
-  const shown = value === null ? '' : fmtTime(value, clock ? 0 : decimals)
+  const shown = value === null ? '' : clock ? mmss(value) : fmtTime(value, decimals)
   const [text, setText] = useState(shown)
   const [bad, setBad] = useState(false)
   useEffect(() => { setText(shown); setBad(false) }, [shown])

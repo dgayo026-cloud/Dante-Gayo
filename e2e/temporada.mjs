@@ -204,6 +204,7 @@ try {
     await ir(`/partido/${segundo}/configurar?paso=jugador`)
     await boton(/^(Usar la última alineación|Usar la plantilla|Añadir a los que faltan)/).first().click()
     await app.hasta('la alineación', async () => (await partido(segundo)).participations.filter((p) => [yo, otro].includes(p.player_id)).length === 2)
+    assert.equal((await partido(segundo)).main_player_id, yo, '«Soy yo» se dice una sola vez')
     const dorsal = page.getByLabel('Dorsal de Persona Uno')
     await dorsal.fill('10')
     await dorsal.press('Enter')
@@ -254,12 +255,14 @@ try {
 
   await paso('corregir de quién es una jugada cambia los dos totales y no el del equipo', async () => {
     const e = (await eventos(primero))[2]
+    const pases = async (q) => (await app.api('GET', `${q}/season?season=2026-27`)).totals.metrics.find((x) => x.id === 'passes').value
+    const delEquipo = await pases(`/teams/${equipo}`)
+    assert.equal(await pases(`/players/${yo}`), 3)
     await ir(`/partido/${primero}/editor?evento=${e.id}`)
     await videoListo()
     await page.getByLabel(/^(Jugador|Quién)/).first().selectOption({ label: '14 · Persona Dos' }).catch(async () => { await page.getByLabel(/^(Jugador|Quién)/).first().selectOption(otro) })
     await app.hasta('el cambio de jugador', async () => (await eventos(primero)).find((x) => x.id === e.id).player_id === otro)
-    const pases = async (q) => (await app.api('GET', q)).totals.find((x) => x.id === 'passes_attempted')?.value
-    assert.deepEqual([await pases(`/players/${yo}/season?season=2026-27`), await pases(`/players/${otro}/season?season=2026-27`)], [2, 1])
+    assert.deepEqual([await pases(`/players/${yo}`), await pases(`/players/${otro}`), await pases(`/teams/${equipo}`)], [2, 1, delEquipo])
     await ir(`/jugadores/${yo}?temporada=2026-27`)
     await boton(/^Pases intentados: 2/).first().waitFor()
   })
@@ -278,7 +281,7 @@ try {
   await paso('el calendario del equipo dice qué falta, y la temporada se descarga con sus filtros', async () => {
     await ir(`/equipos/${equipo}`)
     await page.getByText('Aplazado').first().waitFor()
-    await page.getByText('Sin grabación').first().waitFor()
+    await page.getByText('Sin grabación').filter({ visible: true }).first().waitFor()
     const estados = Object.fromEntries((await app.api('GET', `/teams/${equipo}/calendar`)).rows.map((r) => [r.matchday, r.state]))
     assert.equal(estados[3], 'none')
     assert.notEqual(estados[1], 'none')

@@ -1,6 +1,6 @@
 # Costes y propuesta de piloto
 
-Cuánto cuesta analizar un partido en tu ordenador, cuánto costaría en servidores y con cuántos equipos se sostendría cada forma de cobrarlo. **No hay nada en la nube ni nada que cobrar**: es una hipótesis para decidir después del piloto.
+Cuánto cuesta analizar un partido en tu ordenador, cuánto costaría en servidores y con cuántos equipos se sostendría cada forma de cobrarlo. **No hay nada en la nube ni nada que cobrar**: es una hipótesis para decidir después del piloto. Importes en euros, **sin IVA**.
 
 ## Lo que sale de las cuentas
 
@@ -99,7 +99,7 @@ Es solo el coste variable. Faltan el fijo, el soporte y la comisión de cobro, q
 | `importar_s_por_min` | 15,5 | medido | Linux, 4 núcleos, vídeo sintético de 1280 × 720 (docs/BENCHMARK.md) |
 | `rapido_min_por_min` | 3,5 | medido | Linux, 4 núcleos, partidos reales a 1080p: de 2,7 a 4,2 |
 | `detallado_min_por_min` | 8,3 | medido | Linux, 4 núcleos, partidos reales a 1080p: de 8,0 a 8,6 |
-| `reetiquetar_min` | 3 | supuesto | Cambiar camisetas: no vuelve a mirar el vídeo. Falta medirlo con un partido entero |
+| `reetiquetar_min` | 3 | medido | Un minuto de un partido real: unos 2 s, frente a 391 la primera vez, con el ordenador ocupado en otras cosas. Llevado a 94 minutos; con un partido entero no se ha medido. Si al importar no dio tiempo a buscar los cortes de plano, se buscan ahora: otro medio minuto por minuto |
 | `factor_nube` | 1,5 | supuesto | Un vCPU alquilado no rinde como un núcleo propio |
 | `holgura` | 1,15 | supuesto | Arrancar la máquina, subir el vídeo y repetir lo que falla |
 | `cpu_eur_hora` | 0,117249 | publicado | Scaleway PRO2-XS, 4 vCPU y 16 GB, desde el 1-1-2027 |
@@ -130,7 +130,7 @@ Es solo el coste variable. Faltan el fijo, el soporte y la comisión de cobro, q
 | Un dorsal, «soy yo», una acción | No | Solo las cifras del partido |
 | Abrir estadísticas o un informe | No | Nada |
 
-Lo ya visto se guarda junto al vídeo y se borra con él. Cada trabajo apunta lo que tardó por etapas, los minutos de vídeo, el perfil, la resolución, el equipo, la memoria y el disco. Con eso se estima lo que falta, y **solo** si en ese mismo ordenador ya acabó antes un trabajo parecido.
+Lo ya visto se guarda junto al vídeo, unos 0,3 MB por minuto, y se borra con él. Cada trabajo apunta lo que tardó por etapas, los minutos de vídeo, el perfil, la resolución, el equipo, la memoria y el disco. Con eso se estima lo que falta, y **solo** si en ese mismo ordenador ya acabó antes un trabajo parecido.
 
 ## Frente a lo que el club ya paga
 

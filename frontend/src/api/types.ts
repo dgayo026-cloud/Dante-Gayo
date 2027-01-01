@@ -96,6 +96,8 @@ export interface Participation {
   role: Role | null; position_label: string; starter: boolean | null
   /** Convocado que no jugó = false; null = no consta. */
   played: boolean | null
+  /** Lo apuntó la aplicación porque tiene algo en el partido. Se va si deja de tenerlo; editarlo lo hace de la persona. */
+  implied?: boolean
   minutes_declared: number | null
   /** `number` solo si en ese rato llevó otro dorsal. */
   stints: { period_id: Id; start_s: number; end_s: number | null; role?: Role | null; number?: number | null }[]
@@ -616,7 +618,7 @@ export interface SeasonOptions {
   teams: SeasonOption[]; roles: SeasonOption[]; parts: SeasonOption[]; formats: SeasonOption[]
 }
 /** none: sin grabación · imported: vídeo importado, sin analizar ni etiquetar · analysing · to_review · reviewed. */
-export type LocalState = 'none' | 'imported' | 'analysing' | 'to_review' | 'reviewed'
+export type LocalState = 'none' | 'preparing' | 'imported' | 'analysing' | 'to_review' | 'reviewed'
 export interface Coverage { reviewed_min: number; recorded_min: number; scope_min: number | null; ratio: number | null; explanation: string }
 export interface SeasonMatchRow {
   match: Match; matchday: number | null; rival_name: string | null; venue: 'home' | 'away' | null; state: LocalState
@@ -654,6 +656,7 @@ export interface MergePreview {
   matches: { match_id: Id; title: string; date: string | null; events: number; in_both: boolean }[]
   counts: { participations: number; events: number; identity_links: number; clips: number; reports: number; objectives: number; coverage: number }
 }
+/** Al separarlas, `merged_player` se queda solo con su `id`: la ficha vuelve a estar entre los jugadores. */
 export interface PlayerMerge { id: Id; kept_player_id: Id; merged_player: Player; moved: Record<string, number>; undone_at: Iso | null; created_at: Iso }
 
 // ── Alineación (api/lineup.py) ──

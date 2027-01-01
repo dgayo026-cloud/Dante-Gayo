@@ -135,6 +135,30 @@ def test_un_total_no_se_compara_con_otro_de_mas_minutos(client, conn, make):
     assert not rows["pass_receivers"]["comparable"] and "con más tiempo salen más" in rows["pass_receivers"]["note"]
 
 
+def test_una_fila_con_tasa_en_una_sola_columna_no_se_compara(client, conn, make):
+    """Los mismos 45 min revisados: las 3 de Pablo caen fuera y la de Nico, dentro. Ni 3 contra 1, ni una tasa contra nada. Y si las de los dos
+    caen fuera, tampoco se comparan los totales."""
+    m = match_with_player(conn, make, stints=FULL)
+    mate = make.player(m.s.project_id, "Nico Vega", role="midfielder", team_id=m.home)
+    db.insert(conn, "participations", {"match_id": m.id, "player_id": mate["id"], "team_id": m.home, "role": "midfielder",
+                                       "stints": [{"period_id": p["id"], "start_s": 0, "end_s": None, "role": None} for p in (m.s.h1, m.s.h2)]})
+    for minute in (5, 6, 7):
+        m.tag("recovery", at(1, minute))
+    m.tag("recovery", at(1, 8), who=mate["id"])
+    m.review(at(2, 0), at(2, 45), scope="all")
+    body = {"columns": [{"label": n, "query": {"match_ids": [m.id], "player_id": p}} for n, p in (("Pablo", m.player["id"]), ("Nico", mate["id"]))], "metric_ids": ["recoveries"]}
+    row = post(client, "/metrics/compare", body)["rows"][0]
+    assert [(c["value"], c["rate"]["value"]) for c in row["cells"]] == [(3, None), (1, None)]
+    assert not row["comparable"] and row["note"] == "No hay tasa de Pablo, Nico, y los totales solos no se pueden comparar."
+    m.tag("recovery", at(2, 5), who=mate["id"])
+    row = post(client, "/metrics/compare", body)["rows"][0]
+    assert [(c["value"], c["rate"]["value"]) for c in row["cells"]] == [(3, None), (2, 2.0)]
+    assert not row["comparable"] and row["note"] == "No hay tasa de Pablo, y los totales solos no se pueden comparar."
+    m.tag("recovery", at(2, 6))
+    row = post(client, "/metrics/compare", body)["rows"][0]
+    assert row["comparable"] and [c["rate"]["value"] for c in row["cells"]] == [2.0, 2.0] and "1 de sus 4 acciones" in row["cells"][0]["rate"]["label"]
+
+
 def test_comparar_partes_de_quien_jugo_todo_dice_sus_minutos(client, conn, make):
     m = match_with_player(conn, make, minutes=90)                # solo consta el total, y es el partido entero
     m.review_all()

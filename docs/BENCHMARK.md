@@ -294,7 +294,8 @@ uv run entrelineas bench --video ~/Movies/partido.mp4 --anotacion ~/EntreLineas/
 
 Tres tramos de cinco minutos con situaciones distintas dicen más que quince minutos seguidos. Se mide con el perfil que usa la aplicación si no
 eliges; añade `--perfil basico --perfil detallado` para comparar varios, `--tolerancia 0.5` para ser más exigente con el instante (1 s si no se
-dice) y `--fotogramas 0` si no vas a anotar cajas. Lo que tarda sale en la tabla, en minutos de cálculo por minuto de vídeo. Los resultados quedan
+dice) y `--fotogramas 0` si no vas a anotar cajas. `--perfil rapido --perfil rapido+ventanas` compara, con tus mismas etiquetas, si buscar el balón
+otra vez de cerca da más jugadas buenas; con los vídeos públicos no las dio y por eso la aplicación no lo hace ([MODELOS](MODELOS.md)). Lo que tarda sale en la tabla, en minutos de cálculo por minuto de vídeo. Los resultados quedan
 en `resultados`, en la carpeta privada, en un `.md` para leer y un `.json` completo.
 
 ### Qué va en la anotación
@@ -309,7 +310,7 @@ vídeo (`724.5`) o minutos y segundos entre comillas (`"12:04,5"`), no el reloj 
 | `video` | `archivo`, `sha256` (la huella, para no medir contra otro vídeo; `null` si no la sabes), `duracion_s` y `tamano` en píxeles |
 | `reparto` | `desarrollo` si el vídeo se ha usado para ajustar o depurar algo; `reservado` si no. Un resultado de desarrollo no vale como prueba de cómo irá en otro partido |
 | `equipos` | `local` y `visitante`, cada uno con `nombre` (opcional) y `color` de camiseta en ese partido (`#c62828`) |
-| `tramos` | Lo que se mide: `nombre`, `desde`, `hasta`. No se pueden pisar. **Anota todas las jugadas de los cinco tipos que haya dentro**: la que falte contará como propuesta falsa |
+| `tramos` | Lo que se mide: `nombre`, `desde`, `hasta`. No se pueden pisar; si uno empieza donde acaba otro, lo que caiga en ese instante es del segundo. **Anota todas las jugadas de los cinco tipos que haya dentro**: la que falte contará como propuesta falsa |
 | `no_observable` | Ratos de un tramo que no se pueden juzgar: `desde`, `hasta` y `motivo`. Ahí no cuenta ni lo anotado ni lo propuesto |
 | `eventos` | Las jugadas: `t`, `tipo` (Recepción, Pase, Pérdida, Recuperación o Tiro) y, si se sabe, `resultado`, `equipo` (`local` o `visitante`) y `dorsal`. O el nombre de un archivo: ver abajo |
 | `fotogramas` | Imágenes de referencia: `t`, `imagen`, `personas`, `no_cuentan` y `balon` |

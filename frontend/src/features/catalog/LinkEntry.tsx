@@ -7,7 +7,8 @@ import { api } from '@/api/client'
 import { keys, refreshCatalog, useAction } from '@/api/queries'
 import type { CatalogEntry, Id } from '@/api/types'
 import { t } from '@/i18n'
-import { Button, Check, ErrorBox, Loading, Modal, toast } from '@/ui'
+import { Button, Check, ErrorBox, Loading, Modal, toast, toastError } from '@/ui'
+import { useKeepFocus } from '@/ui/focus'
 import { groupAddress } from './address'
 import './catalog.css'
 import { entryName } from './labels'
@@ -19,10 +20,10 @@ export const entryFacts = (e: CatalogEntry) => [clubFact(e), e.letter && t('cale
 
 export function EntryList({ entries, projectId, inGroup }: { entries: CatalogEntry[]; projectId: Id; /** Ya se está viendo su grupo. */ inGroup?: boolean }) {
   const [linking, setLinking] = useState<CatalogEntry | null>(null)
-  const unlink = useUnlink(projectId)
+  const unlink = useUnlink(projectId), list = useKeepFocus<HTMLUListElement>('li')
   return (
     <>
-      <ul className="cal-list">{entries.map((e) => (
+      <ul ref={list} className="cal-list">{entries.map((e) => (
         <li key={e.id}>
           <div className="grow cal-facts">
             <p className="row wrap"><strong>{entryName(e)}</strong>{e.is_synthetic && <Synthetic />}</p>
@@ -31,8 +32,9 @@ export function EntryList({ entries, projectId, inGroup }: { entries: CatalogEnt
           </div>
           <div className="row wrap cal-actions">
             {!inGroup && <Link className="btn sm" to={groupAddress(e)}>{t('calendario.ver_grupo')}</Link>}
-            {e.team_id ? <Button size="sm" variant="ghost" icon={<Unlink size={15} />} aria-label={t('calendario.quitar_vinculo_de', { equipo: entryName(e) })} busy={unlink.isPending && unlink.variables === e.id} onClick={() => unlink.mutate(e.id)} />
-              : <Button size="sm" icon={<Link2 size={15} />} aria-label={t('calendario.vincular_a', { equipo: [entryName(e), ...entryFacts(e)].join(', ') })} onClick={() => setLinking(e)}>{t('calendario.vincular')}</Button>}
+            {/* Con `key` son dos botones distintos: al vincular, el foco no se queda en «quitar». */}
+            {e.team_id ? <Button key="quitar" size="sm" variant="ghost" icon={<Unlink size={15} />} aria-label={t('calendario.quitar_vinculo_de', { equipo: entryName(e) })} busy={unlink.isPending && unlink.variables?.id === e.id} onClick={() => unlink.mutate(e)} />
+              : <Button key="vincular" size="sm" icon={<Link2 size={15} />} aria-label={t('calendario.vincular_a', { equipo: [entryName(e), ...entryFacts(e)].join(', ') })} onClick={() => setLinking(e)}>{t('calendario.vincular')}</Button>}
           </div>
         </li>
       ))}</ul>
@@ -41,7 +43,13 @@ export function EntryList({ entries, projectId, inGroup }: { entries: CatalogEnt
   )
 }
 
-export const useUnlink = (projectId: Id) => useAction((id: Id) => api.unlinkEntry(id, projectId), { onSuccess: () => { refreshCatalog(); toast(t('calendario.equipo_desvinculado')) } })
+export const useUnlink = (projectId: Id) => useAction((e: CatalogEntry) => api.unlinkEntry(e.id, projectId), {
+  onSuccess: (_, e) => {
+    refreshCatalog()
+    const back = () => { api.linkEntry(e.id, { project_id: projectId, team_id: e.team_id }).then(() => { refreshCatalog(); toast(t('calendario.equipo_vinculado', { equipo: e.team_name ?? entryName(e) })) }, toastError) }
+    toast(t('calendario.equipo_desvinculado'), { action: { label: t('comun.deshacer'), run: back } })
+  },
+})
 
 const NEW = 'new'
 export function LinkEntryDialog({ entry, projectId, onClose }: { entry: CatalogEntry; projectId: Id; onClose: () => void }) {

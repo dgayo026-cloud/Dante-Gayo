@@ -271,3 +271,28 @@ def test_volver_a_preparar(client, conn, settings, video):
     again = client.get(f"/api/assets/{a['id']}").json()
     assert again["status"] == "ready" and again["play_url"] != first
     assert codes(settings.resolve(db.get(conn, "video_assets", a["id"])["proxy"]["path"])) == list(range(50))
+
+
+def test_volver_a_preparar_repite_la_copia_que_no_cupo(client, conn, settings, video, monkeypatch):
+    """El original todavía está donde estaba: no hace falta traerlo otra vez, que dejaría un vídeo roto de más."""
+    mid = new_match(conn)["id"]
+    a = client.post(f"/api/matches/{mid}/assets/from-path", json={"path": str(video), "storage": "copied"}).json()
+    with monkeypatch.context() as full:
+        full.setattr(service.shutil, "disk_usage", lambda _: type("U", (), {"free": 1000})())
+        core.run_pending(conn, settings, "media")
+    broken = client.get(f"/api/assets/{a['id']}").json()
+    assert (broken["status"], broken["error"]["code"]) == ("error", "sin_espacio")
+
+    away = video.rename(video.with_name("otro sitio.mp4"))
+    r = client.post(f"/api/assets/{a['id']}/process")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "original_no_encontrado"       # aquí sí: ni copia ni original
+    away.rename(video)
+    assert client.post(f"/api/assets/{a['id']}/process").status_code == 202
+    core.run_pending(conn, settings, "media")
+    (only,) = client.get(f"/api/matches/{mid}").json()["assets"]
+    assert (only["id"], only["status"], only["error"]) == (a["id"], "ready", None) and video.is_file()
+    assert codes(settings.resolve(db.get(conn, "video_assets", a["id"])["original_path"])) == list(range(50))
+    # Ya copiado, volver a prepararlo no depende de que aquel archivo siga ahí.
+    video.unlink()
+    assert client.post(f"/api/assets/{a['id']}/process").status_code == 202
+    assert [j["status"] for j in core.run_pending(conn, settings, "media")] == ["done"]

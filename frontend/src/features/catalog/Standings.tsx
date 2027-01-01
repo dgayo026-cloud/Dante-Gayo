@@ -3,7 +3,8 @@ import { fmtDate } from '@/features/library/format'
 import { t } from '@/i18n'
 import { OutLink } from './Provenance'
 
-const COLUMNS = ['played', 'won', 'drawn', 'lost', 'goals_for', 'goals_against', 'points'] as const
+/** Los puntos, junto al equipo: en un móvil no caben todas y es la que se busca. */
+const COLUMNS = ['points', 'played', 'won', 'drawn', 'lost', 'goals_for', 'goals_against'] as const
 
 /** Clasificación tal como venía en el archivo, con su fecha. No se calcula: si falta, se dice dónde mirarla. */
 export function Standings({ rows, on, url, mine }: { rows: CatalogGroup['standings']; on: string | null; url: string; mine: Id[] }) {

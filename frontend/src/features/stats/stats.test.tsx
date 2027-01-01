@@ -1,10 +1,12 @@
-import { render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '@/api/client'
-import type { Exposure, MetricValue, PlayerProfile } from '@/api/types'
+import type { CompareResult, Exposure, MetricValue, PlayerProfile } from '@/api/types'
 import { columnParam, columnQuery, isFlat, parseColumn, proposal } from './columns'
+import { CompareTable } from './CompareTable'
 import { evolutionOf, segmentsOf } from './evolution'
 import { EvolutionChart } from './EvolutionChart'
 import { ExposureBars, niceMax } from './ExposureBars'
@@ -140,6 +142,22 @@ describe('minutos', () => {
   it('el eje acaba en un número redondo que lo cubre todo', () => expect([0, 2.7, 40, 41, 93].map(niceMax)).toEqual([1, 3, 40, 50, 100]))
 })
 
+it('sin tasa no se lee ningún cero junto a las acciones, y la fila con tasa en una sola columna dice que no se compara', async () => {
+  const out = metric({ id: 'recoveries', name: 'Recuperaciones', value: 3, status: 'partial', rate: { value: null, per_min: 90, label: 'Sin tasa: ninguna de sus 3 acciones cae en los 45 min revisados' } })
+  const rated = metric({ id: 'recoveries', name: 'Recuperaciones', value: 1, rate: { value: 2, per_min: 90, label: 'por 90 min del tramo observado (45 de 90 min)' } })
+  table([out])
+  expect(screen.getByRole('row', { name: /Recuperaciones/ }).textContent).toMatch(/3.*Sin tasa: ninguna de sus 3 acciones/)
+  expect(screen.getByRole('row', { name: /Recuperaciones/ }).textContent).not.toMatch(/(^|\D)0 por/)
+  cleanup()
+  vi.spyOn(api, 'metricCards').mockResolvedValue({ metrics: [{ id: 'recoveries', area: 'd' }], areas: [{ id: 'd', label: 'Defensa' }], criteria: [], zones: [] } as unknown as Awaited<ReturnType<typeof api.metricCards>>)
+  const exposure = { played_min: 90, reviewed_min: 45 } as Exposure
+  const data = { warnings: [], columns: ['Uno', 'Dos'].map((label) => ({ key: label, label, exposure, role: null, format: 'F11', warnings: [] })),
+    rows: [{ metric_id: 'recoveries', name: 'Recuperaciones', unit: '', cells: [out, rated], comparable: false, note: 'No hay tasa de Uno, y los totales solos no se pueden comparar.', small_sample: false }] } as unknown as CompareResult
+  render(<QueryClientProvider client={new QueryClient()}><CompareTable data={data} onEvidence={vi.fn()} /></QueryClientProvider>)
+  const row = await screen.findByRole('row', { name: /Recuperaciones/ })
+  for (const text of ['No comparable', 'No hay tasa de Uno', 'Sin tasa: ninguna de sus 3 acciones']) expect(within(row).getByText(text, { exact: false })).toBeTruthy()
+})
+
 describe('evolución entre partidos', () => {
   const game = (id: string, date: string, m: MetricValue, format: 'F11' | 'F7' = 'F11') => ({ match: { id, title: id, date, format, created_at: date }, exposure: null, participation: null, metrics: [m] }) as unknown as PlayerProfile['matches'][number]
   const rated = (value: number, min: number) => metric({ value, rate: { value: (value * 90) / min, per_min: 90, label: '' }, coverage: { observed_min: min, scope_min: 90, ratio: min / 90, basis: '' } })
@@ -159,6 +177,13 @@ describe('evolución entre partidos', () => {
     const e = evolutionOf([game('A', '2026-01-01', rated(10, 90)), game('B', '2026-01-02', metric({ value: 12, rate: { value: null, per_min: 90, label: '' } }))], 'passes')!
     expect(e.points.map((p) => p.value)).toEqual([10, 12])
     expect(segmentsOf(e)).toEqual([])
+  })
+  it('debajo de cada punto, solo las acciones que caen en los minutos revisados', () => {
+    const some = metric({ value: 5, rate: { value: 4, per_min: 90, label: 'por 90 min del tramo observado (45 de 90 min; 2 de sus 5 acciones)' }, coverage: { observed_min: 45, scope_min: 90, ratio: 0.5, basis: '' } })
+    const none = metric({ value: 3, rate: { value: null, per_min: 90, label: 'Sin tasa: ninguna de sus 3 acciones cae en los 45 min revisados' }, coverage: some.coverage })
+    const bases = (...m: MetricValue[]) => evolutionOf(m.map((x, i) => game(`P${i}`, `2026-01-0${i + 1}`, x)), 'passes')!.points.map((p) => [p.value, p.base])
+    expect(bases(some, rated(30, 90))).toEqual([[4, '2 en 45 min'], [30, '30 en 90 min']])
+    expect(bases(none, rated(30, 90))).toEqual([[3, none.rate!.label], [30, '30 en 90 min']])
   })
   it('el partido sin dato aparece como «sin dato»', () => {
     const e = evolutionOf([game('A', '2026-01-01', rated(30, 90)), game('B', '2026-01-02', metric({ value: null, status: 'pending' }))], 'passes')!

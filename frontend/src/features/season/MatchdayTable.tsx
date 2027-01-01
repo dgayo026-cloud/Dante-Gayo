@@ -2,19 +2,19 @@
 import { Pencil } from 'lucide-react'
 import { Link } from 'react-router'
 import type { Coverage, LocalState, Match, MetricValue, Player, SeasonMatchRow, Team } from '@/api/types'
+import { STATE_TONE } from '@/features/catalog/labels'
 import type { EvidenceRequest } from '@/features/evidence/EvidenceDrawer'
 import { fmtDate } from '@/features/library/format'
 import { Figure } from '@/features/stats/MetricTable'
 import { MetricStatusTag } from '@/features/stats/MetricStatusTag'
 import { commonText, fmtRatio, fmtSeen, positionText } from '@/features/stats/value'
 import { t, tn } from '@/i18n'
-import { Button, Status, type Tone } from '@/ui'
+import { Button, Status } from '@/ui'
 import { known, matchName, metricOf, tableMetrics } from './metrics'
 import './season.css'
 
-const TONE: Record<LocalState, Tone> = { none: 'idle', imported: 'info', analysing: 'busy', to_review: 'warn', reviewed: 'good' }
 function VideoState({ state, match: m }: { state: LocalState; match: Match }) {
-  return m.status === 'error' ? <Status tone="bad" title={m.status_detail}>{t('biblioteca.estado_error')}</Status> : <Status tone={TONE[state]}>{t(`temporada.estado_${state}`)}</Status>
+  return m.status === 'error' ? <Status tone="bad" title={m.status_detail}>{t('biblioteca.estado_error')}</Status> : <Status tone={STATE_TONE[state]}>{t(`temporada.estado_${state}`)}</Status>
 }
 function Reviewed({ coverage: c }: { coverage: Coverage }) {
   return (
@@ -48,7 +48,7 @@ export function MatchdayTable({ rows, totals, who, onVideo, onEdit }: { rows: Se
             <td data-label={t('temporada.cobertura')} className="se-cover">{row.state === 'none' ? <span className="small muted">{row.coverage.explanation || t('temporada.estado_none')}</span> : <Reviewed coverage={row.coverage} />}</td>
             {some || !columns.length ? cells.map((metric, i) => <td key={columns[i].id} data-label={columns[i].name} className="right"><MetricCell metric={metric} onVideo={(r) => onVideo({ ...r, title: `${columns[i].name} · ${matchName(row)}` })} /></td>)
               : <td colSpan={columns.length} className="small muted se-nothing"><strong>{t('comun.sin_datos')}.</strong> {row.state === 'none' ? t('temporada.estado_none') : commonText(cells.map((x) => x?.reason)) ?? cells.find((x) => x?.reason)?.reason ?? t('analisis.sin_motivo')}</td>}
-            {player && <td data-label={t('temporada.antes_de_recibir')}>{row.before_receiving?.total ? <Link className="num small" to={`/partido/${m.id}/antes-de-recibir?jugador=${player.id}`}>{tn('temporada.miradas', row.before_receiving.reviewed, { m: row.before_receiving.total })}</Link> : <span className="small muted">{t(metricOf(row, 'receptions')?.value === 0 ? 'temporada.sin_recepciones' : 'comun.sin_datos')}</span>}</td>}
+            {player && <td data-label={t('temporada.antes_de_recibir')}>{row.before_receiving?.total ? <Link className="num small" to={`/partido/${m.id}/antes-de-recibir?jugador=${player.id}`}>{tn('temporada.repasadas', row.before_receiving.reviewed, { m: row.before_receiving.total })}</Link> : <span className="small muted">{t(metricOf(row, 'receptions')?.value === 0 ? 'temporada.sin_recepciones' : 'comun.sin_datos')}</span>}</td>}
             {onEdit && <td className="se-edit"><Button size="sm" variant="ghost" icon={<Pencil size={15} />} aria-label={t('temporada.editar_dia', { x: matchName(row) })} onClick={() => onEdit(row)} /></td>}
           </tr>
         )

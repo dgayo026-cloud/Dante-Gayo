@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { api } from '@/api/client'
 import { keys } from '@/api/queries'
-import type { LocalState, Match, Team, TeamCalendar as Calendar, TeamCalendarRow } from '@/api/types'
+import type { Fixture, LocalState, Match, Team, TeamCalendar as Calendar, TeamCalendarRow } from '@/api/types'
 import { EditMatchDialog } from '@/features/library/MatchDialogs'
 import { nextStep } from '@/features/library/MatchRow'
 import { UploadRow } from '@/features/library/UploadRow'
@@ -23,7 +23,7 @@ import { Provenance, Synthetic } from './Provenance'
 import { Standings } from './Standings'
 import { useImport } from './useImport'
 
-const STATES: Record<LocalState, string> = { none: 'sin-grabacion', imported: 'importado', analysing: 'en-analisis', to_review: 'por-revisar', reviewed: 'revisado' }
+const STATES: Record<LocalState, string> = { none: 'sin-grabacion', preparing: 'preparando', imported: 'importado', analysing: 'en-analisis', to_review: 'por-revisar', reviewed: 'revisado' }
 const PENDING = 'pendiente'
 
 /** Por hacer: ya se ha jugado, o hay algo a medias, y no se ha dado por revisado. Lo que falta por jugarse y lo que no se jugó no están pendientes. */
@@ -43,7 +43,7 @@ export function TeamCalendar({ team }: { team: Team }) {
   const [params, setParams] = useSearchParams(), view = params.get('estado')
   const setView = (v: string) => setParams((old) => { const p = new URLSearchParams(old); if (v) p.set('estado', v); else p.delete('estado'); return p }, { replace: true })
   const q = useQuery({ queryKey: keys.teamCalendar(team.id, filters), queryFn: () => api.teamCalendar(team.id, filters), placeholderData: (old) => old,
-    refetchInterval: (x) => (x.state.data?.rows.some((r) => r.state === 'analysing') ? 3000 : false) })
+    refetchInterval: (x) => (x.state.data?.rows.some((r) => r.state === 'analysing' || r.state === 'preparing') ? 3000 : false) })
   const now = today(), rows = q.data?.rows ?? [], shown = filterRows(rows, view, now), count = (v: string) => filterRows(rows, v, now).length
   const mine = q.data?.entries.map((e) => e.id) ?? []
   return (
@@ -80,7 +80,7 @@ function Entries({ calendar, team }: { calendar: Calendar; team: Team }) {
     <ul className="cal-list">{calendar.entries.map((e) => (
       <li key={e.id}>
         <div className="grow cal-facts"><p className="row wrap"><Link to={groupAddress(e)}><strong>{entryName(e)}</strong></Link>{e.is_synthetic && <Synthetic />}</p><p className="small muted cal-dots">{entryFacts(e).map((x, i) => <span key={i}>{x}</span>)}</p></div>
-        <Button size="sm" variant="ghost" icon={<Unlink size={15} />} aria-label={t('calendario.quitar_vinculo_de', { equipo: `${entryName(e)}, ${e.competition}, ${e.season}` })} busy={unlink.isPending && unlink.variables === e.id} onClick={() => unlink.mutate(e.id)} />
+        <Button size="sm" variant="ghost" icon={<Unlink size={15} />} aria-label={t('calendario.quitar_vinculo_de', { equipo: `${entryName(e)}, ${e.competition}, ${e.season}` })} busy={unlink.isPending && unlink.variables?.id === e.id} onClick={() => unlink.mutate(e)} />
       </li>
     ))}</ul>
   )
@@ -90,6 +90,13 @@ function Entries({ calendar, team }: { calendar: Calendar; team: Team }) {
 function From({ rows }: { rows: TeamCalendarRow[] }) {
   const all = new Map(rows.flatMap((r) => (r.fixture ? [[JSON.stringify(r.fixture.source), r.fixture.source] as const] : [])))
   return all.size > 0 && <div className="col cal-tight">{[...all].map(([key, source]) => <Provenance key={key} source={source} />)}</div>
+}
+
+/** El marcador va en el orden del partido, local y visitante: cómo le fue a este equipo se dice con una palabra. */
+function ended(f: Fixture, venue: 'home' | 'away' | null): 'ganado' | 'empatado' | 'perdido' | null {
+  if (!venue || f.score_home === null || f.score_away === null) return null
+  const d = venue === 'home' ? f.score_home - f.score_away : f.score_away - f.score_home
+  return d > 0 ? 'ganado' : d < 0 ? 'perdido' : 'empatado'
 }
 
 /** `mark`: hay que decir en cada fila si es de prueba, porque arriba no queda claro. */
@@ -110,7 +117,7 @@ function Rows({ rows, team, mark }: { rows: TeamCalendarRow[]; team: Team; mark:
               <td className="num">{whenText(r)}{before && <span className="xs muted cal-block">{t('calendario.antes_era', { fecha: before })}</span>}</td>
               <td className="cal-main">{m ? <Link to={`/partido/${m.id}/datos?quien=e:${team.id}`}><strong>{r.rival_name || m.title}</strong></Link> : <strong>{r.rival_name}</strong>}
                 <span className="small muted cal-block">{r.venue ? t(r.venue === 'home' ? 'analisis.local' : 'analisis.visitante') : t('calendario.sin_lado')}{mark && f?.is_synthetic && <> <Synthetic /></>}</span></td>
-              <td data-label={t('calendario.c_oficial')}>{f ? <><Status tone={FIXTURE_TONE[f.status]}>{t(`calendario.oficial_${f.status}`)}{officialScore(f) && <strong className="num cal-score">{officialScore(f)}</strong>}</Status>{f.missing && <span className="xs muted cal-block">{t('calendario.ya_no_sale')}</span>}</> : <span className="small muted">{t('calendario.fuera_calendario')}</span>}</td>
+              <td data-label={t('calendario.c_oficial')}>{f ? <><Status tone={FIXTURE_TONE[f.status]}>{t(`calendario.oficial_${f.status}`)}{officialScore(f) && <strong className="num cal-score">{officialScore(f)}</strong>}</Status>{ended(f, r.venue) && <span className="xs muted cal-block">{t(`calendario.${ended(f, r.venue)!}`)}</span>}{f.missing && <span className="xs muted cal-block">{t('calendario.ya_no_sale')}</span>}</> : <span className="small muted">{t('calendario.fuera_calendario')}</span>}</td>
               <td data-label={t('calendario.c_video')}><Status tone={STATE_TONE[r.state]}>{t(`calendario.estado_${r.state}`)}</Status>
                 {r.differs && m && <button type="button" className="st-link small cal-block" onClick={() => setEditing(m)}><Status tone="warn">{t('calendario.no_coincide_corto')}</Status></button>}</td>
               <td data-label={t('calendario.c_cobertura')}><Coverage of={r.coverage} /></td>

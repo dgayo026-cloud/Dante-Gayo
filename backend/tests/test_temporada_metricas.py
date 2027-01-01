@@ -181,3 +181,60 @@ def test_un_montaje_cuenta_acciones_pero_no_minutos(conn, make, marked):
     cut = result["metrics"][0]
     assert cut["value"] == 4 and cut["coverage"]["observed_min"] == 0 and cut["rate"] is None and cut["status"] == "partial"
     assert any("montaje con cortes" in w for w in result["warnings"])
+
+
+REVIEWED_CUT = "Hay tramos revisados, pero el vídeo es un montaje sin minuto de partido: no se puede medir. Escribe con qué minuto empieza cada tramo."
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_un_montaje_revisado_no_pide_revisarlo_otra_vez(conn, make, marked):
+    m = match_with_player(conn, make, title="Jornada 1", periods=marked)
+    db.update(conn, "video_assets", m.asset, {"material": "speedrun"})
+    conn.execute("UPDATE segments SET period_start_s=NULL WHERE match_id=?", (m.id,))
+    assert one(conn, "recoveries", m)["reason"].startswith("Sin etiquetar ni revisar")
+    m.review(0, 6600, "pass", scope="all")
+    assert one(conn, "recoveries", m)["reason"].startswith("Sin etiquetar ni revisar")      # lo revisado son los pases
+    m.review(0, 6600, scope="all")
+    v = one(conn, "recoveries", m)
+    assert (v["value"], v["status"], v["reason"]) == (None, "pending", REVIEWED_CUT)
+    recoveries(m, 1)
+    v = one(conn, "recoveries", m)
+    assert (v["value"], v["status"], v["reason"]) == (1, "partial", f"Solo cuenta lo etiquetado. {REVIEWED_CUT}")
+    m.tag("pass", at(1, 9), "incomplete")
+    m.tag("pass", at(1, 10))
+    assert one(conn, "passes_completed", m)["reason"] == f"Hay 1 sin resultado conocido: no se sabe si es cero. {REVIEWED_CUT}"
+
+
+def test_la_revision_de_un_montaje_solo_vale_para_la_parte_elegida(conn, make):
+    m = match_with_player(conn, make, title="Jornada 1")
+    db.update(conn, "video_assets", m.asset, {"material": "clips"})
+    conn.execute("UPDATE segments SET period_start_s=NULL WHERE match_id=?", (m.id,))
+    m.review(at(1, 0), at(1, 45))
+    assert one(conn, "recoveries", m, period_ids=["H1"])["reason"] == REVIEWED_CUT
+    assert one(conn, "recoveries", m, period_ids=["H2"])["reason"].startswith("Sin etiquetar ni revisar")
+
+
+def test_los_minutos_jugados_no_necesitan_video(conn, make, first):
+    """Los declara la persona: 90 con o sin vídeo. Lo demás sigue sin dato, y si no constan se dice eso."""
+    blind = another(conn, make, first, minutes=90, title="Jornada 2")
+    drop_video(conn, blind)
+    result = ask(conn, blind, metric_ids=["played_minutes", "recorded_minutes", "recoveries"])
+    played, recorded, tagged = result["metrics"]
+    assert (played["value"], played["status"], played["reason"], result["exposure"]["played_min"]) == (90, "ok", None, 90)
+    assert {(v["value"], v["status"], v["reason"]) for v in (recorded, tagged)} == {(None, "pending", "No hay vídeo: no se ha podido observar nada.")}
+    unsaid = another(conn, make, first, title="Jornada 3")
+    drop_video(conn, unsaid)
+    v = one(conn, "played_minutes", unsaid)
+    assert (v["value"], v["status"]) == (None, "unavailable") and v["reason"].startswith("No constan sus minutos.")
+    assert one(conn, "played_minutes", first, blind)["value"] == 180
+
+
+def test_un_partido_revisado_sin_acciones_no_pone_a_cero_la_tasa_de_otro_sin_revisar(conn, make, first):
+    """Jornada 1 revisada entera y sin recuperaciones; las 3 son de la 2, que nadie ha revisado."""
+    first.review_all()
+    second = another(conn, make, first, stints=FULL, title="Jornada 2")
+    recoveries(second, 3)
+    v = one(conn, "recoveries", first, second)
+    assert (v["value"], v["rate"]["value"], v["rate"]["label"]) == (3, None, "Sin tasa: ninguna de sus 3 acciones cae en los 90 min revisados")
+    recoveries(first, 1)
+    assert one(conn, "recoveries", first, second)["rate"]["label"] == "por 90 min del tramo observado (90 de 180 min; 1 de 2 partidos; 1 de sus 4 acciones)"

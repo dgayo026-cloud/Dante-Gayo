@@ -1,14 +1,14 @@
 /** La misma fila de filtros en la ficha, el equipo y el comparador. Solo enseña lo que separa algo: con una sola temporada, elegirla no dice nada. */
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, FilterX } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { api } from '@/api/client'
 import { keys } from '@/api/queries'
 import type { Id, SeasonFilters, SeasonOption, SeasonOptions } from '@/api/types'
 import { MatchPicker } from '@/features/stats/MatchPicker'
 import { t, type TextKey } from '@/i18n'
 import { Button, cx, ErrorBox, Input, Select } from '@/ui'
-import { countFilters, forTeam, useSeasonFilters } from './filters'
+import { countFilters, forTeam, isDate, useSeasonFilters } from './filters'
 import './season.css'
 
 type OneOf = Exclude<keyof SeasonFilters, 'match_id' | 'from' | 'to'>
@@ -51,7 +51,7 @@ export function SeasonFilterBar({ projectId, playerId, teamId }: { projectId: Id
     ...MORE.map(pick),
     (matches.length > 1 || filters.match_id) && <MatchPicker key="match_id" matches={matches} value={filters.match_id ?? []} onChange={(ids) => setFilters({ match_id: ids })} />,
     ...(dated ? (['from', 'to'] as const).map((key) => (
-      <label key={key} className="se-date small">{t(key === 'from' ? 'temporada.f_desde' : 'temporada.f_hasta')}<Input type="date" data-on={filters[key] ? '' : undefined} value={filters[key] ?? ''} onChange={(e) => setFilters({ [key]: e.target.value || undefined })} /></label>
+      <DateFilter key={key} label={t(key === 'from' ? 'temporada.f_desde' : 'temporada.f_hasta')} value={filters[key] ?? ''} onChange={(v) => setFilters({ [key]: v || undefined })} />
     )) : []),
   ].filter(Boolean)
   const first = FIRST.map(pick).filter(Boolean), Chevron = open ? ChevronDown : ChevronRight
@@ -66,6 +66,14 @@ export function SeasonFilterBar({ projectId, playerId, teamId }: { projectId: Id
       {open && second.length > 0 && <div id={id} className={cx('st-filters', 'pl-filters')}>{second}</div>}
     </div>
   )
+}
+
+/** Mientras se teclea, la fecha a medias se queda en el campo: solo filtra cuando está entera, y al salir se ve la que de verdad filtra. */
+function DateFilter({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value)
+  useEffect(() => setText(value), [value])
+  const change = (el: HTMLInputElement) => { setText(el.value); if (el.value ? isDate(el.value) : !el.validity.badInput) onChange(el.value) }
+  return <label className="se-date small">{label}<Input type="date" data-on={value ? '' : undefined} value={text} onChange={(e) => change(e.target)} onBlur={() => setText(value)} /></label>
 }
 
 const LISTS: Record<Exclude<OneOf, 'venue'>, keyof SeasonOptions> = { season: 'seasons', competition: 'competitions', group: 'groups', kind: 'kinds', rival_id: 'rivals', team_id: 'teams', role: 'roles', part: 'parts', format: 'formats' }

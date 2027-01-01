@@ -125,19 +125,19 @@ def conflicts(conn: sqlite3.Connection, asset_id: str, track_id: str, player_id:
 
 
 def _dependent_events(conn: sqlite3.Connection, asset_id: str, track_ids: list[str], a: float, b: float) -> list[dict[str, Any]]:
-    """Propuestas automáticas cuyo jugador o receptor sale de esas pistas en ese rango."""
+    """Propuestas automáticas cuyo jugador o receptor sale de esas pistas en ese rango, o muy cerca: un pase se da antes de que lo reciba nadie."""
     marks = ",".join("?" * len(track_ids))
     return db.rows(conn, f"""SELECT * FROM events WHERE asset_id=? AND source='auto' AND review_status<>'rejected' AND t>=? AND t<=?
         AND (json_extract(evidence,'$.track_id') IN ({marks}) OR json_extract(evidence,'$.other_track_id') IN ({marks}))""",
-        (asset_id, a - EPS, b + 6.0, *track_ids, *track_ids))
+        (asset_id, a - 6.0, b + 6.0, *track_ids, *track_ids))
 
 
 def preview(conn: sqlite3.Connection, asset_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Intervalo que cambiaría, choques con lo ya confirmado y jugadas automáticas que cambiarían de autor.
+    """Intervalo que cambiaría, choques con lo ya confirmado y jugadas que cambiarían de autor o de receptor al guardarlo con `link`.
 
     Con `t` y sin rango, se limita al trozo de la pista que rodea al clic y que nadie ha confirmado ya.
     """
-    track = _track_of(conn, asset_id, body["track_id"])
+    track, status = _track_of(conn, asset_id, body["track_id"]), body.get("status") or "confirmed"
     _player_of(conn, track["match_id"], body["player_id"])
     a, b = _range(track, body.get("t_start"), body.get("t_end"))
     t = body.get("t")
@@ -149,9 +149,22 @@ def preview(conn: sqlite3.Connection, asset_id: str, body: dict[str, Any]) -> di
             if free:
                 a, b = free[0]
                 break
-    n = sum(1 for e in _dependent_events(conn, asset_id, [track["id"]], a, b) if e["evidence"].get("track_id") != track["id"] or a - EPS <= e["t"] <= b + EPS)
-    return {"t_start": a, "t_end": b, "seconds": round(b - a, 3), "affected_events": n,
+    gone = _giving_way(conn, track, body["player_id"], a, b, status)
+    after = _links_after(conn, track, body["player_id"], a, b, status, {ln["id"] for ln in gone})
+    changed = [e["id"] for e, _ in _new_authors(conn, track["match_id"], asset_id, _touched(track, gone), a, b, _lookup(after))]
+    return {"t_start": a, "t_end": b, "seconds": round(b - a, 3), "affected_events": len(changed), "affected_ids": changed,
             "conflicts": [link_view(conn, ln) for ln in conflicts(conn, asset_id, track["id"], body["player_id"], a, b)]}
+
+
+def _links_after(conn: sqlite3.Connection, track: dict[str, Any], player_id: str, a: float, b: float, status: str, gone: set[str]) -> list[dict[str, Any]]:
+    """Asociaciones confirmadas del vídeo como las dejaría `_assign`, sin escribir nada."""
+    out = []
+    for ln in _confirmed(conn, track["asset_id"]):
+        if ln["id"] in gone:
+            out += [{**ln, "t_start": s, "t_end": e} for s, e in ((ln["t_start"], a), (b, ln["t_end"])) if e - s > MIN_LINK_S]
+        else:
+            out.append(ln)
+    return [*out, {"track_id": track["id"], "player_id": player_id, "t_start": a, "t_end": b}] if status == "confirmed" else out
 
 
 # ── Cambios de la persona ────────────────────────────────────────────────────────────────────
@@ -180,53 +193,72 @@ def _carve(ch: journal.Change, link: dict[str, Any], a: float, b: float) -> None
         ch.delete("identity_links", link["id"])
 
 
-def _assign(ch: journal.Change, track: dict[str, Any], player_id: str, a: float, b: float, status: str, *, source: str = "user",
-            score: float | None = None, reason: dict[str, Any] | None = None, reuse: str | None = None) -> dict[str, Any]:
-    """Escribe «esta pista es (o no es) este jugador» en [a, b), retirando lo que lo contradiga. `reuse`: fila que se convierte."""
-    conn, touched = ch.conn, {track["id"]}
-    for ln in _overlapping(conn, track["asset_id"], a, b, ("confirmed", "proposed", "deferred", "rejected")):
-        if ln["id"] == reuse:
-            continue
+def _giving_way(conn: sqlite3.Connection, track: dict[str, Any], player_id: str, a: float, b: float, status: str) -> list[dict[str, Any]]:
+    """Asociaciones que se retiran de [a, b) al decir que esa pista es (o no es) ese jugador."""
+    def contradicts(ln: dict[str, Any]) -> bool:
         same_track, same_player = ln["track_id"] == track["id"], ln["player_id"] == player_id
         # Un rechazo solo habla de este jugador en esta pista. Una confirmación desplaza además al otro jugador de la
         # pista y a este mismo jugador de cualquier otra pista simultánea: nadie está en dos sitios a la vez.
-        if (same_track and same_player) or (status == "confirmed" and ln["status"] != "rejected" and (same_track or same_player)):
-            _carve(ch, ln, a, b)
-            touched.add(ln["track_id"])
+        return (same_track and same_player) or (status == "confirmed" and ln["status"] != "rejected" and (same_track or same_player))
+    return [ln for ln in _overlapping(conn, track["asset_id"], a, b, ("confirmed", "proposed", "deferred", "rejected")) if contradicts(ln)]
+
+
+def _touched(track: dict[str, Any], gone: list[dict[str, Any]]) -> list[str]:
+    return sorted({track["id"], *(ln["track_id"] for ln in gone)})
+
+
+def _assign(ch: journal.Change, track: dict[str, Any], player_id: str, a: float, b: float, status: str, *, source: str = "user",
+            score: float | None = None, reason: dict[str, Any] | None = None, reuse: str | None = None) -> dict[str, Any]:
+    """Escribe «esta pista es (o no es) este jugador» en [a, b), retirando lo que lo contradiga. `reuse`: fila que se convierte."""
+    gone = [ln for ln in _giving_way(ch.conn, track, player_id, a, b, status) if ln["id"] != reuse]
+    for ln in gone:
+        _carve(ch, ln, a, b)
     data = {"player_id": player_id, "t_start": a, "t_end": b, "status": status, "source": source, "score": score, "reason": reason or {}}
     row = ch.update("identity_links", reuse, data) if reuse else ch.insert("identity_links", {"asset_id": track["asset_id"], "track_id": track["id"], **data})
-    _sync_events(ch, track["asset_id"], sorted(touched), a, b)
+    _sync_events(ch, track["asset_id"], _touched(track, gone), a, b)
     return row
 
 
 def _sync_events(ch: journal.Change, asset_id: str, track_ids: list[str], a: float, b: float) -> None:
-    """Pone al día el autor de las jugadas propuestas que dependen de esas pistas. Lo que la persona ya revisó no se toca,
-    salvo para rellenar un jugador que estaba sin saber."""
-    events = _dependent_events(ch.conn, asset_id, track_ids, a, b)
-    if not events:
-        return
-    who = players_at(ch.conn, asset_id)
-    teams = paths.player_teams(ch.conn, ch.match_id)
-    for e in events:
-        ev, patch = e["evidence"], {}
+    """Pone al día el autor de las jugadas propuestas que dependen de esas pistas."""
+    for e, patch in _new_authors(ch.conn, ch.match_id, asset_id, track_ids, a, b, players_at(ch.conn, asset_id)):
+        ch.update("events", e["id"], patch)
+
+
+def _new_authors(conn: sqlite3.Connection, match_id: str, asset_id: str, track_ids: list[str], a: float, b: float,
+                 who: Callable[[str | None, float], str | None]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """(jugada, lo que cambia en ella) si cada pista es de quien dice `who`. Lo que la persona ya revisó no se toca, salvo para
+    rellenar un jugador que estaba sin saber."""
+    out, teams = [], paths.player_teams(conn, match_id)
+    for e in _dependent_events(conn, asset_id, track_ids, a, b):
+        ev, patch, open_ = e["evidence"], {}, e["review_status"] in ("proposed", "deferred")     # dejarla para luego no es revisarla
         main = who(ev.get("track_id"), e["t"])
-        if main != e["player_id"] and (e["review_status"] == "proposed" or e["player_id"] is None):
+        if main != e["player_id"] and (open_ or e["player_id"] is None):
             patch["player_id"] = main
             if main in teams:
                 patch["team_id"] = teams[main]
-        if ev.get("other_track_id") and e["review_status"] == "proposed":
+        if ev.get("other_track_id") and open_:
             other = who(ev["other_track_id"], ev.get("other_t", e["t"]))
             people = [{"player_id": other, "role": ev.get("other_role", "receiver")}] if other and other != patch.get("player_id", e["player_id"]) else []
             if people != e["participants"]:
                 patch["participants"] = people
         if patch:
-            ch.update("events", e["id"], patch)
+            out.append((e, patch))
+    return out
+
+
+def _confirmed(conn: sqlite3.Connection, asset_id: str) -> list[dict[str, Any]]:
+    return db.rows(conn, "SELECT id, track_id, player_id, t_start, t_end FROM identity_links WHERE asset_id=? AND status='confirmed'", (asset_id,))
 
 
 def players_at(conn: sqlite3.Connection, asset_id: str) -> Callable[[str | None, float], str | None]:
     """Función (pista, instante) → jugador confirmado, o None."""
+    return _lookup(_confirmed(conn, asset_id))
+
+
+def _lookup(links: list[dict[str, Any]]) -> Callable[[str | None, float], str | None]:
     table: dict[str, list[tuple[float, float, str]]] = {}
-    for ln in db.rows(conn, "SELECT track_id, player_id, t_start, t_end FROM identity_links WHERE asset_id=? AND status='confirmed'", (asset_id,)):
+    for ln in links:
         table.setdefault(ln["track_id"], []).append((ln["t_start"], ln["t_end"], ln["player_id"]))
 
     def lookup(track_id: str | None, t: float) -> str | None:

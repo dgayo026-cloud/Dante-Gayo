@@ -56,8 +56,8 @@ export function ImportEvents({ matchId, assetId, onClose }: { matchId: Id; asset
     <Modal open wide={!!inspection} title={t('editor.importar_titulo')} onClose={onClose}
       footer={<>
         {choosing && missing.length > 0 && <span className="small im-missing" role="status">{t(missing[0])}</span>}
-        {checking ? <Button onClick={() => setChecking(false)}>{t('editor.mapa_volver')}</Button> : <Button onClick={onClose}>{t('comun.cancelar')}</Button>}
-        {choosing ? <Button variant="primary" disabled={!mapping || look.isFetching} onClick={() => setChecking(true)}>{t('editor.mapa_comprobar')}</Button>
+        {checking ? <Button key="volver" onClick={() => setChecking(false)}>{t('editor.mapa_volver')}</Button> : <Button onClick={onClose}>{t('comun.cancelar')}</Button>}
+        {choosing ? <Button key="comprobar" variant="primary" disabled={!mapping || look.isFetching} onClick={() => setChecking(true)}>{t('editor.mapa_comprobar')}</Button>
           : <Button variant="primary" busy={save.isPending} disabled={!n || check.isFetching || check.isError} onClick={() => save.mutate()}>{n ? tn('editor.importar_n', n) : t('editor.importar_boton')}</Button>}
       </>}>
       {!checking && <>

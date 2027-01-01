@@ -42,7 +42,8 @@ mi-club;2026-12-20;2026-12-20;2026-2027;Mixt;F11;Juvenil Primera Divisió;Juveni
 | `nombre_proveedor`, `permiso`, `sintetico` | no | Cómo se enseña la fuente, con qué permiso se usa y si los datos son inventados |
 
 Las cabeceras no distinguen mayúsculas, tildes ni espacios, y muchas valen en catalán o inglés: la lista está en `catalog_files.NAMES`.
-Una columna que no se conoce se nombra en un aviso y se ignora.
+Una columna que no se conoce se nombra en un aviso y se ignora; entre ellas `nota`, que no se toma por permiso de uso. Una fila con más o menos casillas que
+la cabecera es un error, y no se enseña su contenido: con las columnas corridas podría ser el nombre de alguien.
 
 **JSON.** Las mismas claves. Lo común va en la cabecera y los partidos, en `encuentros`:
 
@@ -73,14 +74,18 @@ Si la fuente trae los suyos, se usan. Si no, se derivan de los nombres y empieza
 
 | Qué | Dónde es única | Clave derivada |
 | --- | --- | --- |
-| Grupo | en su fuente | temporada, competición y grupo |
-| Equipo inscrito | en su grupo | club, nombre y letra |
+| Grupo | en su fuente y temporada | temporada, competición y grupo |
+| Equipo inscrito | en su grupo | club, nombre y letra. Dos «Juvenil A» de clubes distintos son dos equipos |
 | Club | en su fuente | nombre |
-| Encuentro | en su fuente | grupo, jornada, local y visitante. **Sin la fecha**: un aplazamiento es el mismo partido |
+| Encuentro | en su fuente y temporada | grupo, jornada, local y visitante. **Sin la fecha**: un aplazamiento es el mismo partido |
+
+Una fuente puede volver a usar sus números cada temporada: el grupo `101` de 2025-26 y el de 2026-27 son dos grupos. Dentro de la misma temporada, un
+identificador que aparece con **otra competición, otro grupo u otro club** es un error de esa fila: seguir adelante mezclaría dos cosas. Si solo cambia
+el nombre o la categoría, se acepta y se avisa.
 
 El `UID` de un `.ics` no se usa: no hemos podido comprobar que no cambie entre dos descargas. Si un archivo no trae la jornada o el `id_partido` y otro sí, se reconoce
 el encuentro cuando solo hay uno guardado entre esos dos equipos en ese campo; si hay varios, la fila es un error. Dos `id_partido` distintos son
-siempre dos encuentros.
+siempre dos encuentros. Si uno ya no sale y aparece otro entre los mismos equipos, se avisa: puede ser el mismo partido con otro número.
 
 Con claves derivadas, un equipo que cambia de nombre en la fuente parece otro. Y un grupo o un equipo importado sin identificador
 no es el mismo que uno con él: se avisa antes de guardar. Usa siempre archivos del mismo tipo para la misma fuente.

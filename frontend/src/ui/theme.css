@@ -102,6 +102,11 @@ dialog.modal.wide { width: min(980px, calc(100vw - 24px)); } dialog.modal::backd
   .match-bar { flex-direction: column; align-items: stretch; gap: 0; padding: 0; overflow: visible; } .match-bar > strong { max-width: none; padding: 8px var(--sp-4) 0; }
   .match-bar nav { overflow-x: auto; scrollbar-width: none; padding: 0 6px; } .match-bar nav a { padding: 9px 10px 8px; }
 }
+/* Lo que no cabe de lado: una sombra en el borde por el que sigue, que desaparece al llegar al final. */
+.st-scroll, .lib-table, .evo-scroll {
+  background: linear-gradient(to right, var(--bg) 40%, transparent) 0 0 / 48px 100% no-repeat local, linear-gradient(to left, var(--bg) 40%, transparent) 100% 0 / 48px 100% no-repeat local,
+    linear-gradient(to right, var(--line-strong), transparent) 0 0 / 18px 100% no-repeat scroll, linear-gradient(to left, var(--line-strong), transparent) 100% 0 / 18px 100% no-repeat scroll;
+}
 @media print { :root { color-scheme: light; } .rail, .match-bar, .no-print { display: none !important; } .main { overflow: visible; } .shell { display: block; height: auto; } }
 
 .spin { animation: spin 0.9s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }

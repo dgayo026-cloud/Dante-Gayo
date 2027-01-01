@@ -21,7 +21,7 @@ from typing import Any
 from .. import db
 
 COMPARABLE = 5          # trabajos parecidos, los últimos, de los que sale el ritmo
-OWN_PACE = .1           # parte de una etapa a partir de la que manda su propio ritmo
+OWN_PACE = .1           # parte de lo que faltaba en una etapa a partir de la que manda su propio ritmo
 
 
 @cache
@@ -58,7 +58,7 @@ class Meter:
     def __init__(self, conn: sqlite3.Connection, row: db.Row):
         self.conn, self.id = conn, row["id"]
         self.data: dict[str, Any] = {"stages": [], "wall_s": 0.0, **(row["metrics"] or {}), "hardware": hardware()}
-        self.data.pop("now", None)
+        self.todo: dict[str, float] = (self.data.pop("now", None) or {}).get("todo", {})
         self._began, self._before = time.monotonic(), self.data["wall_s"]
         self._lock = threading.Lock()
         self.look()
@@ -74,8 +74,12 @@ class Meter:
         self.data |= {k: v for k, v in facts.items() if v is not None}
         self.save()
 
+    def expect(self, name: str, seconds: float) -> None:
+        """Vídeo que le queda por mirar a una etapa cuando no es todo el del trabajo, porque algo ya estaba hecho. Se escribe con lo siguiente."""
+        self.todo[name] = round(seconds, 2)
+
     def begin(self, name: str, a: float, b: float) -> None:
-        self.data["now"] = {"stage": name, "from": a, "to": b}
+        self.data["now"] = {"stage": name, "from": a, "to": b, "todo": self.todo}
         self.save()
 
     def pace(self, fraction: float) -> None:
@@ -101,6 +105,8 @@ class Meter:
     def close(self) -> None:
         self.look()
         self.data.pop("now", None)
+        if any(self.todo.values()):     # a medias: si se reanuda, en la cola ya se sabe lo que falta
+            self.data["now"] = {"todo": self.todo}
         self.save()
 
 
@@ -141,17 +147,17 @@ def _own(conn: sqlite3.Connection, row: db.Row) -> float | None:
     video, rates = _video_s(conn, row), _rates(conn, row)
     if not video or not rates:
         return None
-    now = (row["metrics"] or {}).get("now") if row["status"] == "running" else None
-    left = 0.0
+    now = (row["metrics"] or {}).get("now") or {}
+    todo, left = now.get("todo", {}), 0.0
     for name, rate in rates.items():
         if name in row["stages_done"]:
             continue
-        cost = rate * video
-        if now and name == now["stage"]:
-            width = now["to"] - now["from"]
+        cost = rate * todo.get(name, video)
+        if row["status"] == "running" and name == now.get("stage"):
+            width, f0 = now["to"] - now["from"], now.get("f0", 0.0)
             done = min(1.0, max(0.0, (row["progress"] - now["from"]) / width)) if width > 0 else 0.0
-            advanced = done - now.get("f0", 0.0)
-            cost = (time.time() - now["t0"]) / advanced * (1 - done) if "t0" in now and advanced >= OWN_PACE else cost * (1 - done)
+            advanced = done - f0
+            cost = (time.time() - now["t0"]) / advanced * (1 - done) if "t0" in now and advanced >= OWN_PACE * (1 - f0) > 0 else rate * video * (1 - done)
         left += cost
     return left
 

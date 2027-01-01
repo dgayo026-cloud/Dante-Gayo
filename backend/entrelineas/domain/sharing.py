@@ -13,6 +13,7 @@ from .. import db
 from ..config import Settings
 from ..errors import AppError
 from ..jobs.core import STALE_AFTER_S
+from . import people
 
 
 def delete_match(conn: sqlite3.Connection, settings: Settings, match_id: str, *, wait_s: float = 3.0) -> None:
@@ -35,6 +36,7 @@ def delete_match(conn: sqlite3.Connection, settings: Settings, match_id: str, *,
             db.delete(conn, "reports", r)
         _forget_clips(conn, clips)
         db.delete(conn, "matches", match_id)
+        people.forget_deleted(conn)
     _wait_until_stopped(conn, running, wait_s)
     _remove([settings.media_dir / match_id, *(settings.tmp_dir / j["id"] for j in jobs), *(settings.resolve(e["path"]) for e in exports if e["path"])])
 

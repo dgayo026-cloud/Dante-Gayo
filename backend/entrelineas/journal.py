@@ -69,6 +69,8 @@ class Change:
         before = db.get(self.conn, table, id_)
         after = db.update(self.conn, table, id_, patch)
         if {k: v for k, v in before.items() if k != "updated_at"} != {k: v for k, v in after.items() if k != "updated_at"}:
+            if after.get("implied"):       # lo que la aplicación apuntó sola pasa a ser de quien lo cambia
+                after = db.update(self.conn, table, id_, {"implied": False})
             self._log(table, id_, before, after)
         return after
 
@@ -123,6 +125,10 @@ def change(conn: sqlite3.Connection, match_id: str, label: str, author: str = "l
 
 
 def bump(conn: sqlite3.Connection, match_id: str) -> None:
+    """Algo del partido ha cambiado. A quien la aplicación apuntó sola porque tenía una acción, lo quita si ya no tiene ninguna."""
+    conn.execute("""DELETE FROM participations WHERE match_id=:m AND implied=1 AND player_id IS NOT (SELECT main_player_id FROM matches WHERE id=:m)
+        AND NOT EXISTS (SELECT 1 FROM events e WHERE e.match_id=:m AND e.player_id=participations.player_id AND e.review_status IN ('confirmed','corrected'))
+        AND NOT EXISTS (SELECT 1 FROM identity_links l WHERE l.match_id=:m AND l.player_id=participations.player_id AND l.status='confirmed')""", {"m": match_id})
     conn.execute("UPDATE matches SET revision=revision+1, updated_at=? WHERE id=?", (now_iso(), match_id))
 
 

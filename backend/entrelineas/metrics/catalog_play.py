@@ -34,7 +34,7 @@ def _seen(part: MatchScope, key: str) -> PeriodTime | None:
     return part.seen[key] if part.seen is not None else None
 
 
-def _exposure(id: str, name: str, definition: str, key: str, missing: str, *, subjects: tuple[str, ...] = ("player", "team", "all"), source: str, inputs: tuple[str, ...]) -> None:
+def _exposure(id: str, name: str, definition: str, key: str, missing: str, *, subjects: tuple[str, ...] = ("player", "team", "all"), source: str, inputs: tuple[str, ...], declared: bool = False) -> None:
     def compute(s: Scope) -> Result:
         from .engine import exposure_of
 
@@ -43,11 +43,11 @@ def _exposure(id: str, name: str, definition: str, key: str, missing: str, *, su
             return Result(None, missing=missing)
         return Result(value, n=0, exact=True, coverage=s.coverage_of({}, on_pitch=False).with_observed(value * 60))
 
-    add(Metric(id, "exposure", name, "min", definition, compute, inputs=inputs, source=source, filters=TIME_FILTERS, subjects=subjects))
+    add(Metric(id, "exposure", name, "min", definition, compute, inputs=inputs, source=source, filters=TIME_FILTERS, subjects=subjects, declared=declared))
 
 
 _exposure("played_minutes", "Minutos jugados", "Los que declaraste o, si no, la suma de sus tramos en el campo. Un tramo sin final llega hasta el final de la parte. No se deducen de cuánto se le ve.",
-          "played_min", "No constan sus minutos. Escríbelos en la participación o marca cuándo entró y salió.", subjects=("player",), source="Participación del partido", inputs=("minutos declarados o tramos de participación",))
+          "played_min", "No constan sus minutos. Escríbelos en la participación o marca cuándo entró y salió.", subjects=("player",), source="Participación del partido", inputs=("minutos declarados o tramos de participación",), declared=True)
 _exposure("recorded_minutes", "Minutos grabados", "Tiempo de juego que está en el vídeo, sin descansos, repeticiones, primeros planos ni tramos excluidos. Dos cámaras del mismo minuto cuentan una vez.",
           "recorded_min", "", source="Partes y tramos del vídeo", inputs=("partes marcadas en el vídeo",))
 _exposure("visible_minutes", "Minutos visibles", "Tiempo en que el jugador está identificado y se le sigue en el vídeo.",

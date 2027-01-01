@@ -44,7 +44,10 @@ def is_stale(conn: sqlite3.Connection, row: db.Row) -> bool:
 # De dónde salen las cifras y las frases. La revisión del partido sube también con lo que no las mueve: un dibujo, una nota, un asunto aplazado.
 _SOURCES = ("matches", "video_assets", "periods", "segments", "participations", "events", "review_coverage", "control_intervals", "sequences", "identity_links",
             "calibrations", "analysis_runs", "tracks")
-_APART = {"notes", "revision", "review_state", "created_at", "updated_at", "updated_by"}     # quién lo tocó por última vez cambia con una nota
+_APART = {"notes", "revision", "review_state", "created_at", "updated_at", "updated_by",     # quién lo tocó por última vez cambia con una nota
+          "competition_kind", "group_name", "matchday", "reference_url", "auto_start_s", "implied"}
+# Columnas que llegaron después y sí pueden mover una cifra. Vacías no cuentan: actualizar la aplicación no caduca los informes de antes.
+_LATER = {"kits", "played"}
 _ASSET = ("id", "ord", "origin", "duration_s", "usable_until_s", "sync_ref_asset_id", "sync_offset_s", "sync_drift")     # lo demás es del archivo, no del partido
 
 
@@ -52,7 +55,9 @@ def _fingerprint(conn: sqlite3.Connection, match_ids: list[str]) -> dict[str, st
     """Huella por partido de los datos que lee un informe. Solo se compara si la revisión ha cambiado."""
     def table(name: str, where: str, value: str) -> bytes:
         columns = _ASSET if name == "video_assets" else [r["name"] for r in conn.execute(f"PRAGMA table_info({name})") if r["name"] not in _APART]
-        return "\n".join(r["row"] for r in conn.execute(f"SELECT json_array({', '.join(columns)}) AS row FROM {name} WHERE {where} ORDER BY id", (value,))).encode()
+        row = " || ".join([f"json_array({', '.join(c for c in columns if c not in _LATER)})",
+                           *(f"CASE WHEN coalesce({c}, '') IN ('', '{{}}') THEN '' ELSE json_quote({c}) END" for c in columns if c in _LATER)])
+        return "\n".join(r["row"] for r in conn.execute(f"SELECT {row} AS row FROM {name} WHERE {where} ORDER BY id", (value,))).encode()
 
     out = {}
     apart = {"matches": "id=?1", "teams": "id IN (SELECT home_team_id FROM matches WHERE id=?1 UNION SELECT away_team_id FROM matches WHERE id=?1)",

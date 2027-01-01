@@ -171,6 +171,22 @@ def test_al_reves_se_arregla_con_una_accion_y_repetirla_lo_deja_como_estaba(conn
     assert team_of(conn, a.ids) == wrong
 
 
+def test_intercambiar_los_equipos_se_lleva_sus_camisetas_en_un_solo_paso(conn, make, call):
+    """Local y visitante apuntados al revés: el equipo se cambia de lado con la camiseta que lleva puesta, lo pida la pantalla o no."""
+    m = make.match()
+    a = analysed(conn, m, GENTE)
+    path, home, away = f"/matches/{m.match['id']}", m.home["id"], m.away["id"]
+    kits = {"home": {"shirt": "#cd3c28", "keeper": "#1c8a43"}, "away": {"shirt": "#e1e1e1"}}
+    call("PUT", f"{path}/shirts", **kits)
+    before, turned = team_of(conn, a.ids), {"home": kits["away"], "away": kits["home"]}
+    for extra in ({}, {"kits": turned}):
+        call("PATCH", path, home_team_id=away, away_team_id=home, **extra)
+        assert db.get(conn, "matches", m.match["id"])["kits"] == turned and team_of(conn, a.ids) == before
+        call("POST", f"{path}/undo")
+        now = db.get(conn, "matches", m.match["id"])
+        assert (now["home_team_id"], now["kits"]) == (home, kits) and team_of(conn, a.ids) == before
+
+
 def test_recolocar_mueve_lo_propuesto_y_no_lo_confirmado(conn, make, call):
     m = make.match(periods=False)
     players = seed_players(conn, make, m)
@@ -185,6 +201,8 @@ def test_recolocar_mueve_lo_propuesto_y_no_lo_confirmado(conn, make, call):
     k = next(k for k, tracks in seeded.tracks.items() if named["evidence"]["track_id"] in [t["id"] for t in tracks])
     identity.link(conn, m.asset["id"], {"track_id": named["evidence"]["track_id"], "player_id": players[k]})
     proposals.run(conn, m.asset["id"])
+    later = next(e for e in reversed(rows().values()) if e["review_status"] == "proposed" and not e["player_id"])
+    db.update(conn, "events", later["id"], {"review_status": "deferred"})       # dejarla para luego no es haberla revisado
     before, link = rows(), db.rows(conn, "SELECT * FROM identity_links WHERE status='confirmed'")
     owned = db.one(conn, "SELECT count(*) AS n FROM control_intervals WHERE team_id=? AND player_id IS NULL", (m.home["id"],))["n"]
 
@@ -230,6 +248,28 @@ def test_el_portero_y_los_demas_no_tienen_equipo_hasta_que_se_dice(conn, make, c
     assert team_of(conn, a.ids)[4:] == [None, None, None]
     call("PUT", path, home={"keeper": "#28a05a"}, away={"keeper": "#28a05a"})
     assert team_of(conn, a.ids)[4:] == [None, None, None]
+
+
+def test_un_portero_del_color_del_rival_se_avisa(conn, make, call):
+    """El color no lo separa y acaba con los otros: se dice de quién es y qué hacer. Con un grupo para él, o con el color de los suyos, no hay nada que avisar."""
+    m = make.match()
+    home, away = m.home["name"], m.away["name"]
+    a = analysed(conn, m, [("player", BLANCO, 1, .9), ("player", ROJO, 0, .9), ("player", (190, 50, 45), 0, .8)])
+    path, kits = f"/matches/{m.match['id']}/shirts", {"home": {"shirt": "#e1e1e1"}, "away": {"shirt": "#cd3c28"}}
+    put = lambda **keepers: call("PUT", path, **{s: {**kits[s], "keeper": keepers.get(s)} for s in kits})  # noqa: E731
+    got = put(home="#c83228")
+    assert team_of(conn, a.ids) == [m.home["id"], m.away["id"], m.away["id"]]
+    assert (got["status"], got["confirmed"]) == ("unclear", True)
+    assert got["reason"] == f"El portero de {home} va del color de {away} y por el color no se le separa. Hasta que digas en el vídeo quién es, cuenta como jugador de {away}."
+    both = put(home="#c83228", away="#dcdcdc")["reason"]
+    assert got["reason"] in both and f"El portero de {away} va del color de {home}" in both
+    for keepers in ({"home": "#28a05a"}, {"home": "#e1e1e1"}, {"away": "#c83228"}, {}):      # su propio grupo, el color de los suyos, y sin decirlo
+        assert (got := put(**keepers))["status"] == "ready" and got["reason"] is None, keepers
+    # Parecido al rival, pero en el vídeo tiene su propio grupo: ya se le separa.
+    groups = [*GRUPOS[:2], {"cluster": 2, "rgb": [190, 80, 50], "presence": .8, "kind": "goalkeeper"}]
+    db.update(conn, "analysis_runs", a.run["id"], {"stats": {"groups": groups}})
+    got = put(home="#be5032")
+    assert [g["side"] for g in got["groups"] if g["kind"] == "goalkeeper"] == ["home"] and got["reason"] is None
 
 
 def test_lo_que_la_persona_ha_puesto_en_una_pista_no_lo_pisa_nadie(conn, make, call):

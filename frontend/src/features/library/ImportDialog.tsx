@@ -138,14 +138,16 @@ export function ImportDialog({ projectId, initial, match, fixture: given, missin
     setBusy(false)
     void inspection.refetch()
   }
-  const choose = (f: Fixture | null) => { setFixture(f); setPicking(false); setError(null) }
+  // Al volver de elegir el partido, el foco va a su botón: los dos diálogos son distintos y el de este se perdió al abrir el otro.
+  const [returned, setReturned] = useState(false), back = () => { setPicking(false); setReturned(true) }
+  const choose = (f: Fixture | null) => { setFixture(f); back(); setError(null) }
   const nobodyOwn = !!fixture && !target && !!teams && ![fixture.home, fixture.away].some((s) => teams.some((x) => x.id === s.team_id && x.is_own))
   const adding = !!target
 
   const title = match ? t('biblioteca.importar_a', { titulo: match.title }) : t('biblioteca.importar_titulo')
   if (picking) {
     return (
-      <Modal key="elegir" open wide title={t('calendario.elegir_partido')} onClose={() => setPicking(false)} footer={<Button onClick={() => setPicking(false)}>{t('comun.volver')}</Button>}>
+      <Modal key="elegir" open wide title={t('calendario.elegir_partido')} onClose={back} footer={<Button onClick={back}>{t('comun.volver')}</Button>}>
         <FixturePicker projectId={projectId} onPick={choose} />
       </Modal>
     )
@@ -201,10 +203,10 @@ export function ImportDialog({ projectId, initial, match, fixture: given, missin
           </div>
         )}
 
-        {fixture ? <FixtureCard fixture={fixture} actions={<><Button size="sm" onClick={() => setPicking(true)}>{t('calendario.cambiar')}</Button><Button size="sm" variant="ghost" onClick={() => choose(null)}>{t('calendario.sin_calendario')}</Button></>} />
+        {fixture ? <FixtureCard fixture={fixture} actions={<><Button size="sm" data-focus={returned || undefined} onClick={() => setPicking(true)}>{t('calendario.cambiar')}</Button><Button size="sm" variant="ghost" onClick={() => choose(null)}>{t('calendario.sin_calendario')}</Button></>} />
           : byHand && draft.kind === 'match' && (
             <div className="col">
-              <div className="row wrap"><Button icon={<CalendarDays size={16} />} onClick={() => setPicking(true)}>{t('calendario.elegir_partido')}</Button><span className="small muted">{t('calendario.elegir_partido_ayuda')}</span></div>
+              <div className="row wrap"><Button icon={<CalendarDays size={16} />} data-focus={returned || undefined} onClick={() => setPicking(true)}>{t('calendario.elegir_partido')}</Button><span className="small muted">{t('calendario.elegir_partido_ayuda')}</span></div>
               {source && <Suggestions projectId={projectId} filename={source.split(/[\\/]/).pop()!} onPick={choose} />}
             </div>
           )}

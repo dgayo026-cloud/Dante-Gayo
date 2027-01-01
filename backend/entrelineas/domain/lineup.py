@@ -50,6 +50,9 @@ def replace(conn: sqlite3.Connection, match_id: str, team_id: str, entries: list
         _free_to_go(conn, match_id, gone)
         for r in gone:
             ch.delete("participations", r["id"])
+        # «Soy yo» se dice una vez: en los demás partidos en los que estás, las jugadas que etiquetes también salen a tu nombre.
+        if not match["main_player_id"] and (me := next((p for p in kept if db.get(conn, "players", p)["is_me"]), None)):
+            db.update(conn, "matches", match_id, {"main_player_id": me})
 
 
 def _player(conn: sqlite3.Connection, match: db.Row, team_id: str, entry: db.Row) -> db.Row:

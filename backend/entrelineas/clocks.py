@@ -75,6 +75,7 @@ class Timeline:
         self.play = [s for s in self.segments if s["kind"] == "play" and s["period_id"] in self.period_by_id]
         self.clocked = [s for s in self.play if self._has_clock(s)]
         self.loose = len(self.clocked) < len(self.play)      # hay juego de un montaje sin minuto fijado
+        self.apart = len({self.to_reference(a, 0.0)[0] for a in self.assets}) > 1     # hay vídeos que nadie ha sincronizado entre sí
         self.blocked: dict[str, list[Interval]] = {}
         self.replays: dict[str, list[Interval]] = {}
         for s in self.segments:
@@ -108,6 +109,13 @@ class Timeline:
         if a.get("sync_ref_asset_id") and a.get("sync_offset_s") is not None:
             return (t_ref - a["sync_offset_s"]) / (1 + (a.get("sync_drift") or 0.0))
         return t_ref
+
+    def places(self, asset_id: str, t: float) -> list[tuple[str, float]]:
+        """Dónde buscar la misma jugada vista en otro vídeo: el instante en el de referencia y, si tiene minuto, el de su parte.
+
+        Lo segundo es lo único que une dos vídeos sin sincronizar, como un trozo y el partido completo. Con uno solo, sobra."""
+        at = self.locate(asset_id, t) if self.apart else None
+        return [self.to_reference(asset_id, t), *([(at.period_id, at.period_s)] if at and at.period_id and at.period_s is not None else [])]
 
     # ── Vídeo → periodo → partido ──
     def _segment_at(self, asset_id: str, t: float) -> db.Row | None:

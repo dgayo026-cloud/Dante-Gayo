@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { Link } from 'react-router'
 import { fmtNumber, t } from '@/i18n'
 import { fmtDate } from '@/features/library/format'
@@ -13,10 +14,13 @@ export function EvolutionChart({ evolution: e, onEvidence }: { evolution: Evolut
   const n = e.points.length, top = e.unit === '%' ? 100 : niceMax(Math.max(0, ...e.points.map((p) => p.value ?? 0)))
   const x = (i: number) => ((i + 0.5) / n) * 100, y = (v: number) => 100 - (v / top) * 100
   const mixed = new Set(e.points.filter((p) => p.value !== null).map((p) => p.format)).size > 1
+  // Si no caben todos, se abre por los últimos partidos.
+  const strip = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (strip.current) strip.current.scrollLeft = strip.current.scrollWidth }, [n])
   return (
     <figure className="evo">
       <figcaption><strong>{e.name}</strong> {!e.name.includes(e.unit) && <span className="small muted">{e.unit}</span>}</figcaption>
-      <div className="evo-scroll"><div className="evo-in" style={{ minWidth: n * 84 }}>
+      <div ref={strip} className="evo-scroll"><div className="evo-in" style={{ minWidth: n * 84 }}>
         <div className="evo-plot">
           {[top, top / 2, 0].map((v) => <span key={v} className="evo-grid" style={{ top: `${y(v)}%` }}><i className="num xs muted">{fmtNumber(v)}</i></span>)}
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>{segmentsOf(e).map((s) => <polyline key={s[0]} points={s.map((i) => `${x(i)},${y(e.points[i].value!)}`).join(' ')} fill="none" stroke="var(--s1)" strokeWidth={2} vectorEffect="non-scaling-stroke" />)}</svg>

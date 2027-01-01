@@ -54,7 +54,7 @@
   .lib-actions { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
   .lib-work { max-width: none; }
   .lib-search { flex-basis: 100%; max-width: none; }
-  .lib-selects { display: flex; gap: var(--sp-2); width: 100%; overflow-x: auto; } .lib-selects select.input { flex: none; }
+  .lib-selects { display: flex; gap: var(--sp-2); width: 100%; overflow-x: auto; padding-right: 24px; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); } .lib-selects select.input { flex: none; }
   .lib-table .lib-optional { display: none; } .lib-people-search.input, .lib-filters > select.input { flex: 1 1 140px; width: auto; }
   .lib-files li { flex-wrap: wrap; } .lib-files .truncate { flex: 1 1 0; } .lib-file-label { order: 5; width: 100%; }
 }

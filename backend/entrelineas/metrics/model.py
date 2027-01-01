@@ -73,6 +73,7 @@ class Metric:
     grows: bool = False                     # sin tasa, pero con más minutos sale más: no se compara entre tiempos distintos
     goals: str | None = None                # 'own' o 'rival': de quién cuenta goles, para contrastarla con el resultado guardado
     select: Select | None = None            # qué propuestas entrarían en el recuento
+    declared: bool = False                  # la escribe la persona y no sale del vídeo: vale también en los partidos que no lo tienen
     pool: Select | None = None              # acciones candidatas, antes de clasificarlas; por defecto, las de las familias de `needs`
     version: str = "1"
 

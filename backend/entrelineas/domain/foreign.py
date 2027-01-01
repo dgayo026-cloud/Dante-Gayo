@@ -121,7 +121,7 @@ def _flat(item: dict[str, Any], prefix: str = "", depth: int = 0) -> dict[str, s
         if isinstance(value, dict) and depth < 3:
             out |= _flat(value, f"{prefix}{key}.", depth + 1)
         elif value is not None and not isinstance(value, dict | list) and (text := str(value).strip()):
-            out[f"{prefix}{key}"] = text
+            out[f"{prefix}{key}".encode(errors="replace").decode()] = text.encode(errors="replace").decode()      # medio emoji no se puede enseñar
     return out
 
 
@@ -198,13 +198,15 @@ def _guess_team(ctx: Any, value: str) -> str | None:
 
 
 def _guess_players(ctx: Any, file: _File, chosen: dict[str, str], keys: dict[int, tuple], teams: dict[str, str | None], players: list[str]) -> dict[str, str | None]:
-    """Por dorsal y equipo del partido, o por el nombre si solo lo lleva uno de los que juegan. Es una idea: la persona la acepta o no."""
+    """Por dorsal y equipo del partido, o por el nombre si solo lo lleva uno de los que juegan. Es una idea: la persona la acepta o no.
+
+    Un dorsal que han llevado dos no propone a ninguno."""
     out: dict[str, str | None] = dict.fromkeys(players)
     for n, row in file.rows:
         key = keys[n][0]
         if key and out[key] is None:
             team, number = teams.get(row.get(chosen.get("team", ""), "")), row.get(chosen.get("player_number", ""), "")
-            worn = [pid for pid, p in ctx.participations.items() if number.isdigit() and p["number"] == int(number) and team and p["team_id"] == team]
+            worn = [pid for pid, p in ctx.participations.items() if number.isdecimal() and len(number) < 4 and int(number) in exchange.shirts(p) and team and p["team_id"] == team]
             out[key] = worn[0] if len(worn) == 1 else None
     for key in [k for k, v in out.items() if v is None]:
         named = [pid for pid in ctx.participations if fold(ctx.players[pid]["name"]) == fold(key)]
@@ -356,6 +358,7 @@ class _Reader:
                     "team": f"{rows} con el equipo «{value}» sin equipo asignado: no se ha dicho cuál es.",
                     "player": f"{rows} de «{value}» sin jugador asignado: no se ha dicho quién es.",
                     "outcome": f"{rows} con el resultado «{value}», que aquí no existe para ese tipo: entran sin resultado.",
+                    "worn": f"{rows} de {value}: en ese rato llevaba ese dorsal.",
                     "same": f"{rows} con «{value}» como protagonista y como segundo jugador: se deja solo el protagonista.",
                     "period": "Las partes no están marcadas en este vídeo: no se puede comprobar que cada jugada caiga en la suya."}[kind]
             self.run.warn(0, kind if kind in FIELDS else None, text)
@@ -374,8 +377,9 @@ class _Reader:
             self.run.skipped += 1
             return None
         asset, t, t_end = self._when(given)
-        player = self._person(self.keys[n][0], "player")
-        second = self._person(self.keys[n][1], "player")
+        number = _shirt(given["player_number"]) if given.get("player_number") else None
+        player = self._person(self.keys[n][0], None if given.get("player") else number, asset, t)
+        second = self._person(key := self.keys[n][1], int(key) if re.fullmatch(r"[0-9]{1,3}", key or "") else None, asset, t)
         if second and second == player:
             self.left_out["same", str(_short(self.keys[n][0]))] += 1
             second = None
@@ -390,8 +394,6 @@ class _Reader:
         if "team" in given:
             out["team_id"] = self._assigned(self.teams, given["team"], "team")
         if "player" in given or "player_number" in given:
-            if given.get("player_number"):
-                _shirt(given["player_number"])
             out["player_id"] = player
         if "secondary_player" in given:
             out["participants"] = [{"role": None, "player_id": second}] if second else []
@@ -412,8 +414,16 @@ class _Reader:
             self.left_out[kind, str(_short(value))] += 1
         return where.get(value or "")
 
-    def _person(self, key: str | None, kind: str) -> str | None:
-        return self._assigned(self.players, key, kind)
+    def _person(self, key: str | None, number: int | None, asset: str, t: float) -> str | None:
+        """La ficha elegida. Si el archivo solo da el dorsal y en ese rato lo llevaba otra persona de su equipo, es de esa: un valor del archivo no puede decir dos."""
+        chosen, here = self._assigned(self.players, key, "player"), self.run.ctx.participations
+        if number is None or chosen not in here or number not in exchange.shirts(here[chosen]) or exchange.may_wear(here[chosen], number, at := self.timeline.locate(asset, t)):
+            return chosen
+        others = [pid for pid, p in here.items() if p["team_id"] == here[chosen]["team_id"] and exchange.may_wear(p, number, at)]
+        if len(others) != 1:
+            return chosen
+        self.left_out["worn", f"«{_short(key)}» para «{self.run.ctx.players[others[0]]['name']}»"] += 1
+        return others[0]
 
     def _outcome(self, event_type: str, text: str | None) -> str | None:
         if not text:
@@ -490,14 +500,10 @@ class _Reader:
         if stop is not None:
             found = [p for p in periods if p["nominal_s"] and math.isclose(p["clock_start_s"] + p["nominal_s"], stop, abs_tol=1.0)]
         else:
-            found = [p for p in periods if p["clock_start_s"] <= seconds + self.offset + EPS]
+            found = sorted((p for p in periods if p["clock_start_s"] <= seconds + self.offset + EPS), key=lambda p: p["clock_start_s"])    # la lista puede ir en otro orden
         if not found:
             raise _Bad("period", f"No se sabe a qué parte pertenece «{_short(said)}». Marca las partes en el vídeo o elige la columna que lo dice.", said)
         return found[-1]
 
     def _period(self, value: str) -> db.Row:
-        order = next((k for k, words in PERIODS.items() if fold(value).rstrip(".") in words), None)
-        periods = self.timeline.periods
-        if order and order <= len(periods) and not any(fold(value) in (fold(p["kind"]), fold(p["name"])) for p in periods):
-            return periods[order - 1]
-        return self.run._period(value)
+        return self.run._period(value, next((k for k, words in PERIODS.items() if fold(value).rstrip(".") in words), None))

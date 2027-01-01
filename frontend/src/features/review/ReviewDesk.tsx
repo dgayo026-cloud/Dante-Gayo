@@ -32,6 +32,8 @@ import './review.css'
 type Resolution = Parameters<typeof api.resolveReview>[1]
 /** Lo hecho en esta visita, para deshacerlo. Un tramo no responde al asunto: es un paso del partido. */
 interface Done { target: Id; step?: Id }
+/** La otra versión de una jugada repetida, cuando está en otro vídeo. */
+type Spot = Pick<ReviewItem, 'asset_id' | 't_start' | 't_end'>
 
 export function ReviewDesk({ match, tax, items, itemsKey, deferred, onDeferred, summary }: {
   match: MatchDetail; tax: TaxonomyDef; items: ReviewItem[]; itemsKey: readonly unknown[]; deferred: boolean; onDeferred: (v: boolean) => void
@@ -48,15 +50,15 @@ export function ReviewDesk({ match, tax, items, itemsKey, deferred, onDeferred, 
   const setCurrentId = useCallback((asunto: Id | null) => setPlace({ asunto }), [setPlace])
   const item = queue.find((i) => i.id === currentId) ?? queue[0] ?? null
   const [correcting, setCorrecting] = useState(false), [pointing, setPointing] = useState(false), [guide, setGuide] = useState(false)
-  const [active, setActive] = useState(0), [keep, setKeep] = useState<Id | null>(null)
+  const [active, setActive] = useState(0), [keep, setKeep] = useState<Id | null>(null), [other, setOther] = useState<Spot | null>(null)
   const [span, setSpan] = useState<Span | null>(null), [asking, setAsking] = useState<{ reach: Reach; go: () => void } | null>(null)
   const done = useRef<Done[]>([]), last = useRef<Answered | null>(null), checking = useRef(false)
   const [resolved, setResolved] = useState(0)
-  useEffect(() => { setCorrecting(false); setPointing(false); setActive(0); setKeep(null); setSpan(null) }, [item?.id])
+  useEffect(() => { setCorrecting(false); setPointing(false); setActive(0); setKeep(null); setOther(null); setSpan(null) }, [item?.id])
 
   const bindings = useBindings('revision')
   const keyOf = useMemo(() => makeKeyOf(bindings.keyOf), [bindings.keyOf])
-  const asset = match.assets.find((a) => a.id === item?.asset_id) ?? match.assets[0]
+  const asset = match.assets.find((a) => a.id === (other ?? item)?.asset_id) ?? match.assets[0]
   const tracking = useTrackWindows(match.id, asset, stage.time)
   const layers = usePrefs().layers
   const candidates = useMemo(() => item?.payload.candidates ?? [], [item])
@@ -205,12 +207,13 @@ export function ReviewDesk({ match, tax, items, itemsKey, deferred, onDeferred, 
     return true
   })
 
-  const loop = item && loopOf(item, asset.duration_s ?? item.t_end + 1)
+  const see = (e: MatchEvent) => { if (e.asset_id === asset.id) stage.player.current?.seek(e.t); else setOther({ asset_id: e.asset_id, t_start: e.t, t_end: e.t }) }
+  const loop = item && loopOf(other ?? item, asset.duration_s ?? item.t_end + 1)
   return (
     <div className="rv" onClick={releasePointerFocus}>
       {summary?.(item?.id ?? null, open)}
       {item && (
-        <ClipStage stage={stage} match={match} asset={asset} range={span ? { start: loop!.start, end: asset.duration_s ?? loop!.end } : loop!} scene={scene} itemKey={item.id} keyOf={keyOf}
+        <ClipStage stage={stage} match={match} asset={asset} range={span ? { start: loop!.start, end: asset.duration_s ?? loop!.end } : loop!} scene={scene} itemKey={`${item.id} ${asset.id}`} keyOf={keyOf}
           onPrev={() => move(-1)} onNext={() => move(1)} prevLabel={t('editor.at_elemento_anterior')} nextLabel={t('editor.at_elemento_siguiente')}
           overlay={(box) => <VideoSurface box={box} pointing={pointing || span?.kind === 'identity'} onClick={(x, y) => void pick(x, y)} onBox={() => toast(t('editor.rv_sin_recuadro'), { tone: 'info' })} />}
           banner={span?.kind === 'identity' && !span.trackId ? <div className="ed-banner"><Crosshair size={16} aria-hidden /><span>{t('editor.rv_tramo_senala')}</span></div> : pointing && <div className="ed-banner"><Crosshair size={16} aria-hidden /><span>{t('editor.rv_senala')}</span><Button size="sm" onClick={() => { setPointing(false); setCorrecting(false) }}>{t('comun.cancelar')}</Button></div>}
@@ -235,7 +238,7 @@ export function ReviewDesk({ match, tax, items, itemsKey, deferred, onDeferred, 
                 ))}
               </ol>
             )}
-            {item.kind === 'duplicate' && <Duplicates item={item} match={match} keep={keep ?? item.payload.event_ids?.[0] ?? null} onKeep={setKeep} onSee={(s) => stage.player.current?.seek(s)} />}
+            {item.kind === 'duplicate' && <Duplicates item={item} match={match} keep={keep ?? item.payload.event_ids?.[0] ?? null} onKeep={setKeep} onSee={see} />}
             {correcting && item.event && <CorrectEvent key={item.id} event={item.event} tax={tax} match={match} people={people} now={() => stage.time.t} onCancel={() => setCorrecting(false)} onSave={(patch) => act({ action: 'correct', patch })} />}
             {correcting && isIdentity(item.kind) && candidates.length > 0 && <OtherPlayer people={people} match={match} onChoose={(player) => act({ action: 'correct', track_id: candidates[active].track_id, player_id: player }, isPlayer(candidates[active].track_id, player))} />}
             {span && <SpanFix span={span} match={match} assetId={asset.id} people={people} keyOf={keyOf} onMark={mark} onWho={(who) => setSpan({ ...span, who })} onSave={saveSpan} onCancel={() => setSpan(null)} />}
@@ -278,15 +281,16 @@ export function ReviewDesk({ match, tax, items, itemsKey, deferred, onDeferred, 
 }
 
 /** Las dos versiones de una misma acción. Queda la elegida; la otra le presta lo que le falte. */
-function Duplicates({ item, match, keep, onKeep, onSee }: { item: ReviewItem; match: MatchDetail; keep: Id | null; onKeep: (id: Id) => void; onSee: (t: number) => void }) {
+function Duplicates({ item, match, keep, onKeep, onSee }: { item: ReviewItem; match: MatchDetail; keep: Id | null; onKeep: (id: Id) => void; onSee: (e: MatchEvent) => void }) {
   const ids = item.payload.event_ids ?? []
   const q = useEvents(match.id, { ids })
   if (q.isError) return <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
   if (!q.data) return <Loading height={56} />
-  const pair = q.data
+  const pair = q.data, two = new Set(pair.map((e) => e.asset_id)).size > 1
+  const video = (e: MatchEvent) => { const i = match.assets.findIndex((a) => a.id === e.asset_id); return match.assets[i]?.label || t('editor.video_n', { n: i + 1 }) }
   return (
     <fieldset className="ed-radios"><legend className="small">{t('editor.cual_se_queda')}</legend>
-      {pair.map((e) => <label key={e.id} className="check"><input type="radio" name="keep" checked={keep === e.id} onChange={() => { onKeep(e.id); onSee(e.t) }} />{[e.clock.label, e.type_label, e.player_name, t(`editor.origen_${e.source}`)].filter(Boolean).join(' · ')}</label>)}
+      {pair.map((e) => <label key={e.id} className="check"><input type="radio" name="keep" checked={keep === e.id} onChange={() => { onKeep(e.id); onSee(e) }} />{[two && video(e), e.clock.label, e.type_label, e.player_name, t(`editor.origen_${e.source}`)].filter(Boolean).join(' · ')}</label>)}
     </fieldset>
   )
 }

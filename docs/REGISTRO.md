@@ -45,6 +45,9 @@ Decisiones, órdenes comprobadas, resultados y siguiente hito. Lo que no aparece
 | Los filtros de temporada los aplica solo el servidor, y van en la dirección | Ficha, equipo, comparador y exportación no pueden dar cifras distintas para lo mismo | `domain/season.py`, `select` |
 | Lo que se ve en el vídeo se guarda en trozos de 20 s que no dependen del análisis que los pidió | Cambiar un color, ampliar el rato o corregir a alguien no obliga a mirar otra vez el vídeo | `vision/jobs.py`, `SEEN` |
 | El tiempo que falta solo se enseña si ya acabó un trabajo parecido en ese ordenador | Una previsión de otra máquina engaña | `jobs/meter.py` |
+| Las dos mejoras del balón que se probaron quedan apagadas; una se puede medir en el banco | Ven más el balón y no encuentran más jugadas con las mismas etiquetas ([`MODELOS.md`](MODELOS.md#dos-mejoras-del-balón-comparadas)) | `profiles.TRIALS` |
+| A quien la aplicación apunta sola en un partido lo quita cuando ya no tiene nada en él | Una acción puesta por error y corregida dejaba un partido de más y bajaba su media por 90 | `participations.implied` |
+| Los datos de una versión más nueva no se abren con una anterior | Se podía escribir encima sin saber lo que había | `server.prepare` |
 
 ## Qué funciona, por fases
 
@@ -60,6 +63,18 @@ Decisiones, órdenes comprobadas, resultados y siguiente hito. Lo que no aparece
 | 5. Analista completo | Dos partidos, el mismo jugador e informe con clips | **Comprobado**. Rival, comparador y colecciones tienen pruebas propias, fuera del recorrido en navegador |
 | 6. Avanzado | Cada capacidad con sus pruebas | Hechas: segunda cámara sincronizada, vídeo de entrenamiento o libre, plantillas propias. No hechas: colaboración, despliegue, goles esperados |
 
+### Beta 2, por entregas
+
+| Entrega | Qué se puede hacer de punta a punta | Comprobado con | Qué falta |
+|---|---|---|---|
+| A. Calendario y vínculo | Importar CSV, JSON o ICS, buscar el equipo por competición y grupo, vincularlo, abrir un partido desde su jornada y volver a importar sin perder nada | Calendario sintético y `make e2e` | Un archivo real de la federación o del club. **No hay ninguna fuente federativa conectada** |
+| B. MP4 de Veo y alineación | Decir de dónde viene el vídeo y qué contiene, ver una muestra y cuánto ocupará, camisetas a local y visitante, porteros, alineación, «Soy yo», un trozo primero y el entero después, jugadas de un CSV o JSON ajeno | Vídeo sintético con las mismas rarezas (girado, frecuencia variable, cortes) | **Ningún MP4 de Veo se ha probado.** No hay adaptador de datos de Veo porque no publica el formato |
+| C. Mi temporada | Ficha, equipo y comparador con los mismos filtros, de cada cifra a su jornada y al vídeo, unir y separar fichas, descargar la temporada | Fórmulas a mano en las pruebas y `make e2e` | Usarla una temporada de verdad |
+| D. Validación de visión | Medir con un vídeo propio y la anotación de una persona, comparar dos perfiles y el trabajo a mano con el asistido | Vídeo sintético y los cuatro partidos públicos | La anotación de un partido de Veo. Dos mejoras medidas: ninguna compensa |
+| E. Piloto y coste | Saber qué tardó cada trabajo y por qué se repitió o no, una estimación de lo que falta, costes y tres ofertas hipotéticas | `make medidas`, `docs/costes/calcular.py` y sus pruebas | Diez minutos y un partido entero **en el Mac** |
+
+La guía para usarlo con el equipo está en [`GUIA_PILOTO.md`](GUIA_PILOTO.md).
+
 ## Pruebas ejecutadas
 
 En Linux, CPU de 4 núcleos y 15 GB de memoria, sin tarjeta gráfica. **En un Mac con chip de Apple la aplicación se instala y se abre
@@ -71,10 +86,10 @@ convierte también sin el filtro `zscale`, que el FFmpeg de Homebrew no trae, y 
 | Orden | Qué comprueba | Resultado |
 |---|---|---|
 | `cd backend && uv run ruff check .` | Estilo y errores estáticos | Sin avisos |
-| `cd backend && uv run pytest -q` | Backend | 819 pasan, 2 se omiten (las que piden los pesos descargados), en unos 5 minutos |
+| `cd backend && uv run pytest -q` | Backend | 1.346 pasan, 2 se omiten (las que piden los pesos descargados). En tres tandas a la vez, unos 6 minutos |
 | `cd frontend && npx tsc --noEmit -p . && npx oxlint` | Tipos y estilo | Sin avisos |
-| `cd frontend && npx vitest run` | Interfaz | 325 pasan |
-| `make e2e` | Recorrido completo en Chromium, 18 pasos | 18 de 18, en 77 s |
+| `cd frontend && npx vitest run` | Interfaz | 499 pasan |
+| `make e2e` | Dos recorridos en Chromium con la aplicación real: uno de un partido y otro de un fin de semana con el equipo | Pasan los 18 pasos del primero y los 16 del segundo |
 | `make bench` | Medidas | [`BENCHMARK.md`](BENCHMARK.md) |
 
 Además se ha revisado a mano:
@@ -134,6 +149,42 @@ Confirmó 26 fallos y todos están corregidos. Los que de verdad estorbaban, cas
 | `make demo` con la aplicación abierta dejaba la demostración a medias y decía «Listo» | Espera a los procesos de la aplicación, y repetirlo termina la que quedó a medias |
 | ONNX Runtime trae activado el envío de datos de uso a Microsoft (sistema, procesador y memoria; no vídeos) | Desactivado antes de cargarlo: `ORT_DISABLE_TELEMETRY` en `entrelineas/__init__.py` |
 
+### Beta 2
+
+**Dónde se ha ejecutado cada cosa.** Todo lo de arriba, en Linux. En el Mac, nada de la beta 2. Con grabaciones reales, solo las mejoras del balón, sobre los cuatro partidos públicos de siempre.
+
+Las ocho pruebas que pedía el encargo:
+
+| Prueba | Dónde está | Resultado |
+|---|---|---|
+| 1. Abrir una base de la beta 1 | `test_copias.py`, y una base real de la beta 1 con 4 partidos y 149 eventos comparada antes y después en 740 respuestas | Mismos ids y mismos totales. Lo que cambia está explicado en [`METRICAS.md`](METRICAS.md) |
+| 2. Repetir el calendario, jornada aplazada, dos «Juvenil A» | `test_catalogo_*.py` y `e2e/temporada.mjs` | El vídeo y las cifras siguen en su partido |
+| 3. Fuente caída, archivo corrupto, ids repetidos, permiso retirado, guardado interrumpido | `test_catalogo_importar.py`, `test_catalogo_vinculos.py` | Se conserva lo anterior y se puede reintentar |
+| 4. Vídeo girado, frecuencia variable, Speedrun, trozo y corte de 1,0 a 2,5 s | `test_media_*.py`, `test_metricas_tiempo.py` | El corte da sus 38 fotogramas con FFmpeg 6.1.1 y con 7.1.6, comprobando de qué instante sale cada uno |
+| 5. Camisetas al revés, dos 8, suplente que cambia de dorsal, correcciones que se conservan | `test_camisetas.py`, `test_alineacion.py`, `test_identidad_*.py`, `test_vision_jobs.py` | Lo confirmado no cambia al volver a analizar ni al reiniciar |
+| 6. Comparar con minutos distintos, nulos, ceros, partido sin vídeo, cambio de equipo | `test_temporada_*.py`, `test_metricas_*.py` | Cuentas hechas a mano en las pruebas |
+| 7. El recorrido completo en la interfaz | `e2e/temporada.mjs` | Ver la tabla de arriba |
+| 8. No repetir cálculo | `test_vision_jobs.py`, `test_medidor.py` | Volver a pedir, abrir cifras o corregir a alguien no mira otra vez el vídeo. Cambiar de perfil o de archivo, sí |
+
+**El fallo del corte.** FFmpeg 7.1 borra la duración de los fotogramas al recolocar sus tiempos (`setpts`). El último se escribía con duración cero, el vídeo acababa justo en él y ningún reproductor lo enseñaba:
+se veían 37 y no 38. Ahora la duración se escribe siempre (`media/ffmpeg.py`, `frame_duration`). Una prueba imita a la 7.1 en cualquier equipo, y `test_media_corte.py` se ha pasado además con la 7.1.6 de verdad: 41 de 41.
+
+**Revisión buscando fallos a propósito**, por áreas y con cada fallo reproducido antes de darlo por bueno. Confirmó 19 en el calendario y 38 en lo demás: 9 en la temporada, 8 en importar jugadas,
+analizar y medir, 4 en la preparación, 7 al pasar de la beta 1 y 10 usando la aplicación. Están corregidos todos, salvo un detalle: al volver atrás desde el vídeo de una cifra, la página queda a la misma altura pero el cajón no se
+vuelve a abrir. Los que más daño hacían:
+
+| Fallo | Ahora |
+|---|---|
+| Si la fuente reutilizaba un identificador la temporada siguiente, el calendario viejo se sobrescribía | La temporada y la competición forman parte de la identidad |
+| Filtrar por «1ª parte» tumbaba la ficha entera si un solo partido no tenía las partes marcadas | Ese partido se aparta y dice por qué |
+| Tres recepciones confirmadas salían como «0 por 90 min» si ninguna caía en los minutos revisados | No hay tasa, y se explica |
+| Pases sin resultado apuntado salían como «0 completados» | «Sin dato», con las jugadas que faltan por completar |
+| Separar dos fichas unidas dejaba a una con el dorsal, el rol y el equipo de la otra | Cada una recupera lo suyo |
+| Una ficha borrada seguía dentro de la base y de las copias nuevas si antes se había unido y separado | Se borra también de ahí |
+| «First half» de otro programa iba a la primera parte de la lista, aunque fuera la segunda | Va siempre a la 1ª parte |
+| La misma jugada en un trozo y en el partido entero contaba dos veces sin aviso | La bandeja pregunta cuál vale |
+| «Están al revés» no cambiaba las jugadas dejadas para luego | Cambia todo lo que no has revisado |
+
 ## Material de prueba y su origen
 
 - **Vídeo sintético**, generado por `backend/entrelineas/synth/`: jugadores, balón, cámara de grada, cortes y número de
@@ -148,6 +199,7 @@ Confirmó 26 fallos y todos están corregidos. Los que de verdad estorbaban, cas
 ## Límites conocidos
 
 - **Tus grabaciones: sin medir.** Es lo más importante que falta (ver el siguiente hito).
+- **Ningún MP4 de Veo, ningún `.ics` ni archivo de la federación, y nada de la beta 2 en un Mac.** Está hecho y probado con material inventado.
 - **Proponer jugadas en vídeo real falla más de lo que acierta** y se deja la mayoría. Con juego aéreo y campo casi entero en la imagen, como en Linz, apenas propone.
 - **No queda ningún partido real sin mirar.** En los dos que se reservaron, la primera medida fue de 0 jugadas propuestas; después se arregló la causa mirando esos
   mismos partidos. La próxima medida limpia necesita un vídeo nuevo.
@@ -163,16 +215,21 @@ Confirmó 26 fallos y todos están corregidos. Los que de verdad estorbaban, cas
 
 ## Siguiente hito
 
-**Una sesión real de diez minutos.** Es lo que pide el encargo y lo único que dice si la aplicación ahorra tiempo:
+**Una sesión real de diez minutos con un MP4 de Veo del juvenil, en el Mac.** Es lo que pide el encargo y lo único que dice si la aplicación ahorra tiempo. Los pasos, orden a orden, están en
+[`GUIA_PILOTO.md`](GUIA_PILOTO.md#la-primera-medida-con-un-vídeo-de-veo):
 
-1. Importar la grabación, marcar la parte y señalar al mediocentro.
+1. Importar la grabación en su jornada, marcar la parte, las camisetas y la alineación.
 2. Etiquetar sus recepciones a mano, con el medidor de trabajo del editor a la vista, y exportar el montaje.
 3. Repetirlo con ayuda: analizar con el perfil Rápido, revisar propuestas y exportar.
 4. Comparar tiempo humano, correcciones y propuestas descartadas. Si con ayuda se tarda más, la automatización se queda como experimental.
+5. Apuntar con `make medidas` lo que tarda ese Mac en esos diez minutos y, otro día, en un partido entero.
+
+Después, los cuatro partidos del piloto ([`COSTES_Y_PILOTO.md`](COSTES_Y_PILOTO.md#propuesta-de-piloto)). Hacen falta además un **calendario de verdad** del grupo (el `.ics` del equipo o la plantilla rellena a mano) y
+confirmar la categoría y el grupo de esta temporada.
 
 ### Qué grabación hace falta
 
-- **Diez minutos seguidos** de un partido tuyo, desde la grada, tal como la grabas siempre. Archivo original del móvil o la cámara, sin pasar por WhatsApp.
+- **Diez minutos seguidos** de un partido tuyo: el MP4 que se descarga de Veo, entero, o lo que grabes desde la grada. Archivo original, sin pasar por WhatsApp.
 - Que se vea **el saque de alguna parte**, y saber el minuto.
 - Tu **dorsal, el color de tu camiseta** y el del rival, y hacia dónde atacabais.
 - **Medidas del campo**, si las sabes. Sin ellas funciona todo menos las distancias y las velocidades.

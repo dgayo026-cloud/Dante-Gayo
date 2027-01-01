@@ -20,8 +20,8 @@ from contextlib import contextmanager
 from operator import itemgetter
 from typing import Any
 
-from .. import __version__, db, journal
-from ..clocks import Timeline
+from .. import __version__, db, intervals, journal
+from ..clocks import Located, Timeline
 from ..errors import AppError
 from ..ids import now_iso
 from ..intervals import EPS
@@ -56,6 +56,7 @@ ALIASES = {
     "comentario": "notes", "estado": "review_status", "revision": "review_status", "id_externo": "external_id",
     "repeticion": "is_replay", "confianza": "confidence", "origen": "source",
 }
+HALVES = ["H1", "H2", "ET1", "ET2", "PENS"]     # de la 1 a la 5 en un partido con mitades
 TEAM_WORDS = {"local": "home", "home": "home", "visitante": "away", "away": "away", "propio": "own", "own": "own", "rival": "rival"}
 
 
@@ -406,25 +407,59 @@ def compatible(a: db.Row, b: db.Row) -> bool:
     return not any(a[k] and b[k] and a[k] != b[k] for k in ("player_id", "team_id"))
 
 
+def reach(timeline: Timeline, a: db.Row, b: db.Row, place: str, tolerance: float) -> float | None:
+    """A cuántos segundos como mucho se pregunta si las dos son la misma, o None si algo las distingue. `place`: el vídeo o la parte donde se comparan."""
+    by_clock = place in timeline.period_by_id
+    if by_clock and timeline.to_reference(a["asset_id"], 0.0)[0] == timeline.to_reference(b["asset_id"], 0.0)[0]:
+        return None             # del mismo vídeo, o sincronizadas: ya se comparan ahí, que es más exacto
+    outside = bool(provenance(a) or provenance(b))      # de otro programa: ni el instante ni el nombre del tipo son tan exactos
+    if not outside and a["type"] != b["type"] or not compatible(a, b) or told_apart(a, b):
+        return None
+    return max(tolerance, NEAR_S) if outside or by_clock else tolerance
+
+
 class _Nearby:
-    """Lo que ya hay en el partido, para encontrar la jugada que una fila puede estar repitiendo."""
+    """Lo que ya hay en el partido, para encontrar la jugada que una fila puede estar repitiendo. El mismo criterio con que pregunta la bandeja."""
 
     def __init__(self, timeline: Timeline, existing: list[db.Row], tolerance: float):
-        self.timeline, self.tolerance = timeline, max(tolerance, NEAR_S)
+        self.timeline, self.tolerance = timeline, tolerance
         self.found: dict[tuple[str, str], list[tuple[float, db.Row]]] = {}
         for e in existing:
-            if e["asset_id"] and not e["is_replay"] and e["review_status"] != "rejected":
-                asset, t = timeline.to_reference(e["asset_id"], e["t"])
-                self.found.setdefault((action(e["type"]), asset), []).append((t, e))
+            for place, t in self._places(e):
+                self.found.setdefault((action(e["type"]), place), []).append((t, e))
         for group in self.found.values():
             group.sort(key=itemgetter(0))
 
-    def find(self, new: db.Row) -> db.Row | None:
-        asset, t = self.timeline.to_reference(new["asset_id"], new["t"])
-        group = self.found.get((action(new["type"]), asset), [])
-        i, j = (bisect(group, x, key=itemgetter(0)) for x in (t - self.tolerance - EPS, t + self.tolerance + EPS))
-        near = [(abs(u - t), k) for k, (u, e) in enumerate(group[i:j]) if compatible(new, e) and not told_apart(new, e)]
-        return group[i + min(near)[1]][1] if near else None
+    def _places(self, e: db.Row) -> list[tuple[str, float]]:
+        """Ninguno si no cuenta: una descartada o vista en una repetición no se puede contar dos veces."""
+        counts = e["asset_id"] and not e["is_replay"] and e["review_status"] != "rejected" and not intervals.contains(self.timeline.replays.get(e["asset_id"], []), e["t"])
+        return self.timeline.places(e["asset_id"], e["t"]) if counts else []
+
+    def find(self, new: db.Row) -> tuple[float, db.Row] | None:
+        """La más cercana y los segundos que las separan."""
+        near, widest = [], max(self.tolerance, NEAR_S) + EPS
+        for place, t in self._places(new):
+            group = self.found.get((action(new["type"]), place), [])
+            i, j = (bisect(group, x, key=itemgetter(0)) for x in (t - widest, t + widest))
+            near += [(abs(u - t), e) for u, e in group[i:j] if abs(u - t) <= (reach(self.timeline, new, e, place, self.tolerance) or -1) + EPS]
+        return min(near, key=itemgetter(0), default=None)
+
+
+# ── De quién es un dorsal ────────────────────────────────────────────────────────────────────
+
+
+def shirts(p: db.Row) -> set[int]:
+    """Los dorsales que alguien ha llevado en el partido: el suyo y los de sus ratos en el campo."""
+    return {n for n in (p["number"], *(s.get("number") for s in p["stints"])) if n is not None}
+
+
+def may_wear(p: db.Row, shirt: int | None, at: Located) -> bool:
+    """¿Podía llevar ese dorsal en ese momento? Si no se sabe el minuto o no constan sus ratos, basta con que lo llevara en el partido."""
+    if shirt not in shirts(p) or p["played"] is False:
+        return False
+    return not p["stints"] or at.period_id is None or any(
+        s["period_id"] == at.period_id and (p["number"] if s.get("number") is None else s["number"]) == shirt
+        and (at.period_s is None or (s.get("start_s") or 0.0) - EPS <= at.period_s < (math.inf if s.get("end_s") is None else s["end_s"]) - EPS) for s in p["stints"])
 
 
 # ── Importar ─────────────────────────────────────────────────────────────────────────────────
@@ -628,15 +663,14 @@ class _Import:
             new = ch.insert("events", {**row, **seen, **stamps})
             event_id = new["id"]
             self.created += 1
-            if origin and (twin := self.near.find(new)):
-                self.twins.append({"row": n, "event_id": twin["id"], "message": self._twin_text(new, twin)})
+            if twin := self.near.find(new):
+                self.twins.append({"row": n, "event_id": twin[1]["id"], "message": self._twin_text(new, *twin)})
         self._sightings(ch, n, event_id, row["asset_id"], raw.get("sightings") or [])
         return event_id
 
-    def _twin_text(self, new: db.Row, old: db.Row) -> str:
+    def _twin_text(self, new: db.Row, apart: float, old: db.Row) -> str:
         who = (self.ctx.players.get(old["player_id"] or "") or self.ctx.teams.get(old["team_id"] or "") or {}).get("name")
-        apart = abs(self.timeline.to_reference(new["asset_id"], new["t"])[1] - self.timeline.to_reference(old["asset_id"], old["t"])[1])
-        state = "sin revisar" if old["review_status"] in ("proposed", "deferred") else "ya en el partido"
+        state = ("sin revisar" if old["review_status"] in ("proposed", "deferred") else "ya en el partido") + (", en otro vídeo" if old["asset_id"] != new["asset_id"] else "")
         return (f"Puede ser la misma que «{self.ctx.vocabulary.label(old)}»{f' de {who}' if who else ''} ({state}), "
                 f"en {self.timeline.locate(old['asset_id'], old['t']).label}, a {apart:.1f} s.".replace(f"{apart:.1f}", f"{apart:.1f}".replace(".", ",")))
 
@@ -726,34 +760,50 @@ class _Import:
             raise _Bad("minute" if raw.get("period_time") is None else "period_time", f"Ese momento de «{period['name']}» no está en ningún tramo de vídeo marcado.", raw.get("minute") or raw.get("period_time"))
         data["asset_id"], data["t"] = found
 
-    def _period(self, value: Any) -> db.Row:
-        word = fold(value)
-        for i, p in enumerate(self.timeline.periods, start=1):
-            if word in (fold(p["id"]), fold(p["kind"]), fold(p["name"]), str(i)):
-                return p
-        names = ", ".join(f"{p['kind']} ({p['name']})" for p in self.timeline.periods) or "ninguna"
+    def _period(self, value: Any, order: int | None = None) -> db.Row:
+        """Por identificador, tipo o nombre y, si no es ninguno, por su número: `order`, si quien llama ya lo ha entendido."""
+        word, periods = fold(value), self.timeline.periods
+        found = next((p for p in periods if word in (fold(p["id"]), fold(p["kind"]), fold(p["name"]))), None)
+        if found := found or self._nth(order or (int(word) if re.fullmatch(r"[1-9]", word) else 0)):
+            return found
+        names = ", ".join(f"{p['kind']} ({p['name']})" for p in periods) or "ninguna"
         raise _Bad("period", f"Este partido no tiene la parte «{value}». Partes: {names}.", value)
+
+    def _nth(self, n: int) -> db.Row | None:
+        """Una parte borrada o vuelta a añadir cambia la lista, no cuál es la primera: con mitades manda el tipo y, con cuartos o bloques, el reloj."""
+        periods = sorted(self.timeline.periods, key=itemgetter("clock_start_s"))
+        at = periods[n - 1] if 0 < n <= len(periods) else None
+        if not any(p["kind"] in HALVES[:2] for p in periods):
+            return at
+        own = next((p for p in periods if [p["kind"]] == HALVES[n - 1:n]), None)
+        return own or (at if at and at["kind"] not in HALVES else None)
 
     # ── Personas ──
     def _who(self, ch: journal.Change, n: int, raw: dict, data: db.Row, current: db.Row | None) -> None:
         if "team" in raw or "team_id" in raw:
             data["team_id"] = self._team(raw)
-        team_id = data.get("team_id")
+        team_id, at = data.get("team_id"), self._moment(data, current)
         if {"player", "player_number", "player_id"} & set(raw):
-            data["player_id"] = self._player(ch, n, raw.get("player"), raw.get("player_number"), raw.get("player_id"), team_id, "player")
+            data["player_id"] = self._player(ch, n, raw.get("player"), raw.get("player_number"), raw.get("player_id"), team_id, "player", at)
         if data.get("team_id") is None and data.get("player_id") and not raw.get("team"):
             data.pop("team_id", None)  # sin equipo en el archivo, lo pone el jugador
         if raw.get("participants"):
             people = []
             for p in raw["participants"]:
-                people.append({"role": p.get("role"), "player_id": self._player(ch, n, p.get("player"), p.get("player_number"), p.get("player_id"), None, "participants")})
+                people.append({"role": p.get("role"), "player_id": self._player(ch, n, p.get("player"), p.get("player_number"), p.get("player_id"), None, "participants", at)})
             data["participants"] = people
         elif raw.get("secondary_player") is not None:
             text = str(raw["secondary_player"])
             name, number = (None, text) if text.strip().isdigit() else (text, None)
-            data["participants"] = [{"role": None, "player_id": self._player(ch, n, name, number, None, None, "secondary_player")}]
+            data["participants"] = [{"role": None, "player_id": self._player(ch, n, name, number, None, None, "secondary_player", at)}]
         elif "participants" in raw or "secondary_player" in raw:
             data["participants"] = []
+
+    def _moment(self, data: db.Row, current: db.Row | None) -> Located:
+        """Parte y minuto de la jugada: dicen quién llevaba entonces un dorsal que han llevado dos."""
+        where = {**(current or {}), **data}
+        only = next(iter(self.ctx.assets)) if len(self.ctx.assets) == 1 else None
+        return self.timeline.locate(where.get("asset_id") or only, where["t"], where.get("period_id"))
 
     def _team(self, raw: dict) -> str | None:
         teams, match = self.ctx.teams, self.ctx.match
@@ -773,15 +823,19 @@ class _Import:
             return match[f"{side}_team_id"]
         raise _Bad("team", f"No hay un equipo «{raw['team']}» en este proyecto." if not named else f"Hay varios equipos llamados «{raw['team']}».", raw["team"])
 
-    def _player(self, ch: journal.Change, n: int, name: Any, number: Any, player_id: str | None, team_id: str | None, field: str) -> str | None:
+    def _player(self, ch: journal.Change, n: int, name: Any, number: Any, player_id: str | None, team_id: str | None, field: str, at: Located) -> str | None:
         """Busca por identificador y, si no, entre quienes juegan el partido: por nombre o por dorsal y equipo.
 
-        Un nombre igual fuera del partido no basta: puede ser otra persona. Con homónimos, el dorsal o el equipo deciden."""
+        Un nombre igual fuera del partido no basta: puede ser otra persona. Con homónimos, el dorsal o el equipo deciden. Un dorsal que
+        cambió de dueño a mitad del partido es de quien lo llevaba en el minuto de la jugada (`at`); si no se sabe, se pregunta."""
         players, here = self.ctx.players, self.ctx.participations
         if player_id in players:
             return player_id
         shirt = None if number is None else _shirt(number)
-        wears = [pid for pid, p in here.items() if shirt is not None and p["number"] == shirt and p["team_id"] == team_id is not None]
+        worn = [pid for pid, p in here.items() if shirt in shirts(p)]
+        wears = [pid for pid in worn if here[pid]["team_id"] == team_id is not None]
+        if len(wears) > 1:
+            wears = [pid for pid in wears if may_wear(here[pid], shirt, at)]
         same = [p for p in players.values() if name and fold(p["name"]) == fold(name)]
         if name:
             found = [p for p in same if p["id"] in here]
@@ -792,11 +846,12 @@ class _Import:
                 if len(found) == 1:
                     self.warn(n, field, f"El dorsal {shirt} es de «{players[wears[0]]['name']}» en este partido. Se deja la jugada a «{found[0]['name']}» por el nombre.")
         elif shirt is not None:
-            found = [players[pid] for pid, p in here.items() if p["number"] == shirt]
+            found = [players[pid] for pid in worn]
         else:
             return None
-        checks = (lambda p: shirt is not None and here[p["id"]]["number"] == shirt,
-                  lambda p: team_id is not None and (self.ctx.team_of(p["id"]) or p["team_id"]) == team_id)
+        checks = (lambda p: p["id"] in worn,
+                  lambda p: team_id is not None and (self.ctx.team_of(p["id"]) or p["team_id"]) == team_id,
+                  lambda p: may_wear(here[p["id"]], shirt, at))
         for check in checks:
             if len(found) > 1:
                 found = [p for p in found if check(p)] or found
@@ -806,7 +861,9 @@ class _Import:
         if not name and field == "player":
             field = "player_number"  # la celda que hay que corregir
         if found:
-            raise _Bad(field, f"Hay {len(found)} jugadores que encajan con {who}. Añade el dorsal o el equipo para distinguirlos.", name or number)
+            one_team = field != "player_number" or len({here[p["id"]]["team_id"] for p in found}) == 1
+            missing = "el dorsal o el equipo" if name else "el nombre" if one_team else "el equipo o el nombre"
+            raise _Bad(field, f"Hay {len(found)} jugadores que encajan con {who}. Añade {missing} para distinguirlos.", name or number)
         if same:
             raise _Bad(field, f"Hay alguien llamado {who} en el proyecto, pero no juega este partido, y puede ser otra persona. Añade a quien sea a la lista del partido.", name)
         if not name or not self.create_players:

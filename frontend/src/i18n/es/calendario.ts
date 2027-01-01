@@ -43,7 +43,7 @@ export const calendario = {
   columnas_fuera: 'No se leen ni se guardan estas columnas, porque llevan datos de personas: {columnas}.', errores_uno: '{n} error.', errores_otros: '{n} errores.', errores_ayuda: 'Corrige el archivo, o importa solo las filas válidas.', avisos_uno: '{n} aviso', avisos_otros: '{n} avisos',
   fila_new: 'Nuevo', fila_updated: 'Cambia', fila_unchanged: 'Igual', fila_error: 'No vale', cambio: '{campo}: antes {antes}, ahora {ahora}',
   campo_date: 'fecha', campo_time: 'hora', campo_status: 'estado', campo_venue: 'sede', campo_matchday: 'jornada', campo_score: 'resultado', campo_url: 'enlace', campo_group: 'grupo', campo_home: 'local', campo_away: 'visitante', campo_missing: 'en el calendario',
-  importar_n_uno: 'Importar {n} encuentro', importar_n_otros: 'Importar {n} encuentros', importar_validas_uno: 'Importar solo la fila válida', importar_validas_otros: 'Importar solo las {n} filas válidas', ya_importado: 'Este archivo ya estaba importado: no cambia nada.',
+  importar_n_uno: 'Importar {n} encuentro', importar_n_otros: 'Importar {n} encuentros', importar_validas_uno: 'Importar solo la fila válida', importar_validas_otros: 'Importar solo las {n} filas válidas', nada_que_importar: 'Nada que importar', ya_importado: 'Este archivo ya estaba importado: no cambia nada.',
   nada_guardado: 'No se ha guardado nada. Lo que ya tenías sigue igual.', importar_hecho: 'Calendario importado', filas_fuera_uno: '{n} fila con errores se ha quedado fuera.', filas_fuera_otros: '{n} filas con errores se han quedado fuera.',
   importar_siguiente: 'Ahora busca tu equipo en su grupo y vincúlalo: sus encuentros saldrán en su calendario.', ver_importado: 'Ver lo importado',
 
@@ -75,7 +75,7 @@ export const calendario = {
 
   // Calendario de un equipo
   vistas: 'Qué se ve del equipo', vista_calendario: 'Calendario', vista_plantilla: 'Plantilla', vista_temporada: 'Temporada', equipo_sin_vincular: 'Este equipo no tiene calendario vinculado: solo se ven los partidos que has creado. Búscalo en Competiciones y pulsa «Vincular a mi equipo».', buscar_en_competiciones: 'Buscar en Competiciones',
-  estado_none: 'Sin grabación', estado_imported: 'Vídeo importado', estado_analysing: 'En análisis', estado_to_review: 'Por revisar', estado_reviewed: 'Revisado', filtrar_estado: 'Filtrar por estado del vídeo', estado_todos: 'Todos los estados', estado_pendientes: 'Pendientes ({n})', estado_con: '{que} ({n})',
-  nada_pendiente: 'No hay nada pendiente: lo jugado está revisado.', sin_encuentros_estado: 'Ninguno está en ese estado.', ver_todos: 'Ver todos', sin_lado: 'Sin saber si local o visitante', fuera_calendario: 'Fuera del calendario',
+  estado_none: 'Sin grabación', estado_imported: 'Vídeo importado', estado_preparing: 'Preparando el vídeo', estado_analysing: 'En análisis', estado_to_review: 'Por revisar', estado_reviewed: 'Revisado', filtrar_estado: 'Filtrar por estado del vídeo', estado_todos: 'Todos los estados', estado_pendientes: 'Pendientes ({n})', estado_con: '{que} ({n})',
+  nada_pendiente: 'No hay nada pendiente: lo jugado está revisado.', sin_encuentros_estado: 'Ninguno está en ese estado.', ver_todos: 'Ver todos', ganado: 'Ganado', empatado: 'Empatado', perdido: 'Perdido', sin_lado: 'Sin saber si local o visitante', fuera_calendario: 'Fuera del calendario',
   cobertura: '{n} de {total} min', abrir_analisis: 'Abrir análisis', abrir_analisis_de: 'Abrir el análisis de {que}',
 }

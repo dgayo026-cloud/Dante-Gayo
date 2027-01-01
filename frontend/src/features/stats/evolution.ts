@@ -6,6 +6,13 @@ import { fmtRatio, fmtSeen, hasValue } from './value'
 export interface EvoPoint { match_id: Id; title: string; date: string | null; matchday: number | null; format: MatchFormat; value: number | null; /** De cuánto sale: «18 de 24», «7 en 62 min». */ base: string; reason: string | null; metric: MetricValue | null }
 export interface Evolution { id: string; name: string; unit: string; points: EvoPoint[]; /** Los recuentos solo se comparan por minuto; sin tasa en todos, se enseñan sueltos. */ joinable: boolean }
 
+/** «7 en 62 min»: solo las acciones que caen en esos minutos. Las demás cuentan en el total, y la tasa dice cuántas son de las suyas. */
+function baseOf(m: MetricValue): string {
+  if (m.rate?.value === null && m.rate.label) return m.rate.label
+  const inside = m.rate?.label.match(/(\d+) de sus \d+ acciones/)?.[1]
+  return m.coverage.observed_min === null ? '' : t('analisis.evo_base', { n: fmtSeen(inside ? Number(inside) : m.value!), min: fmtSeen(m.coverage.observed_min, 0) })
+}
+
 export function evolutionOf(matches: { match: Match; matchday?: number | null; metrics: MetricValue[] }[], id: string): Evolution | null {
   const rows = [...matches].sort((a, b) => (a.match.date ?? '').localeCompare(b.match.date ?? '') || a.match.created_at.localeCompare(b.match.created_at)).map((m) => ({ ...m, metric: m.metrics.find((x) => x.id === id) ?? null }))
   const first = rows.find((r) => r.metric)?.metric
@@ -21,7 +28,7 @@ export function evolutionOf(matches: { match: Match; matchday?: number | null; m
       return {
         match_id: match.id, title: match.title, date: match.date, matchday, format: match.format, metric: m, reason: m?.reason ?? null,
         value: !has ? null : byRate ? m.rate!.value : m.value,
-        base: !has ? '' : percent ? fmtRatio(m) ?? '' : m.coverage.observed_min === null ? '' : t('analisis.evo_base', { n: fmtSeen(m.value!), min: fmtSeen(m.coverage.observed_min, 0) }),
+        base: !has ? '' : percent ? fmtRatio(m) ?? '' : baseOf(m),
       }
     }),
   }

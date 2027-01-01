@@ -94,8 +94,8 @@ USUAL = {"team_id": "team_id", "role": "role", "default_number": "number", "posi
 def keep_history(conn: sqlite3.Connection, player: db.Row, fields: tuple[str, ...] = tuple(USUAL)) -> None:
     """Antes de cambiar una ficha, los partidos que dependían de ella se quedan con lo que venían usando: equipo, rol, dorsal y posición.
 
-    En los suyos en que no está en la lista (tiene acciones o es el jugador principal), se le apunta con esos mismos datos. No cambia ninguna cifra, así
-    que no sube la revisión ni gasta un paso de deshacer."""
+    En los suyos en que no está en la lista (tiene acciones o es el jugador principal), se le apunta con esos mismos datos, y se va si deja de tener algo
+    allí (`journal.bump`). No cambia ninguna cifra, así que no sube la revisión ni gasta un paso de deshacer."""
     usual = {USUAL[f]: player[f] for f in fields if player[f] not in (None, "")}
     if not usual:
         return
@@ -111,7 +111,7 @@ def keep_history(conn: sqlite3.Connection, player: db.Row, fields: tuple[str, ..
         everything = {USUAL[f]: player[f] for f in USUAL if player[f] is not None}
         if everything.get("team_id") not in (m["home_team_id"], m["away_team_id"]):
             everything.pop("team_id", None)
-        db.insert(conn, "participations", {"match_id": m["id"], "player_id": player["id"], **everything})
+        db.insert(conn, "participations", {"match_id": m["id"], "player_id": player["id"], "implied": True, **everything})
 
 
 def update(conn: sqlite3.Connection, player: db.Row, patch: db.Row) -> None:
@@ -201,7 +201,7 @@ def preview(conn: sqlite3.Connection, kept_id: str, merged_id: str) -> dict[str,
 def _view(row: db.Row) -> dict[str, Any]:
     """`PlayerMerge`: de lo movido, cuántos registros de cada tabla."""
     return {**{k: row[k] for k in ("id", "kept_player_id", "merged_player", "undone_at", "created_at")},
-            "moved": {k: len(v) for k, v in row["moved"].items() if k != "originals"}}
+            "moved": {k: len(v) for k, v in row["moved"].items() if k not in ("originals", "blank")}}
 
 
 def merges(conn: sqlite3.Connection, player_id: str) -> list[dict[str, Any]]:
@@ -219,7 +219,9 @@ def merge(conn: sqlite3.Connection, kept_id: str, merged_id: str) -> dict[str, A
             raise Conflict("fichas_en_el_mismo_partido", blocked, {"match_ids": [m for m, sides in shared.items() if all(sides)]})
         keep_history(conn, merged)
         theirs = [m for m, sides in shared.items() if sides[1]]
-        moved: dict[str, list] = {"matches": theirs}
+        moved: dict[str, Any] = {"matches": theirs}
+        # Lo que en sus partidos no constaba: si después se rellena con los datos de la otra ficha, al separarlas vuelve a no constar.
+        blank = {p["id"]: [c for c in USUAL.values() if p[c] in (None, "")] for p in db.rows(conn, "SELECT * FROM participations WHERE player_id=?", (merged_id,))}
         originals: dict[str, dict[str, dict[str, str]]] = {}
         for table, (columns, own) in _tables(conn).items():
             found = _citing(conn, table, columns, merged_id)
@@ -237,10 +239,59 @@ def merge(conn: sqlite3.Connection, kept_id: str, merged_id: str) -> dict[str, A
         if merged["is_me"]:
             db.update(conn, "players", kept_id, {"is_me": True})
         row = db.insert(conn, "player_merges", {"project_id": kept["project_id"], "kept_player_id": kept_id, "merged_player": merged,
-                                                "moved": {**moved, "originals": originals}})
+                                                "moved": {**moved, "originals": originals, "blank": blank}})
         for m in theirs:
             journal.bump(conn, m)
         return _view(row)
+
+
+def forget_deleted(conn: sqlite3.Connection) -> None:
+    """Tras borrar un partido: una unión guarda cómo estaban algunas filas suyas, y eso se va con ellas."""
+    for row in db.rows(conn, "SELECT id, moved FROM player_merges WHERE undone_at IS NULL"):
+        moved, kept = row["moved"], {}
+        for table, saved in moved.get("originals", {}).items():
+            alive = {str(r["id"]) for r in conn.execute(f"SELECT id FROM {table} WHERE id IN (SELECT value FROM json_each(?))", (list(saved),))}
+            if left := {i: v for i, v in saved.items() if i in alive}:
+                kept[table] = left
+        matches = [r["id"] for r in conn.execute("SELECT id FROM matches WHERE id IN (SELECT value FROM json_each(?))", (moved.get("matches", []),))]
+        if kept != moved.get("originals", {}) or len(matches) != len(moved.get("matches", [])):
+            db.update(conn, "player_merges", row["id"], {"moved": {**moved, "matches": matches, "originals": kept}})
+
+
+def delete(conn: sqlite3.Connection, player_id: str) -> None:
+    """Borra una ficha. Sus acciones se quedan, sin protagonista y sin el nombre con que venían en un archivo."""
+    used = db.rows(conn, """SELECT match_id FROM events WHERE player_id=:p UNION SELECT match_id FROM participations WHERE player_id=:p
+        UNION SELECT match_id FROM identity_links WHERE player_id=:p""", {"p": player_id})
+    # Como participante secundario solo consta dentro de una lista: se quita también de ahí.
+    for e in db.rows(conn, "SELECT id, participants FROM events WHERE EXISTS (SELECT 1 FROM json_each(participants) WHERE json_extract(value,'$.player_id')=?)", (player_id,)):
+        db.update(conn, "events", e["id"], {"participants": [x for x in e["participants"] if x["player_id"] != player_id]})
+    said = "$.import.says.player"
+    theirs = [r["id"] for r in conn.execute("""SELECT id FROM events WHERE player_id=:p AND json_extract(evidence, :said) IS NOT NULL UNION
+        SELECT entity_id FROM changes WHERE entity='events' AND :p IN (json_extract(before, '$.player_id'), json_extract(after, '$.player_id'))
+            AND coalesce(json_extract(before, :inside), json_extract(after, :inside)) IS NOT NULL""", {"p": player_id, "said": said, "inside": f"$.evidence{said[1:]}"})]
+    conn.execute("UPDATE events SET evidence=json_remove(evidence, ?) WHERE id IN (SELECT value FROM json_each(?))", (said, theirs))
+    for column in ("before", "after"):
+        conn.execute(f"UPDATE changes SET {column}=json_remove({column}, ?) WHERE entity='events' AND entity_id IN (SELECT value FROM json_each(?)) AND {column} IS NOT NULL",
+                     (f"$.evidence{said[1:]}", theirs))
+    db.delete(conn, "players", player_id)
+    for m in used:
+        journal.bump(conn, m["match_id"])
+
+
+def _blank_again(conn: sqlite3.Connection, merge_row: db.Row, theirs: list[str]) -> None:
+    """En los partidos de quien se separa, quita lo que se rellenó solo con los datos de la otra ficha mientras fueron una. Lo que escribió la persona
+    consta en el diario y se queda."""
+    blank = merge_row["moved"].get("blank", {})
+    for p in db.rows(conn, "SELECT * FROM participations WHERE player_id=? AND match_id IN (SELECT value FROM json_each(?))", (merge_row["kept_player_id"], theirs)):
+        if p["id"] not in blank:
+            if p["implied"]:
+                db.delete(conn, "participations", p["id"])
+            continue
+        written = {c for ch in db.rows(conn, """SELECT c.before, c.after FROM changes c JOIN change_groups g ON g.id=c.group_id
+            WHERE c.entity='participations' AND c.entity_id=? AND g.undone=0 AND g.created_at>=?""", (p["id"], merge_row["created_at"]))
+                   for c in blank[p["id"]] if (ch["after"] or {}).get(c) != (ch["before"] or {}).get(c)}
+        if back := {c: "" if c == "position_label" else None for c in blank[p["id"]] if c not in written and p[c] not in (None, "")}:
+            db.update(conn, "participations", p["id"], back)
 
 
 def separate(conn: sqlite3.Connection, merge_id: str) -> dict[str, Any]:
@@ -253,7 +304,7 @@ def separate(conn: sqlite3.Connection, merge_id: str) -> dict[str, Any]:
             raise Conflict("ya_separadas", "Estas dos fichas ya están separadas.")
         moved = row["moved"]
         theirs = [m for m in moved["matches"] if db.find(conn, "matches", m)]
-        keep_history(conn, kept)
+        _blank_again(conn, row, theirs)
         me = bool(merged["is_me"] and kept["is_me"])
         if me:
             db.update(conn, "players", kept["id"], {"is_me": False})
@@ -267,7 +318,8 @@ def separate(conn: sqlite3.Connection, merge_id: str) -> dict[str, Any]:
                     conn.execute(f"UPDATE {table} SET {column}=:old WHERE id=:id AND CAST({column} AS TEXT)=replace(:old, :merged, :kept)",
                                  {"old": text, "id": id_, "merged": merged["id"], "kept": kept["id"]})
         _rename(conn, "player_merges", ["kept_player_id"], kept["id"], merged["id"], moved.get("player_merges", []))
-        db.update(conn, "player_merges", merge_id, {"undone_at": now_iso()})
+        # Ya no hace falta para nada: si después se borra a esa persona, aquí no puede quedar ni su nombre ni sus notas.
+        db.update(conn, "player_merges", merge_id, {"undone_at": now_iso(), "merged_player": {"id": merged["id"]}, "moved": {"matches": []}})
         for m in theirs:
             journal.bump(conn, m)
         return view(conn, merged["id"])

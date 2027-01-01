@@ -227,7 +227,7 @@ export const api = {
   pickTrack: (assetId: T.Id, q: { t: number; x: number; y: number }) => http<{ track: T.Track | null; box: { x: number; y: number; w: number; h: number } | null }>('GET', `/assets/${assetId}/pick`, undefined, q),
   playerPath: (matchId: T.Id, playerId: T.Id, asset_id?: T.Id) => http<T.PlayerPath[]>('GET', `/matches/${matchId}/players/${playerId}/path`, undefined, { asset_id }),
   /** Vista previa del intervalo afectado antes de aplicar una asociación amplia. */
-  previewLink: (assetId: T.Id, b: { track_id: T.Id; player_id: T.Id; t?: number; t_start?: number; t_end?: number }) => http<{ t_start: number; t_end: number; seconds: number; conflicts: T.IdentityLink[]; affected_events: number }>('POST', `/assets/${assetId}/identity/preview`, b),
+  previewLink: (assetId: T.Id, b: { track_id: T.Id; player_id: T.Id; t?: number; t_start?: number; t_end?: number; status?: 'confirmed' | 'rejected' }) => http<{ t_start: number; t_end: number; seconds: number; conflicts: T.IdentityLink[]; affected_events: number; affected_ids: T.Id[] }>('POST', `/assets/${assetId}/identity/preview`, b),
   linkTrack: (assetId: T.Id, b: { track_id: T.Id; player_id: T.Id; t_start?: number; t_end?: number; status?: 'confirmed' | 'rejected' }) => http<T.IdentityLink>('POST', `/assets/${assetId}/identity`, b),
   /** Divide una asociación en t. La parte posterior queda sin identidad y va a la bandeja. */
   splitLink: (id: T.Id, b: { t: number; keep: 'before' | 'after' | 'both' }) => http<T.IdentityLink[]>('POST', `/identity/${id}/split`, b),

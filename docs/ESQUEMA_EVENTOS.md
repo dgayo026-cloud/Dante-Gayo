@@ -54,10 +54,10 @@ En la columna «Al importar»: **obligatorio**, *opcional* o *informativo* (se e
 | `video` | opcional | Nombre del archivo de vídeo. Sirve si hay uno solo con ese nombre en el partido |
 | `t` | **obligatorio**, salvo con `period` y `minute` o `period_time` | Tiempo de vídeo, en segundos desde el primer fotograma del original |
 | `t_end` | opcional | Final, si es un episodio |
-| `period` | opcional | Parte: `H1`, `H2`, `ET1`…, su nombre o su número de orden |
+| `period` | opcional | Parte: `H1`, `H2`, `ET1`…, su nombre o su número. En un partido con mitades `1` es siempre `H1`: si el partido no la tiene, la fila da error. Con cuartos o bloques, es el orden en que se juegan |
 | `minute` | opcional | Minuto de partido. Con `t` presente es informativo |
 | `period_time` | opcional | Segundos desde el inicio de la parte. Manda sobre `minute`; con `t` presente es informativo |
-| `player`, `player_number` | opcional | Protagonista: por su `player_id`; si no, por nombre (sin distinguir tildes ni mayúsculas) **entre quienes juegan el partido**; si no, por dorsal y equipo del partido, con un aviso. Dorsal de 0 a 999 |
+| `player`, `player_number` | opcional | Protagonista: por su `player_id`; si no, por nombre (sin distinguir tildes ni mayúsculas) **entre quienes juegan el partido**; si no, por dorsal y equipo del partido, con un aviso. Cuentan también los dorsales apuntados en los ratos de cada uno: si uno lo llevaron dos, es de quien lo tenía en el minuto de la jugada y, si no se sabe, la fila da error. Dorsal de 0 a 999. Al exportar sale el del partido |
 | `team` | opcional | Nombre del equipo, o `local`, `visitante`, `propio`, `rival`. Si falta, se pone el del jugador |
 | `secondary_player` | opcional | Segundo jugador, por nombre o dorsal. `participants` manda si está |
 | `attrs.<id>` | opcional | Un atributo por columna (`attrs.pressure`). En JSON, un objeto `attrs` |
@@ -92,6 +92,8 @@ En CSV, `participants`, `links`, `sightings` y `evidence` van como JSON dentro d
 - Un evento que se fusionó con otro no vuelve a aparecer.
 - Los jugadores que no existen dan error en su fila. Solo se crean si se pide (`create_players`). Alguien que se llama igual pero no juega
   ese partido puede ser otra persona: la fila da error, también con `create_players`, hasta que lo añadas al partido.
+- Si una fila nueva se parece a una acción que ya está, entra igualmente, se cita en `possible_duplicates` y la bandeja pregunta si son la misma. Entre dos
+  vídeos sin sincronizar se compara el minuto de la parte, cuando los dos lo tienen. Nada se une solo.
 
 ## Archivos de otros programas
 
@@ -110,7 +112,7 @@ Time,Half,Event,Team,Player,Jersey
 | --- | --- |
 | Reloj | Segundos del vídeo, minuto de partido (`63:12`, `45+2:10`) o reloj de cada parte, que necesita una columna de parte. Un desfase en segundos se suma al reloj del archivo |
 | Columnas | A `t`, `t_end`, `minute` y `second` (en columnas aparte), `period`, `type`, `outcome`, `player`, `player_number`, `team`, `secondary_player`, `tags`, `notes` o `external_id`. Las demás se ignoran |
-| Equipos y jugadores | Cada valor del archivo, a una ficha del partido o sin asignar. **Un nombre igual no asigna a nadie**: quien no se elija entra sin jugador |
+| Equipos y jugadores | Cada valor del archivo, a una ficha del partido o sin asignar. **Un nombre igual no asigna a nadie**: quien no se elija entra sin jugador. Si el archivo solo da un dorsal que llevaron dos, elige a uno: las jugadas del rato del otro van al otro, con un aviso |
 | Tipos | Cada valor, a un tipo y resultado de la aplicación. Uno sin correspondencia no se importa y se cuenta en `skipped` |
 
 Sin columna de parte, `45+2` es el añadido de la primera y `47:00`, la segunda. Un número suelto en la columna de tiempo se lee como minutos si el reloj es

@@ -197,14 +197,7 @@ def delete_player(conn: Conn, player_id: str, force: bool = False) -> None:
     if n and not force:
         raise Conflict("jugador_en_uso", f"Este jugador tiene {n} {'evento' if n == 1 else 'eventos'}. Si lo borras, esas acciones se quedan sin protagonista.", {"n_events": n})
     with db.tx(conn):
-        used = db.rows(conn, """SELECT match_id FROM events WHERE player_id=:p UNION SELECT match_id FROM participations WHERE player_id=:p
-            UNION SELECT match_id FROM identity_links WHERE player_id=:p""", {"p": player_id})
-        # Como participante secundario solo consta dentro de una lista: se quita también de ahí.
-        for e in db.rows(conn, "SELECT id, participants FROM events WHERE EXISTS (SELECT 1 FROM json_each(participants) WHERE json_extract(value,'$.player_id')=?)", (player_id,)):
-            db.update(conn, "events", e["id"], {"participants": [x for x in e["participants"] if x["player_id"] != player_id]})
-        db.delete(conn, "players", player_id)
-        for m in used:
-            journal.bump(conn, m["match_id"])
+        people.delete(conn, player_id)
 
 
 # ── Partidos ─────────────────────────────────────────────────────────────────────────────────

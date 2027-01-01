@@ -20,7 +20,8 @@ export interface LiveClock {
   blocked: Exclude<SegmentKind, 'play'> | null
 }
 
-const mmss = (s: number) => { const a = Math.floor(s + 1e-6); return `${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}` }
+/** Un reloj de partido no pasa a horas: el minuto 60 es «60:00». */
+export const mmss = (s: number) => { const a = Math.floor(s + 1e-6); return `${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}` }
 
 export function clockText(period: Period, periodS: number, convention: MatchDetail['clock_convention']): string {
   const base = convention === 'continuous' ? period.clock_start_s : 0

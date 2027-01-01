@@ -162,11 +162,12 @@ def view(conn: sqlite3.Connection, match_id: str) -> dict[str, Any]:
     if last and last["status"] in ("queued", "running"):
         return {"status": "running", "reason": None, **out}
     wrong = any(match[f"{found.teams[k]}_team_id"] != t for k, t in says.items() if k in found.teams)
-    reason = _reason(kits, groups, found, alike, wrong, (last["error"] or {}).get("message") if last and last["status"] == "error" else None)
+    names = [(db.find(conn, "teams", match[f"{s}_team_id"]) or {}).get("name") or f"el equipo {x}" for s, x in zip(SIDES, ("local", "visitante"), strict=True)]
+    reason = _reason(kits, groups, found, alike, wrong, names, (last["error"] or {}).get("message") if last and last["status"] == "error" else None)
     return {"status": "none" if not groups and not reason else "unclear" if reason else "ready", "reason": reason, **out}
 
 
-def _reason(kits: teams.Kits, groups: list[dict[str, Any]], found: teams.Roles, alike: bool, wrong: bool, failure: str | None) -> str | None:
+def _reason(kits: teams.Kits, groups: list[dict[str, Any]], found: teams.Roles, alike: bool, wrong: bool, names: list[str], failure: str | None) -> str | None:
     """Por qué no está claro, y qué se puede hacer. None si no hay nada que decir."""
     if failure:
         return f"No se han podido mirar los colores. {failure}"
@@ -182,7 +183,8 @@ def _reason(kits: teams.Kits, groups: list[dict[str, Any]], found: teams.Roles, 
         return "Las camisetas que has dicho no se parecen a las que se ven en el vídeo. Elígelas entre los grupos."
     if not kits.said and sum(g["kind"] == "team" for g in groups) < 2:
         return "No se ven dos equipos con colores claros. Elige las camisetas a mano, o vuelve a mirar cuando estén marcadas las partes."
-    return None
+    hidden = [(names[i], names[1 - i]) for i, side in enumerate(SIDES) if side not in found.keepers.values() and teams.close(kits.keepers[i], kits.shirts[1 - i])]
+    return " ".join(f"El portero de {own} va del color de {rival} y por el color no se le separa. Hasta que digas en el vídeo quién es, cuenta como jugador de {rival}." for own, rival in hidden) or None
 
 
 def _from_tracks(conn: sqlite3.Connection, run: db.Row, cluster: int) -> list[dict[str, Any]]:
@@ -348,9 +350,9 @@ def _track_teams(conn: sqlite3.Connection, run_id: str) -> dict[str, tuple[str |
 
 
 def _move_events(conn: sqlite3.Connection, asset_id: str, known: dict[str, str], tracks: dict[str, tuple[str | None, float]]) -> int:
-    """El equipo de las jugadas propuestas, por su pista. Si se sabe quién la hizo, manda su equipo y no su camiseta."""
+    """El equipo de las jugadas sin revisar, también las dejadas para luego, por su pista. Si se sabe quién la hizo, manda su equipo y no su camiseta."""
     moved = 0
-    for e in db.rows(conn, "SELECT id, player_id, team_id, evidence FROM events WHERE asset_id=? AND source='auto' AND review_status='proposed'", (asset_id,)):
+    for e in db.rows(conn, "SELECT id, player_id, team_id, evidence FROM events WHERE asset_id=? AND source='auto' AND review_status IN ('proposed','deferred')", (asset_id,)):
         track = tracks.get((e["evidence"] or {}).get("track_id"))
         if track is None or known.get(e["player_id"]):
             continue

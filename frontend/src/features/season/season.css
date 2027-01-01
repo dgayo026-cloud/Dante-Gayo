@@ -14,6 +14,9 @@
 .se-squad td, .se-squad tbody th { vertical-align: top; }
 .evo-x a b { color: var(--ink); }
 
+/* El lápiz, siempre a mano aunque la tabla siga hacia la derecha. */
+@media (min-width: 761px) { .se-table :is(td, th) { padding-inline: 6px; } .se-table .se-edit { position: sticky; right: 0; background: var(--bg); } }
+
 /* Panel de jornadas de una cifra */
 .se-day-value { display: flex; flex-direction: column; align-items: flex-end; flex: none; } .se-still { cursor: default; } .se-still:hover { background: transparent; } .ev-item.se-still .truncate { color: var(--ink-2); }
 

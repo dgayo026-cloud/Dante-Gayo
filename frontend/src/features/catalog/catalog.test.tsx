@@ -12,6 +12,7 @@ import { draftOf } from '@/features/library/MatchFields'
 import { asset, match } from '@/features/setup/fixtures'
 import { Component as CompetitionsPage } from '@/pages/CompetitionsPage'
 import { Component as TeamPage } from '@/pages/TeamPage'
+import { Toasts } from '@/ui'
 import { groupAddress, readCatalog, withLevel, withSearch } from './address'
 import { currentMatchday } from './GroupView'
 import { badLink, entryName, scoreText, today } from './labels'
@@ -171,7 +172,7 @@ describe('competiciones', () => {
     vi.spyOn(api, 'catalogGroup').mockResolvedValue(group({ standings_on: '2026-10-18', standings: [{ entry_id: 'e1', name: 'Prova A', position: 1, played: 5, won: null, drawn: null, lost: null, goals_for: null, goals_against: null, points: 0 }] }))
     show('/equipos/competiciones?grupo=g1')
     const line = (await screen.findByRole('cell', { name: 'Prova A' })).closest('tr')!
-    expect([...line.cells].map((c) => c.textContent)).toEqual(['1', 'Prova A', '5', '–', '–', '–', '–', '–', '0'])
+    expect([...line.cells].map((c) => c.textContent)).toEqual(['1', 'Prova A', '0', '5', '–', '–', '–', '–', '–'])
   })
   it('si actualizar falla, se ve el motivo y que lo anterior sigue', async () => {
     const list = vi.spyOn(api, 'catalogSources')
@@ -250,7 +251,7 @@ describe('importar un calendario', () => {
     vi.spyOn(api, 'previewCatalog').mockResolvedValue(preview({ already_imported: true, stats: { rows: 2, new: 0, updated: 0, unchanged: 2, missing: 0, skipped: 0 } }))
     await start()
     expect(await screen.findByText(/ya estaba importado: no cambia nada/)).toBeTruthy()
-    expect(importButton()!.disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Nada que importar' }).disabled).toBe(true)
   })
 })
 
@@ -420,6 +421,23 @@ describe('calendario de un equipo', () => {
     expect(within(second).getByRole('link', { name: 'Abrir el análisis de J6 Sud' }).getAttribute('href')).toBe('/partido/m6/revision')
     await userEvent.click(within(first).getByRole('button', { name: 'Añadir vídeo a J5 Nord' }))
     expect(within(await screen.findByRole('dialog')).getByText('Prova A – Exemple B')).toBeTruthy()
+  })
+  it('el resultado dice cómo le fue a este equipo, juegue donde juegue', async () => {
+    const played = (key: string, venue: TeamCalendarRow['venue'], h: number, a: number) => row({ key, venue, fixture: fixture({ id: key, status: 'played', score_home: h, score_away: a }) })
+    vi.spyOn(api, 'teamCalendar').mockResolvedValue(calendar([played('a', 'away', 4, 0), played('b', 'home', 4, 0), played('c', 'away', 1, 1), played('d', null, 2, 1)]))
+    show('/equipos/t1?vista=calendario')
+    const [, ...rows] = await screen.findAllByRole('row')
+    expect(rows.map((r) => /Ganado|Empatado|Perdido/.exec(r.textContent!)?.[0])).toEqual(['Perdido', 'Ganado', 'Empatado', undefined])
+  })
+  it('quitar el vínculo se puede deshacer', async () => {
+    vi.spyOn(api, 'teamCalendar').mockResolvedValue(calendar([row()]))
+    const off = vi.spyOn(api, 'unlinkEntry').mockResolvedValue(), on = vi.spyOn(api, 'linkEntry').mockResolvedValue(entry({ team_id: 't1' }))
+    render(<QueryClientProvider client={queryClient}><Toasts /></QueryClientProvider>)
+    show('/equipos/t1?vista=calendario')
+    await userEvent.click(await screen.findByRole('button', { name: /^Quitar el vínculo/ }))
+    expect(off).toHaveBeenCalledWith('e1', 'pr')
+    await userEvent.click(await screen.findByRole('button', { name: 'Deshacer' }))
+    expect(on).toHaveBeenCalledWith('e1', { project_id: 'pr', team_id: 't1' })
   })
   it('«Pendientes» va en la dirección y se conserva al cambiar de pestaña', async () => {
     vi.spyOn(api, 'teamCalendar').mockResolvedValue(calendar([row({ key: 'a', rival_name: 'Nord', date: '2020-01-01' }), row({ key: 'b', rival_name: 'Sud', date: '2999-01-01' })]))

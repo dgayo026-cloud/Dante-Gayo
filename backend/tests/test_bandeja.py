@@ -140,6 +140,35 @@ def test_la_misma_jugada_desde_dos_camaras_sincronizadas(conn, make, scene):
     assert set(dup["payload"]["event_ids"]) == {a["id"], b["id"]} and "desde dos cámaras" in dup["description"]
 
 
+def test_la_misma_jugada_en_dos_videos_sin_sincronizar(conn, make, scene):
+    """Un trozo y el partido completo: no se sabe cuánto hay entre los dos archivos, pero sí el minuto de cada uno."""
+    clip = make.asset(scene.mid, 10.0)
+    period = db.one(conn, "SELECT id FROM periods WHERE match_id=?", (scene.mid,))["id"]
+    hand = {"player": scene.me, "source": "manual", "status": "confirmed"}
+    a = _event(conn, scene, 7.0, **hand)
+    b = _event(conn, scene, 3.4, **hand, asset_id=clip["id"])
+    assert _find(conn, scene, "duplicate") == [], "sin minuto en el trozo no hay con qué compararlas"
+    with journal.change(conn, scene.mid, "Marcar el trozo") as ch:
+        ch.insert("segments", {"asset_id": clip["id"], "period_id": period, "kind": "play", "t_start": 0, "t_end": 10, "period_start_s": 5.0})
+    _event(conn, scene, 7.0, **hand, asset_id=clip["id"])                            # el mismo segundo de archivo, otro minuto
+    _event(conn, scene, 3.4, **hand, asset_id=clip["id"], type="recovery")           # otra cosa
+    _event(conn, scene, 3.4, player=scene.players[2], source="manual", status="confirmed", asset_id=clip["id"])      # otro jugador
+    dup, = _find(conn, scene, "duplicate")
+    assert set(dup["payload"]["event_ids"]) == {a["id"], b["id"]} and "separadas 1,4 s en el reloj del partido, cada una en un vídeo" in dup["description"]
+    assert "cámaras" not in dup["description"]
+    review.resolve(conn, dup["id"], {"action": "merge"})
+    left = db.rows(conn, "SELECT id FROM events WHERE type='pass' AND player_id=? AND t<>7.0 OR id=?", (scene.me, a["id"]))
+    assert len(left) == 1 and db.one(conn, "SELECT count(*) AS n FROM event_sightings WHERE event_id=?", (left[0]["id"],))["n"] == 1
+
+
+def test_en_el_mismo_video_manda_el_segundo_y_no_el_minuto(conn, make, scene):
+    """Con más vídeos en el partido, dos jugadas de uno solo no se juntan por el reloj, que admite más margen."""
+    make.asset(scene.mid, 10.0)
+    for t in (3.0, 4.5):
+        _event(conn, scene, t, player=scene.me, source="manual", status="confirmed")
+    assert _find(conn, scene, "duplicate") == []
+
+
 # ── Responder y deshacer ─────────────────────────────────────────────────────────────────────
 
 
@@ -349,7 +378,7 @@ def test_api_de_identidad_y_ruta(client, conn, scene, view):
     assert got["track"]["id"] == scene.first["id"]
     body = {"track_id": scene.first["id"], "player_id": scene.me}
     pre = client.post(f"/api/assets/{scene.aid}/identity/preview", json={**body, "t": 3.0}).json()
-    assert set(pre) == {"t_start", "t_end", "seconds", "conflicts", "affected_events"} and pre["seconds"] == pytest.approx(5.92, abs=.1)
+    assert set(pre) == {"t_start", "t_end", "seconds", "conflicts", "affected_events", "affected_ids"} and pre["seconds"] == pytest.approx(5.92, abs=.1)
     link = client.post(f"/api/assets/{scene.aid}/identity", json=body).json()
     path, = client.get(f"/api/matches/{scene.mid}/players/{scene.me}/path").json()
     assert set(path) == {"player_id", "asset_id", "spans", "gaps", "visible_s", "reliable_s", "calibrated_s"}

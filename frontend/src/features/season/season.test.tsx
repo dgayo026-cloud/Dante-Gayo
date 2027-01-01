@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -65,6 +65,19 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('filtros en la dirección', () => {
+  it('una fecha a medio teclear no filtra ni se borra; entera, sí', async () => {
+    vi.spyOn(api, 'playerSeason').mockResolvedValue(season())
+    const router = player('?sede=home')
+    const from = await screen.findByLabelText<HTMLInputElement>('Desde')
+    for (const typed of ['0002-10-01', '0020-10-01', '0202-10-01']) {
+      fireEvent.change(from, { target: { value: typed } })
+      expect([from.value, router.state.location.search]).toEqual([typed, '?sede=home'])
+    }
+    fireEvent.change(from, { target: { value: '2026-10-01' } })
+    expect(router.state.location.search).toBe('?sede=home&desde=2026-10-01')
+    await userEvent.click(screen.getByRole('button', { name: 'Quitar filtros' }))
+    expect([from.value, router.state.location.search]).toEqual(['', ''])
+  })
   it('van y vuelven enteros, y conservan lo demás de la página', () => {
     const all = { season: '2026-27', competition: 'Liga sintética', group: 'Grupo 2', kind: 'league', venue: 'away', rival_id: 'r', team_id: 'a', from: '2026-09-01', to: '2027-06-30', role: 'winger', part: 'H1', format: 'F11', match_id: ['m1', 'm2'] } as const
     const written = writeSeasonFilters(new URLSearchParams('vista=temporada&rol=other'), { ...all, match_id: [...all.match_id] })
@@ -118,7 +131,7 @@ describe('Mi temporada', () => {
     expect(cells('Sinté A - Sinté D').getAllByText(/Sin datos/)[0].closest('td')!.textContent).toBe('Sin datos. Sin grabación')
     // El dorsal y el rol son los de aquel día, no los de la ficha.
     expect(cells('Sinté C - Sinté A').getByText('Dorsal 14 · Extremo')).toBeTruthy()
-    expect(cells('Sinté A - Sinté B').getByRole('link', { name: '3 de 8 miradas' }).getAttribute('href')).toBe('/partido/m1/antes-de-recibir?jugador=yo')
+    expect(cells('Sinté A - Sinté B').getByRole('link', { name: '3 de 8 repasadas' }).getAttribute('href')).toBe('/partido/m1/antes-de-recibir?jugador=yo')
     // Lo que falta por confirmar va aparte de la cifra.
     expect(screen.getByText('5 propuestas sin confirmar')).toBeTruthy()
   })

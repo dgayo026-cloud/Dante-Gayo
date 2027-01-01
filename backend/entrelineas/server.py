@@ -35,7 +35,11 @@ def prepare() -> list[str]:
     settings.ensure_dirs()
     conn = db.connect(settings.db_path)
     try:
-        if settings.db_path.stat().st_size and 0 < db.schema_version(conn) < db.available_migrations()[-1][0]:
+        known = db.available_migrations()[-1][0]
+        if db.schema_version(conn) > known:
+            raise AppError("datos_mas_nuevos", "Estos datos se guardaron con una versión más nueva de Entre Líneas, y abrirlos con esta podría estropearlos. "
+                                               "Actualiza la aplicación y vuelve a abrirla.")
+        if settings.db_path.stat().st_size and 0 < db.schema_version(conn) < known:
             from . import backup
             log.info("copia previa a la migración: %s", backup.snapshot_db("antes-de-migrar"))
         applied = db.migrate(conn)

@@ -8,7 +8,6 @@ Un fotograma con `personas: null` está sin anotar y no cuenta; con `[]` afirma 
 from __future__ import annotations
 
 import json
-import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -28,6 +27,7 @@ SPLITS = ("desarrollo", "reservado")
 BALL = ("visto", "no_visible", "dudoso")
 MODES = ("manual", "asistido")
 MAX_SHOWN = 40
+TOO_LONG_S = 1e7           # ningún vídeo dura 115 días: es una errata
 COUNTED = ("confirmed", "corrected")       # de un archivo de la aplicación solo valen las jugadas que alguien dio por buenas
 _BASE = json.loads((Path(exchange.__file__).parent / "taxonomy_base.json").read_text(encoding="utf-8"))
 _TYPES = {fold(x): t for t, name in CLASSES.items() for x in (t, name)}
@@ -102,17 +102,22 @@ class Annotation:
     def observable(self, s: Stretch) -> list[Interval]:
         return intervals.subtract([(s.a, s.b)], self.hidden)
 
+    def holds(self, s: Stretch, t: float) -> bool:
+        """¿Es de ese tramo? Si otro empieza justo donde acaba, ese instante es del segundo: nada cuenta en los dos."""
+        return s.a - EPS <= t <= s.b + EPS and not any(s.a < o.a <= t + EPS for o in self.stretches)
+
 
 def seconds(value: Any) -> float | None:
     """Segundos de un número, «754,2», «12:34,2» o «1:12:34». None si no es un instante."""
     if isinstance(value, int | float) and not isinstance(value, bool):
-        return float(value) if math.isfinite(value) and value >= 0 else None
+        return float(value) if 0 <= value < TOO_LONG_S else None
     if not isinstance(value, str) or not re.fullmatch(r"\d+([:]\d{1,2}){0,2}([.,]\d+)?", value.strip()):
         return None
     parts = [float(x) for x in value.strip().replace(",", ".").split(":")]
     if any(x >= 60 for x in parts[1:]):
         return None
-    return sum(x * 60 ** i for i, x in enumerate(reversed(parts)))
+    t = sum(x * 60 ** i for i, x in enumerate(reversed(parts)))
+    return t if t < TOO_LONG_S else None
 
 
 def clock(t: float) -> str:
@@ -199,7 +204,7 @@ class _Reader:
             if required:
                 self.bad(where, f"falta «{key}»: {' o '.join(options)}.")
             return None
-        if value not in options:
+        if not isinstance(value, str) or value not in options:
             self.bad(where, f"«{key}» es {value!r} y tiene que ser {' o '.join(options)}.")
             return None
         return value
@@ -281,6 +286,9 @@ class _Reader:
         if size and real and tuple(size) != real:
             self.bad("video", f"la anotación dice {size[0]}×{size[1]} píxeles y el vídeo mide {real[0]}×{real[1]}: las cajas no caerían en su sitio.")
         sha = video.get("sha256")
+        if sha is not None and not isinstance(sha, str):
+            self.bad("video", "«sha256» tiene que ser texto, o null si no la sabes.")
+            sha = None
         if sha and self.file.get("sha256") and sha != self.file["sha256"]:
             self.bad("video", "la huella (sha256) no es la de este archivo. Si es otra copia del mismo vídeo y empieza en el mismo instante, pon «sha256» en null.")
         self.size = real or (tuple(size) if size else None)
@@ -309,7 +317,11 @@ class _Reader:
         if value is None:
             return None
         if isinstance(value, str):
-            return self._exported(where, value)
+            try:
+                return self._exported(where, value)
+            except (AttributeError, KeyError, TypeError):       # alguien lo ha tocado a mano
+                self.bad(where, f"«{value}» no tiene por dentro la forma del JSON de eventos que exporta la aplicación. Vuelve a exportarlo.")
+                return None
         out = []
         for at, item in self.rows({where: value}, where):
             t = self.time(at, item, "t")
@@ -395,8 +407,13 @@ class _Reader:
                     self.bad(at, f"«{who}» sale dos veces en el mismo fotograma.")
                 if box:
                     people.append(Person(box, side, number, who))
-            aside = [b for i, v in enumerate(item.get("no_cuentan") or [], start=1) if (b := self.box(f"{where}, no_cuentan n.º {i}", v))]
-            ball = item.get("balon")
+            crowd, ball = item.get("no_cuentan"), item.get("balon")
+            if crowd is not None and not isinstance(crowd, list):
+                self.bad(f"{where}, no_cuentan", "tiene que ser una lista de cajas.")
+                crowd = None
+            aside = [b for i, v in enumerate(crowd or [], start=1) if (b := self.box(f"{where}, no_cuentan n.º {i}", v))]
+            if ball is not None and not isinstance(ball, dict):
+                self.bad(f"{where}, balon", "necesita «estado» y «centro»: {\"estado\": \"visto\", \"centro\": [x, y]}. Con null queda como dudoso.")
             state = self.choice(f"{where}, balon", ball, "estado", BALL) if isinstance(ball, dict) else "dudoso"
             xy = ball.get("centro") if isinstance(ball, dict) else None
             if state == "visto" and not (isinstance(xy, list) and len(xy) == 2 and all(isinstance(v, int | float) and not isinstance(v, bool) for v in xy)):

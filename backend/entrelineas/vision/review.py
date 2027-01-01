@@ -143,37 +143,33 @@ def _event_items(desk: _Desk, events: list[dict[str, Any]]) -> list[_Found]:
 
 
 def _duplicate_items(desk: _Desk, events: list[dict[str, Any]], check: Callable[[], None]) -> list[_Found]:
-    """Dos eventos del mismo tipo, casi a la vez y sin nada que los distinga. También entre cámaras sincronizadas y con lo importado."""
-    tol = desk.limits["proposal_tolerance_s"]
+    """Dos eventos del mismo tipo, casi a la vez y sin nada que los distinga. También entre dos vídeos, sincronizados o con el mismo minuto, y con lo importado."""
+    tol, timeline = desk.limits["proposal_tolerance_s"], desk.timeline
     linked = {(r["from_id"], r["to_id"]) for r in db.rows(desk.conn, "SELECT from_id, to_id FROM event_links WHERE match_id=?", (desk.match["id"],))}
-    placed = sorted(((*desk.timeline.to_reference(e["asset_id"], e["t"]), e) for e in events if e["asset_id"] and not e["is_replay"] and not e["clock"]["in_replay"]),
-                    key=lambda x: (exchange.action(x[2]["type"]), x[0], x[1]))
-    foreign = {e["id"] for e in events if e["source"] == "import" and exchange.provenance(e)}
-    reach = max(tol, exchange.NEAR_S) if foreign else tol
+    placed = sorted(((exchange.action(e["type"]), *place, e) for e in events if e["asset_id"] and not e["is_replay"] and not e["clock"]["in_replay"]
+                     for place in timeline.places(e["asset_id"], e["t"])), key=lambda x: x[:3])
     out = []
-    for i, (asset, t, a) in enumerate(placed):
+    for i, (kind, place, t, a) in enumerate(placed):
         check()
         twins = 0
         for j in range(i + 1, len(placed)):
-            other, u, b = placed[j]
-            if exchange.action(a["type"]) != exchange.action(b["type"]) or other != asset or u - t > reach + EPS or twins == MAX_TWINS:
+            other_kind, other, u, b = placed[j]
+            if other_kind != kind or other != place or u - t > max(tol, exchange.NEAR_S) + EPS or twins == MAX_TWINS:
                 break
-            outside = a["id"] in foreign or b["id"] in foreign      # de otro programa: ni el instante ni el nombre del tipo son tan exactos
-            if not outside and (a["type"] != b["type"] or u - t > tol + EPS) or exchange.told_apart(a, b):
+            reach = exchange.reach(timeline, a, b, place, tol)
+            if reach is None or u - t > reach + EPS:
                 continue
-            untouched = a["review_status"] == b["review_status"] == "proposed" and a["run_id"] == b["run_id"] and not outside
+            untouched = a["review_status"] == b["review_status"] == "proposed" and a["run_id"] == b["run_id"] and not (exchange.provenance(a) or exchange.provenance(b))
             if untouched or (a["id"], b["id"]) in linked or (b["id"], a["id"]) in linked:
-                continue
-            if not exchange.compatible(a, b):
                 continue
             twins += 1
             same = bool(a["player_id"]) and a["player_id"] == b["player_id"]
             keep, extra = sorted((a, b), key=lambda e: (e["review_status"] == "proposed", e["source"] == "auto", e["created_at"]))
             who = a["player_name"] or b["player_name"]
-            where = " desde dos cámaras" if a["asset_id"] != b["asset_id"] else ""
+            where = " en el reloj del partido, cada una en un vídeo" if place in timeline.period_by_id else " desde dos cámaras" if a["asset_id"] != b["asset_id"] else ""
             out.append(("¿Es la misma jugada?", f"Hay dos: {a['type_label'].lower()}{f' de {who}' if who else ''}, separadas {_num(u - t)} s{where}. Si son la misma, se contaría dos veces.",
                         desk.item(f"dup:{':'.join(sorted((a['id'], b['id'])))}", "duplicate", keep["asset_id"], min(keep["t"], extra["t"]) if keep["asset_id"] == extra["asset_id"] else keep["t"],
-                                  max(keep["t"], extra["t"]) if keep["asset_id"] == extra["asset_id"] else keep["t"], (.4 if same else .7) + .3 * (u - t) / (reach if outside else tol),
+                                  max(keep["t"], extra["t"]) if keep["asset_id"] == extra["asset_id"] else keep["t"], (.4 if same else .7) + .3 * (u - t) / reach,
                                   player_id=a["player_id"] or b["player_id"], team_id=a["team_id"] or b["team_id"], event_ids=[keep["id"], extra["id"]])))
     return out
 

@@ -185,9 +185,11 @@ se puede repetir: devuelve el mismo partido. `POST /matches/{id}/fixture/apply` 
 
 **Temporada.** «Sus partidos» son aquellos en los que está en la lista, tiene una acción confirmada o es el jugador principal; una propuesta sin
 confirmar no cuenta y un entrenamiento no es un partido de temporada. Equipo, dorsal, rol, sede y rival son los de aquel día: al cambiar la
-ficha, lo que los partidos anteriores tenían en blanco se queda con el valor que venían usando. Los filtros se llaman como en `SeasonFilters` y uno
+ficha, lo que los partidos anteriores tenían en blanco se queda con el valor que venían usando; donde no estaba en la lista queda apuntado con
+`Participation.implied`, que se quita solo cuando ya no tiene nada en ese partido. Los filtros se llaman como en `SeasonFilters` y uno
 desconocido da 422, también en `/matches` (allí el tipo de competición es `competition_kind`, porque `kind` es partido o entrenamiento). Lo que el
-partido no dice (temporada, competición, grupo, jornada, fecha) se toma del encuentro vinculado.
+partido no dice (temporada, competición, grupo, jornada, fecha) se toma del encuentro vinculado. En `/matches`, `season` sigue esta misma regla y
+vale escrita de otra forma («2026/2027» es «2026-27»).
 
 - `Coverage.reviewed_min`: minutos con Participación, Pase, Ataque y Defensa revisados **a la vez**; `explanation` dice qué hay por separado.
 - `counts.reviewed` lo marca la persona; `counts.partial` son los demás con algún minuto revisado. `called` y `starts` son `null` si no se apuntan.
@@ -195,7 +197,8 @@ partido no dice (temporada, competición, grupo, jornada, fecha) se toma del enc
 - El total de un equipo sale de sus acciones, no de sumar jugadores. Lo que no es de nadie está en `attribution`.
 
 **Unir fichas.** Mueve todo lo de una ficha a otra en una transacción, también lo guardado para deshacer, y sube la revisión de los partidos
-afectados. `POST /player-merges/{id}/undo` la recupera con lo suyo; lo añadido después en los partidos que trajo se va con ella. Añadir a alguien por
+afectados. `POST /player-merges/{id}/undo` la recupera con lo suyo; lo añadido después en los partidos que trajo se va con ella, y lo que allí
+no constaba y se rellenó con los datos de la otra vuelve a no constar. Una vez separadas, la unión solo guarda su `id`. Añadir a alguien por
 nombre crea siempre una ficha nueva: para usar una que existe hay que mandar `player_id`.
 
 **Antes de importar.** `POST /media/inspect` (`{path}`) y `GET /assets/{id}/inspection` leen la cabecera y los primeros paquetes, sin copiar ni preparar
@@ -208,12 +211,13 @@ inicio que puso la aplicación: es lo que se quita al pasar a montaje y lo que v
 **Camisetas del partido.** `Match.kits` es de ese partido: no sale del club ni lo cambia. Qué grupo de color es cada equipo se decide, por este orden, con las
 camisetas dichas para el partido, con los jugadores confirmados y con el color del club, que no cuenta si ese día lo llevaba el otro. Si nada lo aclara,
 queda sin equipo. `POST …/shirts/sample` mira 16 fotogramas y se puede pedir antes de analizar. `PUT`, `POST …/swap` y cambiar `kits` con `PATCH /matches/{id}` son un paso de
-deshacer y recolocan lo analizado: pistas y propuestas cambian de equipo (`proposals_changed` dice cuántas propuestas), lo confirmado y los equipos puestos a mano no. Si cambia
+deshacer. Si un equipo pasa de local a visitante, su camiseta va con él en el mismo paso. Los tres recolocan lo analizado: pistas y propuestas cambian de equipo (`proposals_changed` dice cuántas propuestas), lo confirmado y los equipos puestos a mano no. Si cambia
 quién va con quién, y no solo el lado, las propuestas se vuelven a buscar en segundo plano. Si las dos se parecen (`similar`), hacen falta al menos dos
-`examples` de cada una. Un portero solo tiene equipo si se dice su color; el árbitro y los demás grupos, nunca.
+`examples` de cada una. Un portero solo tiene equipo si se dice su color; el árbitro y los demás grupos, nunca. Si va del
+color del rival y no tiene grupo propio, cuenta como jugador del rival y `reason` lo avisa.
 
 **Alineación.** `PUT /matches/{id}/lineup` manda la lista entera de un equipo y es todo o nada. Un campo que no viene se queda como está, y los ratos en el
-campo no se tocan. `GET …/lineup/suggestion` no guarda nada. `POST …/substitutions` cierra el rato de quien sale y abre el de quien entra, también en las
+campo no se tocan. Si alguien de la lista es «yo» y el partido no tiene jugador principal, pasa a serlo. `GET …/lineup/suggestion` no guarda nada. `POST …/substitutions` cierra el rato de quien sale y abre el de quien entra, también en las
 partes siguientes; a un titular sin ratos se le suponen las partes enteras. `stints[].number` es el dorsal de ese rato, si no es el del partido.
 
 **Recalibrar.** Volver a marcar un fotograma sustituye a su calibración solo en el tramo nuevo. Lo que queda fuera sigue con la anterior,

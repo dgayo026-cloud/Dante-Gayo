@@ -15,7 +15,7 @@
     "importar_s_por_min": {"valor": 15.5, "origen": "medido", "nota": "Linux, 4 núcleos, vídeo sintético de 1280 × 720 (docs/BENCHMARK.md)"},
     "rapido_min_por_min": {"valor": 3.5, "origen": "medido", "nota": "Linux, 4 núcleos, partidos reales a 1080p: de 2,7 a 4,2"},
     "detallado_min_por_min": {"valor": 8.3, "origen": "medido", "nota": "Linux, 4 núcleos, partidos reales a 1080p: de 8,0 a 8,6"},
-    "reetiquetar_min": {"valor": 3, "origen": "supuesto", "nota": "Cambiar camisetas: no vuelve a mirar el vídeo. Falta medirlo con un partido entero"},
+    "reetiquetar_min": {"valor": 3, "origen": "medido", "nota": "Un minuto de un partido real: unos 2 s, frente a 391 la primera vez, con el ordenador ocupado en otras cosas. Llevado a 94 minutos; con un partido entero no se ha medido. Si al importar no dio tiempo a buscar los cortes de plano, se buscan ahora: otro medio minuto por minuto"},
     "factor_nube": {"valor": 1.5, "origen": "supuesto", "nota": "Un vCPU alquilado no rinde como un núcleo propio"},
     "holgura": {"valor": 1.15, "origen": "supuesto", "nota": "Arrancar la máquina, subir el vídeo y repetir lo que falla"}
   },

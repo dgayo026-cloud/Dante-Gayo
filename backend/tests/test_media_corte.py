@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 from pathlib import Path
 
 import av
@@ -85,6 +87,40 @@ def test_la_duracion_del_ultimo_fotograma_la_pone_la_aplicacion(tmp_path):
     for name, last in (("c.mp4", 1.48), ("p.mp4", 2.96)):
         out = json.loads(proxy.ffmpeg.probe(tmp_path / name, "-show_entries", "packet=pts_time,duration_time", "-of", "json")[0])["packets"][-1]
         assert (float(out["pts_time"]), float(out["duration_time"])) == (pytest.approx(last, abs=1e-6), pytest.approx(0.04, abs=1e-6)), name
+
+
+@pytest.fixture
+def como_ffmpeg_7(monkeypatch):
+    """Hace que cualquier versión se comporte como FFmpeg 7: `setpts` borra lo que dura cada fotograma y la frecuencia del vídeo."""
+    knows = "strip_fps" in subprocess.run([proxy.ffmpeg.tool("ffmpeg"), "-hide_banner", "-h", "filter=setpts"], capture_output=True, text=True).stdout
+    forget, real = ":strip_fps=1" if knows else ",interleave=nb_inputs=1", proxy.ffmpeg.run
+    monkeypatch.setattr(proxy.ffmpeg, "run", lambda args, **kw: real([re.sub(r"(?<!a)setpts=[^,]+", lambda m: m[0] + forget, a) for a in args], **kw))
+
+
+@pytest.mark.parametrize("fps", [25, 30, 50])
+@pytest.mark.parametrize("version", ["la instalada", "como la 7"])
+def test_el_ultimo_fotograma_tambien_se_ve(tmp_path, request, version, fps):
+    """Con FFmpeg 7.1.6, de 1,0 a 2,5 s salían 37 fotogramas y no 38: el último estaba escrito con duración 0, fuera de la lista de edición."""
+    if version == "como la 7":
+        request.getfixturevalue("como_ffmpeg_7")
+    src = write_coded_video(tmp_path / "v.mp4", cfr(5, fps), beeps=[1, 3])
+    info, idx = opened(src)
+    scale, step = proxy.timescale(info), 1 / fps
+
+    def written(path: Path) -> list[tuple[float, float]]:
+        rows = [x.split(",") for x in probe.ffmpeg.probe(path, "-select_streams", "v:0", "-show_entries", "packet=pts,duration,flags", "-of", "csv=p=0")[0].split()]
+        assert not any("D" in flags for *_, flags in rows), "hay fotogramas escritos que ningún reproductor enseña"
+        return [(int(pts) / scale, int(length) / scale) for pts, length, _ in rows]
+
+    for a, b in ((1.0, 2.5), (1.0, 1.0 + step / 2), (1.0, 5.0)):  # el caso que falló, un solo fotograma y hasta el final
+        wanted = [k for k, t in enumerate(idx) if a <= t < b]
+        r = cut(src, tmp_path / "c.mp4", a, b, info, times=idx)
+        assert codes(tmp_path / "c.mp4") == wanted and wanted[0] == fps
+        assert (r["n_frames"], r["expected_frames"], r["verified"]) == (len(wanted), len(wanted), True)
+        assert np.allclose(written(tmp_path / "c.mp4"), [(idx[k] - idx[wanted[0]], step) for k in wanted], atol=1e-4)
+    proxy.build(src, tmp_path / "p.mp4", info, idx)
+    assert codes(tmp_path / "p.mp4") == list(range(5 * fps))
+    assert np.allclose(written(tmp_path / "p.mp4"), [(t, step) for t in idx], atol=1e-4)
 
 
 def test_sonido_e_imagen_siguen_juntos_tras_cortar(tmp_path):
@@ -236,7 +272,7 @@ def test_el_clip_dibujado_declara_el_color_del_original(tmp_path, size, tags):
     src = write_coded_video(tmp_path / "v.mp4", cfr(1, 25), size)
     if tags:
         w, trc, prim = tags
-        ffmpeg("-i", src, "-vf", f"scale=out_color_matrix={w}:out_range=tv,setparams=colorspace={w}:color_trc={trc}:color_primaries={prim}", "-c:v", "libx264", tmp_path / "t.mp4")
+        ffmpeg("-i", src, "-vf", f"scale=out_color_matrix={w.removesuffix('bg')}:out_range=tv,setparams=colorspace={w}:color_trc={trc}:color_primaries={prim}", "-c:v", "libx264", tmp_path / "t.mp4")
         src = tmp_path / "t.mp4"
     plain, drawn = tmp_path / "corte.mp4", tmp_path / "dibujo.mp4"
     info, idx = opened(src)

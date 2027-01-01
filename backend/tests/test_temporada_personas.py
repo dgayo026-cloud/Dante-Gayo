@@ -225,6 +225,86 @@ def test_unir_dos_fichas_y_separarlas(conn, client, m, twin):
     assert error(client, "POST", f"/player-merges/{merged['id']}/undo") == (409, "ya_separadas")
 
 
+def _listed(conn, player_id: str, match_id: str) -> dict | None:
+    row = db.one(conn, "SELECT number, role, position_label, team_id, implied FROM participations WHERE player_id=? AND match_id=?", (player_id, match_id))
+    return dict(row) if row else None
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_separar_no_deja_los_datos_de_la_otra_persona(conn, client, make, m, edited):
+    """Una ficha creada solo con el nombre no dice dorsal, rol ni equipo. Tras unirla y separarla sigue sin decirlos, aunque entretanto se cambiara la otra."""
+    kept = m.player["id"]
+    db.update(conn, "players", kept, {"default_number": 9, "role": "forward", "position_label": "Punta"})
+    bare = make.player(m.s.project_id, "Uno")
+    n = match_with_player(conn, make, project_id=m.s.project_id, player=bare, stints=FULL, title="Jornada 2", role=None)
+    db.update(conn, "participations", db.one(conn, "SELECT id FROM participations WHERE player_id=?", (bare["id"],))["id"], {"team_id": None, "number": None})
+    far = match_with_player(conn, make, project_id=m.s.project_id, player=bare, title="Jornada 3")
+    conn.execute("DELETE FROM participations WHERE match_id=?", (far.id,))              # ahí solo consta por una acción
+    far.tag("recovery", at(1, 5))
+    before = [_listed(conn, bare["id"], x.id) for x in (n, far)]
+    merged = call(client, "POST", f"/players/{kept}/merge", {"other_id": bare["id"]})
+    if edited:
+        call(client, "PATCH", f"/players/{kept}", {"default_number": 10, "role": "midfielder"})
+        assert _listed(conn, kept, n.id)["number"] == 9 and _listed(conn, kept, far.id)["implied"]
+        call(client, "PATCH", f"/participations/{db.one(conn, 'SELECT id FROM participations WHERE match_id=?', (n.id,))['id']}", {"position_label": "Lateral"})
+    call(client, "POST", f"/player-merges/{merged['id']}/undo")
+    if edited:
+        before[0]["position_label"] = "Lateral"                                          # esto lo escribió una persona
+    assert [_listed(conn, bare["id"], x.id) for x in (n, far)] == before and before[0]["number"] is None
+
+
+def test_una_accion_puesta_por_error_no_deja_un_partido_de_mas(conn, client, make, m, twin):
+    """Al cambiar su ficha, el partido de esa acción guarda los datos de entonces. Corregida la acción, el partido ya no es suyo; si vuelve, sí."""
+    pid = m.player["id"]
+    e = twin.tag("shot", at(1, 30), "goal", who=pid)["id"]
+    call(client, "PATCH", f"/players/{pid}", {"default_number": 33, "role": "forward"})
+    assert _listed(conn, pid, twin.id)["implied"] and get(client, f"/players/{pid}/season")["counts"]["matches"] == 2
+    call(client, "PATCH", f"/events/{e}", {"player_id": twin.player["id"]})
+    season = get(client, f"/players/{pid}/season")
+    assert _listed(conn, pid, twin.id) is None and season["counts"]["matches"] == 1 and [r["match"]["id"] for r in season["matches"]] == [m.id]
+    call(client, "POST", f"/matches/{twin.id}/undo")
+    assert get(client, f"/players/{pid}/season")["counts"]["matches"] == 2
+
+
+def test_apuntado_solo_pasa_a_ser_de_la_persona_si_lo_cambia(conn, client, m, twin):
+    pid = m.player["id"]
+    e = twin.tag("shot", at(1, 30), "goal", who=pid)["id"]
+    call(client, "PATCH", f"/players/{pid}", {"default_number": 33, "role": "forward"})
+    row = db.one(conn, "SELECT id FROM participations WHERE player_id=? AND match_id=?", (pid, twin.id))["id"]
+    call(client, "PATCH", f"/participations/{row}", {"number": 5})
+    call(client, "PATCH", f"/events/{e}", {"player_id": twin.player["id"]})
+    assert _listed(conn, pid, twin.id) | {} == {**_listed(conn, pid, twin.id), "number": 5, "implied": False}
+
+
+def everything(conn) -> str:
+    return "\n".join(conn.iterdump())
+
+
+def test_separada_y_borrada_no_deja_ni_el_nombre(conn, client, m, twin):
+    """La unión guarda la ficha entera para poder separarlas; una vez separadas, ya no tiene por qué saber quién era."""
+    other = twin.player["id"]
+    db.update(conn, "players", other, {"name": "Nombre Que Se Va", "notes": "NOTA-QUE-SE-VA"})
+    merged = call(client, "POST", f"/players/{m.player['id']}/merge", {"other_id": other})
+    call(client, "POST", f"/player-merges/{merged['id']}/undo")
+    left = get(client, f"/players/{m.player['id']}/merges")[0]
+    assert left["undone_at"] and left["merged_player"] == {"id": other} and set(left) == fields("PlayerMerge")
+    assert "NOTA-QUE-SE-VA" in everything(conn)
+    call(client, "DELETE", f"/players/{other}?force=true", status=204)
+    assert "Nombre Que Se Va" not in everything(conn) and "NOTA-QUE-SE-VA" not in everything(conn)
+
+
+def test_borrar_un_partido_borra_lo_que_la_union_guardaba_de_el(conn, client, m, twin):
+    e = twin.tag("shot", at(1, 30), "goal", who=m.player["id"])["id"]
+    call(client, "PATCH", f"/events/{e}", {"notes": "NOTA-DE-LA-JUGADA"})
+    call(client, "PATCH", f"/events/{e}", {"player_id": twin.player["id"]})         # el historial cita a las dos fichas
+    merged = call(client, "POST", f"/players/{m.player['id']}/merge", {"other_id": twin.player["id"]})
+    assert "NOTA-DE-LA-JUGADA" in json.dumps(db.get(conn, "player_merges", merged["id"])["moved"])
+    call(client, "DELETE", f"/matches/{twin.id}", status=204)
+    assert "NOTA-DE-LA-JUGADA" not in everything(conn)
+    back = call(client, "POST", f"/player-merges/{merged['id']}/undo")
+    assert back["id"] == twin.player["id"] and back["n_matches"] == 0 and get(client, f"/players/{m.player['id']}/season")["counts"]["matches"] == 1
+
+
 def test_deshacer_un_paso_anterior_a_la_union_no_devuelve_la_ficha_borrada(conn, client, m, twin):
     e = db.one(conn, "SELECT id FROM events WHERE match_id=? AND type='recovery' ORDER BY t LIMIT 1", (twin.id,))["id"]
     call(client, "DELETE", f"/events/{e}", status=204)

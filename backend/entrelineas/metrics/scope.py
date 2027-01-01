@@ -498,11 +498,11 @@ class MatchScope:
             out.append((row, self.tl.video_to_period(row["asset_id"], spans)))
         return out
 
-    def _reviewed_by(self, who: str, family: str) -> PeriodTime:
+    def _reviewed_by(self, who: str, family: str, among: list[tuple[db.Row, PeriodTime]] | None = None) -> PeriodTime:
         def of_team(row: db.Row, team: str | None) -> bool:
             return row["scope"] == "all" or (row["scope"] == "team" and team is not None and row["team_id"] == team)
 
-        rows = [(r, t) for r, t in self._coverage_rows if "*" in r["families"] or family in r["families"]]
+        rows = [(r, t) for r, t in (self._coverage_rows if among is None else among) if "*" in r["families"] or family in r["families"]]
         if who == "self" and self.player_id:
             return pt_union(t for r, t in rows if of_team(r, self.team_id) or (r["scope"] == "player" and r["player_id"] == self.player_id))
         if who == "self" and self.team_id is None and len(self.sides) == 2:
@@ -518,6 +518,24 @@ class MatchScope:
             for family in families:
                 out = pt_and(out, self._reviewed_by(who, family))
         return out if self.stints is None else pt_and(out, self.stints)
+
+    def reviewed_untimed(self, needs: Needs) -> bool:
+        """¿Está revisado todo lo que hace falta en tramos de un montaje sin minuto fijado? De ahí no salen minutos, y revisarlo otra vez no los da."""
+        if not self.tl.loose or not needs:
+            return False
+        timed, chosen = {s["id"] for s in self.tl.clocked}, {p["id"] for p in self.periods}
+        play: dict[str, list[Interval]] = {}
+        for s in self.tl.play:
+            if s["id"] not in timed and s["period_id"] in chosen:
+                play.setdefault(s["asset_id"], []).append((s["t_start"], s["t_end"]))
+        # Sin reloj de periodo, cada rato se compara en el tiempo de su vídeo.
+        rows = [(r, pt_and({r["asset_id"]: [(r["t_start"], r["t_end"])]}, {r["asset_id"]: intervals.intersect(self.observable(r["asset_id"]), play.get(r["asset_id"], []))}))
+                for r, _ in self._coverage_rows]
+        out: PeriodTime = {a: [(-FAR, FAR)] for a in play}
+        for who, families in needs:
+            for family in families:
+                out = pt_and(out, self._reviewed_by(who, family, rows))
+        return pt_total(out) > 0
 
     def reviewed_any(self) -> PeriodTime:
         """Unión de lo revisado para el sujeto, sea cual sea la familia."""
@@ -703,7 +721,7 @@ def _excluded(part: MatchScope, q: db.Row) -> str | None:
         return ""
     if q.get("rival_id") and part.rival_id != q["rival_id"]:
         return ""
-    if q.get("period_ids") and not part.periods:
+    if q.get("period_ids") and not part.periods and not part.whole_video:
         return ""
     if part.player_id:
         if q.get("role") and q["role"] not in part.roles_of(part.player_id):
@@ -715,4 +733,6 @@ def _excluded(part: MatchScope, q: db.Row) -> str | None:
             return "consta que no llegó a jugar, así que no entra en el cálculo."
     elif part.team_id and part.sides and part.team_id not in part.sides:
         return "el equipo elegido no juega este partido, así que no entra en el cálculo."
+    if q.get("period_ids") and not part.periods:
+        return "no están marcadas las partes en el vídeo: no se sabe qué minutos son los de la elegida."
     return None

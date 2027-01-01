@@ -166,6 +166,12 @@ def facts(path: Path) -> dict[str, Any]:
     return {**info, "duration_s": info["probe"]["declared_duration_s"], "sha256": service._fingerprint(path, stat.st_size, stat.st_mtime_ns)}
 
 
+def variant(name: str) -> tuple[str, dict[str, bool]]:
+    """`rapido+ventanas` → el perfil y lo que se prueba además."""
+    profile, *extra = name.split("+")
+    return profile, {profiles.TRIALS.get(x, x): True for x in extra}
+
+
 class _Bench:
     """El tramo de un vídeo analizado con un perfil en una carpeta desechable. El original se lee donde está y no se copia."""
 
@@ -187,7 +193,8 @@ class _Bench:
         conn.execute("DELETE FROM jobs WHERE asset_id=?", (asset["id"],))
         self.asset = db.update(conn, "video_assets", asset["id"], {"status": "ready", "sha256": self.info["sha256"], "duration_s": self.info["duration_s"]})
         began = time.perf_counter()
-        self._job("tracking", profile=profile, t_start=self.stretch.a, t_end=self.stretch.b)
+        profile, trials = variant(profile)
+        self._job("tracking", profile=profile, config=trials, t_start=self.stretch.a, t_end=self.stretch.b)
         self.run = paths.active_run(conn, self.asset["id"])
         self._job("proposals", t_start=self.stretch.a, t_end=self.stretch.b)
         self.compute_s = time.perf_counter() - began
@@ -281,21 +288,21 @@ class _Bench:
 def measure(path: Path, note: Annotation, info: dict[str, Any], names: list[str], tol: float) -> dict[str, Any]:
     out: dict[str, list[dict[str, Any]]] = {"deteccion": [], "seguimiento": [], "jugadas": []}
     for name in names:
-        out["deteccion"] += _detection(path, note, info, name)
+        if variant(name)[0] not in {variant(x)[0] for x in names[:names.index(name)]}:      # en un fotograma suelto no hay rastro que seguir: es la misma cuenta
+            out["deteccion"] += _detection(path, note, info, variant(name)[0])
         plain: list[_Part] = []
         named: list[_Part] = []
         for s in note.stretches:
             print(f"· {s.name}, con el perfil {name}…", flush=True)
-            where, stills = note.observable(s), [f for f in note.stills if s.a - EPS <= f.t <= s.b + EPS]
-            truth = [e for e in note.plays if s.a - EPS <= e.t <= s.b + EPS]
+            where, stills, truth = note.observable(s), [f for f in note.stills if note.holds(s, f.t)], [e for e in note.plays if note.holds(s, e.t)]
             place = {"tramo": s.name, "perfil": name}
             with _Bench(path, info, note, s, name) as b:
-                seen_by_hand = [t for t, profile in note.jumps if profile == name and s.a <= t <= s.b]
+                seen_by_hand = [t for t, profile in note.jumps if profile == name and note.holds(s, t)]
                 out["seguimiento"].append({**place, "observable s": round(intervals.total(where), 1), **b.ball(stills, where), **score_identity([b.seen(f) for f in stills], where),
                                            "saltos vistos a mano": len(seen_by_hand) or None, "min de cálculo por minuto": round(b.compute_s / (s.b - s.a), 2)})
-                plain.append((b.plays(), truth, where))
+                plain.append(([e for e in b.plays() if note.holds(s, e.t)], truth, where))
                 b.point_out(stills)
-                named.append((b.plays(), truth, where))
+                named.append(([e for e in b.plays() if note.holds(s, e.t)], truth, where))
             out["jugadas"] += [{**place, **row} for row in _with_numbers(plain[-1:], named[-1:], tol)]
         if len(plain) > 1:
             out["jugadas"] += [{"tramo": "Todos los tramos", "perfil": name, **row} for row in _with_numbers(plain, named, tol)]
@@ -328,8 +335,8 @@ def compare_work(note: Annotation, tol: float) -> tuple[list[dict[str, Any]], li
     rows, said = [], []
     scored: dict[str, dict[str, list[tuple[Pass, dict[str, Any]]]]] = {}
     for w in sorted(note.passes, key=lambda w: (w.stretch.a, w.order or 0, w.mode)):
-        truth = [e for e in note.plays if w.stretch.a - EPS <= e.t <= w.stretch.b + EPS]
-        got = score_plays([(w.plays or [], truth, note.observable(w.stretch))], tol)[-1]
+        done, truth = ([e for e in plays if note.holds(w.stretch, e.t)] for plays in (w.plays or [], note.plays))
+        got = score_plays([(done, truth, note.observable(w.stretch))], tol)[-1]
         rows.append({"tramo": w.stretch.name, "modo": w.mode, "orden": w.order, "minutos de trabajo": w.minutes, "clics": w.clicks, "minutos de cálculo": w.compute_min, "acciones de referencia": got["reales"],
                      "válidas": got["aciertos"], "sin etiquetar": got["sin proponer"], "de más": got["falsas"], "equipo": got["equipo"], "dorsal": got["dorsal"],
                      "válidas por minuto": round(got["aciertos"] / w.minutes, 2)})
@@ -399,7 +406,9 @@ def report(data: dict[str, Any]) -> str:
 def private(path: Path) -> Path:
     """Ruta donde se puede escribir lo de un vídeo propio: nunca dentro del repositorio, que es público."""
     path = path.expanduser().resolve()
-    if path.is_relative_to(ROOT) and not path.is_relative_to(get_settings().data_dir):
+    data = get_settings().data_dir.resolve()
+    ours = any(data.is_relative_to(ROOT / x) for x in ("datos", "data"))       # las dos que git ya ignora
+    if path.is_relative_to(ROOT) and not (ours and path.is_relative_to(data)):
         raise AppError("dentro_del_repositorio", f"{path} está dentro del repositorio, que es público. Elige otra carpeta; por defecto se usa {real.folder()}.")
     return path
 
@@ -412,8 +421,10 @@ def main(video: Path | None, annotation: Path, names: list[str] | None = None, t
     folder = private(output or real.folder() / "resultados")
     ready = {p["id"]: p for p in profiles.available()}
     for name in names or []:
-        if name not in ready or not ready[name]["available"]:
-            raise AppError("perfil_no_disponible", ready[name]["unavailable_reason"] if name in ready else f"No existe el perfil «{name}». Hay {', '.join(ready)}.")
+        profile, trials = variant(name)
+        if profile not in ready or not ready[profile]["available"]:
+            raise AppError("perfil_no_disponible", ready[profile]["unavailable_reason"] if profile in ready else f"No existe el perfil «{profile}». Hay {', '.join(ready)}.")
+        profiles.resolve(profile, trials)
     info = facts(video) if video else None
     note = anotacion.load(annotation, info)
     data: dict[str, Any] = {

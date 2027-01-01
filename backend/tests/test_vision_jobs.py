@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from entrelineas import db
-from entrelineas.jobs import core
+from entrelineas.jobs import core, meter
 from entrelineas.media import service
 from entrelineas.synth.coded import cfr, read_stamp, write_coded_video
 from entrelineas.synth.scenarios import Insert, Scenario, build
@@ -196,6 +196,31 @@ def test_lo_ya_analizado_se_reutiliza_y_lo_distinto_lo_sustituye(lab):
     assert [r["id"] for r in lab.runs() if r["is_active"]] == [first["run_id"]]
 
 
+def test_volver_a_un_perfil_no_deja_ratos_del_otro(lab):
+    """Detallado entero, rápido en un trozo y otra vez detallado entero: el trozo vuelve a estar en detallado, sin mirar otra vez el vídeo."""
+    first = lab.track()["result"]["run_id"]
+    lab.track(t_start=2.0, t_end=4.0, config={"hz": 5.0})
+    looked = len(lab.detector.frames)
+    back = lab.track()["result"]
+    assert not back["reused"] and back["run_id"] != first and len(lab.detector.frames) == looked
+    (active,) = [r for r in lab.runs() if r["is_active"]]
+    t = np.unique(np.round(everything(lab, active["id"])["t"], 3))
+    assert active["config"]["hz"] == 10 and [int(((t >= a) & (t < a + 2)).sum()) for a in (0, 2, 4)] == [20, 20, 20]
+    assert lab.track()["result"] == {**lab.track()["result"], "run_id": active["id"], "reused": True}
+
+
+def test_volver_a_unas_camisetas_no_deja_ratos_con_los_equipos_de_las_otras(lab):
+    first = lab.track()["result"]["run_id"]
+    was = db.get(lab.conn, "teams", lab.m.home["id"])["color_primary"]
+    db.update(lab.conn, "teams", lab.m.home["id"], {"color_primary": "#1040c0"})
+    lab.track(t_start=2.0, t_end=4.0)
+    db.update(lab.conn, "teams", lab.m.home["id"], {"color_primary": was})
+    looked = len(lab.detector.frames)
+    back = lab.track()["result"]
+    assert not back["reused"] and back["run_id"] != first
+    assert len(lab.detector.frames) == looked + 30      # solo el trozo en el que empezó el rato suelto, con su segundo de calentamiento
+
+
 def test_cambiar_el_color_declarado_vuelve_a_buscar_los_equipos(lab):
     """El color declarado decide qué dos grupos son los equipos: con otro, lo ya analizado no sirve. Cambiar de lado los mismos dos, sí."""
     first = lab.track()["result"]["run_id"]
@@ -226,6 +251,73 @@ def test_ampliar_el_rato_no_repite_lo_ya_visto_y_da_lo_mismo(lab):
     assert len(after) == len(whole)
     for k in ("t", "x", "y", "w", "h", "flags"):
         assert after[k] == pytest.approx(whole[k], abs=1e-4)
+
+
+def test_lo_que_falta_cuenta_solo_lo_que_queda_por_mirar(lab, monkeypatch):
+    """Con ratos ya vistos en medio: ni se cuentan como pendientes al empezar, ni pasar por ellos hace creer que se va muy deprisa.
+    El reloj avanza un segundo por fotograma mirado, así que lo que falta de verdad se sabe contando."""
+    conn, clock, said = lab.conn, [1000.0], []
+    fake = SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0])
+    monkeypatch.setattr(core, "time", fake)
+    monkeypatch.setattr(meter, "time", fake)
+    monkeypatch.setattr(jobs, "CHUNK_S", 1.0)
+    monkeypatch.setattr(jobs, "WARM_UP_S", .2)
+    left = lambda: meter.remaining(conn, db.one(conn, "SELECT * FROM jobs WHERE kind='tracking' ORDER BY created_at DESC, rowid DESC LIMIT 1"))  # noqa: E731
+
+    def look(n):
+        said.append(left())
+        clock[0] += 1
+    lab.detector.on_frame = look
+    lab.track(t_start=1.0, t_end=5.0)       # el rato de prueba: de él sale el ritmo, 10 s por segundo de vídeo
+    said.clear()
+    known, before = jobs._known_cuts, []
+    monkeypatch.setattr(jobs, "_known_cuts", lambda *args: before.append(left()) or known(*args))
+    job = lab.track()
+    # De 6 s se miran 3: los dos primeros (el segundo era el principio de otro rato) y el último. Cada vez que se salta, 2 fotogramas de calentamiento.
+    assert len(said) == 32 and before == [pytest.approx(20, abs=3)]
+    assert said == [pytest.approx(32 - i, abs=6.5) for i in range(32)]      # con tan pocos fotogramas, uno de más o de menos se nota
+    assert job["metrics"]["reused"] and job["message"] == "Terminado"
+
+
+def test_reanudar_sigue_contando_desde_donde_iba(lab):
+    """Cancelado tras el primer trozo de tres: en la cola ya se sabe que faltan dos, y el avance no vuelve a empezar de cero."""
+    conn = lab.conn
+
+    def cancel(n):
+        if n == 30:
+            conn.execute("UPDATE jobs SET cancel_requested=1 WHERE status='running'")
+            time.sleep(.45)
+    lab.detector.on_frame = cancel
+    job = lab.track(expect="canceled")
+    db.insert(conn, "jobs", {"kind": "tracking", "status": "done", "attempts": 1, "payload": {}, "finished_at": "2026-01-01T00:00:00Z",
+                             "metrics": {"stages": [{"name": "deteccion", "s": 1000, "reused": False}], "video_s": 100, "hardware": meter.hardware(), "profile": "basico"}})
+    assert meter.remaining(conn, core.retry(conn, job["id"])) == pytest.approx(10 * (SECONDS - 2), abs=1)
+    seen = []
+    lab.detector.on_frame = lambda n: seen.append(db.get(conn, "jobs", job["id"]))
+    core.run_pending(conn, lab.settings, "analysis")
+    assert seen[0]["progress"] == pytest.approx(.03 + .87 / 3, abs=.01) and seen[0]["message"] == "Buscando jugadores y balón: 00:02 de 00:06"
+
+
+def test_cada_trabajo_apunta_el_disco_que_escribe_el(lab):
+    size = lambda *names: sum(p.stat().st_size for p in pieces(lab) if p.name in names)  # noqa: E731
+    assert lab.track(t_end=2.0)["metrics"]["bytes_out"] == size("0-2000.npz") > 0
+    assert lab.track(t_start=2.0, t_end=4.0)["metrics"]["bytes_out"] == size("2000-4000.npz")
+    assert lab.track(t_end=2.0, config={"tracker": "sort"})["metrics"]["bytes_out"] == 0       # todo estaba visto
+
+    # Al reanudar se suma lo del primer intento, igual que el tiempo.
+    def cancel(n):
+        if n == seen + 40:      # a 8 Hz, en el tercer trozo
+            lab.conn.execute("UPDATE jobs SET cancel_requested=1 WHERE status='running'")
+            time.sleep(.45)
+    seen = len(lab.detector.frames)
+    lab.detector.on_frame = cancel
+    job = lab.track(expect="canceled", config={"hz": 8.0})
+    half = job["metrics"]["bytes_out"]
+    lab.detector.on_frame = None
+    core.retry(lab.conn, job["id"])
+    (job,) = core.run_pending(lab.conn, lab.settings, "analysis")
+    folder = max({p.parent for p in pieces(lab)}, key=lambda p: p.stat().st_mtime)
+    assert 0 < half < job["metrics"]["bytes_out"] == sum(p.stat().st_size for p in folder.iterdir())
 
 
 def test_un_trozo_danado_o_de_otros_planos_se_mira_otra_vez(lab):

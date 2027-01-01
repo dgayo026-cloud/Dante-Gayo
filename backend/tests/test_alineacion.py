@@ -249,3 +249,12 @@ def test_el_dorsal_puede_cambiar_a_mitad(playing, client, conn):
     db.update(conn, "participations", playing.rows()["Dan"]["id"], {"number": None})
     playing.sub(playing.h2, 1200, None, "Dan", number=40)
     assert playing.rows()["Dan"]["number"] == 40 and "number" not in playing.rows()["Dan"]["stints"][0]
+
+
+def test_soy_yo_se_dice_una_vez(sheet, client, conn):
+    """En el partido siguiente, al guardar la alineación ya eres tú: lo que etiquetes sale a tu nombre."""
+    client.patch(f"/api/players/{sheet.ids['Bea']}", json={"is_me": True})
+    assert sheet.put("Ada")["main_player_id"] is None, "no estás en la lista"
+    assert sheet.put("Ada", "Bea")["main_player_id"] == sheet.ids["Bea"]
+    sheet.call("PATCH", "", main_player_id=sheet.ids["Ada"])
+    assert sheet.put("Ada", "Bea", "Cai")["main_player_id"] == sheet.ids["Ada"], "si sigues a otro en este partido, se respeta"

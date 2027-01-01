@@ -40,6 +40,9 @@ escribe se llama `….zip.parcial`; si se interrumpe, ese resto se quita solo la
 
 Lo que has borrado no va en las copias que hagas después: ni nombres, ni notas, ni jugadas. En las de antes sigue estando.
 
+Una base que ya ha abierto una versión nueva no se abre con una anterior: la aplicación se niega y pide actualizar. La **primera beta** no lo comprueba. Si alguna vez
+vuelves a ella, usa la copia `base-antes-de-migrar-….sqlite` que se guarda sola al actualizar, no la base actual.
+
 ## Restaurar
 
 1. Cierra Entre Líneas. Con ella abierta, restaurar se niega y no toca nada.

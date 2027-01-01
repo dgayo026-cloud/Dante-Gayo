@@ -52,7 +52,7 @@ describe('un archivo de otro programa', () => {
     await waitFor(() => expect(send).toHaveBeenCalledOnce())
     expect(send.mock.calls[0][1]).toMatchObject({ dry_run: true, mapping: { provider: 'Programa Inventado', teams: { Norte: null }, players: { 'Marca Roja': null, 'Marca Azul': null } } })
   })
-  it('lo que se confirma es lo que se guarda, y al cambiar el mapeo sigue puesto', async () => {
+  it('lo que se confirma es lo que se guarda, y al volver a las columnas sigue puesto', async () => {
     const send = vi.spyOn(api, 'importEvents').mockResolvedValue(result())
     await open()
     fireEvent.change(field('Programa o servicio'), { target: { value: 'Programa Inventado' } })
@@ -62,7 +62,7 @@ describe('un archivo de otro programa', () => {
     await click('Comprobar')
     await screen.findByText('2 eventos nuevos · 1 no se importa o ya está igual')
     expect(screen.getByText(/Entran como propuestas/)).toBeTruthy()
-    await click('Cambiar el mapeo')
+    await click('Cambiar qué es cada columna')
     expect(field('Quién es «Marca Roja»').value).toBe('yo')
     await click('Comprobar'); await screen.findByText(/Entran como propuestas/)
     await click('Importar 2 eventos')

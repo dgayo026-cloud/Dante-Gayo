@@ -64,7 +64,7 @@ export function ImportCatalogDialog({ onClose, onDone }: { onClose: () => void; 
     <Modal open wide title={t('calendario.importar')} onClose={onClose} footer={<>
       <Button onClick={onClose}>{t('comun.cancelar')}</Button>
       {file && (incomplete && p ? <Button variant="primary" type="submit" form={formId} busy={check.isFetching}>{t('calendario.comprobar')}</Button>
-        : <Button variant="primary" busy={save.isPending} disabled={!ready || p.already_imported || !valid} onClick={() => save.mutate(broken)}>{!valid ? t('biblioteca.importar_crear') : tn(broken ? 'calendario.importar_validas' : 'calendario.importar_n', valid)}</Button>)}
+        : <Button variant="primary" busy={save.isPending} disabled={!ready || p.already_imported || !valid} onClick={() => save.mutate(broken)}>{p?.already_imported ? t('calendario.nada_que_importar') : !valid ? t('biblioteca.importar_crear') : tn(broken ? 'calendario.importar_validas' : 'calendario.importar_n', valid)}</Button>)}
     </>}>
       <p className="small muted">{t('calendario.importar_ayuda')}</p>
       <div className="row wrap">

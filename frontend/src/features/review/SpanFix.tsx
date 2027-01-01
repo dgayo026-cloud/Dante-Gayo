@@ -26,6 +26,7 @@ export function SpanFix({ span, match, assetId, people, keyOf, onMark, onWho, on
     queryKey: keys.derived(match.id, 'link-preview', span.trackId, span.who, reach), enabled: identity && !lacks, retry: false,
     queryFn: () => api.previewLink(assetId, { track_id: span.trackId!, player_id: span.who!, ...reach }),
   })
+  const elsewhere = preview.data?.conflicts.some((c) => c.player_id === span.who)
   const others = [...new Set(preview.data?.conflicts.filter((c) => c.player_id !== span.who).map((c) => c.player_name ?? t('editor.jugador')))]
   const end = (s: number | null, open: 'editor.rv_tramo_principio' | 'editor.rv_tramo_final') => (s === null ? (identity ? t(open) : '–') : fmtTime(s, 1))
   return (
@@ -42,6 +43,7 @@ export function SpanFix({ span, match, assetId, people, keyOf, onMark, onWho, on
         {preview.data && !lacks && <p>{t('editor.id_efecto', { x: name, a: fmtTime(preview.data.t_start, 1), b: fmtTime(preview.data.t_end, 1), n: fmtNumber(preview.data.seconds, 1) })}{preview.data.affected_events > 0 && ` ${tn('editor.id_eventos_afectados', preview.data.affected_events)}`}</p>}
       </div>
       {preview.isError && !lacks && <ErrorBox error={preview.error} />}
+      {elsewhere && !lacks && <Notice tone="info">{t('editor.id_por_otro_lado', { x: name })}</Notice>}
       {others.length > 0 && !lacks && <Notice tone="warn">{t('editor.id_conflictos', { x: others.join(', ') })}</Notice>}
       <div className="rv-actions">
         <Button variant="primary" icon={<Check size={16} />} disabled={!!lacks} onClick={() => onSave('is')}>{identity ? t('editor.rv_tramo_es', { x: name }) : t('editor.rv_tramo_corte')} <Kbd>{keyOf('revision.aceptar')}</Kbd></Button>

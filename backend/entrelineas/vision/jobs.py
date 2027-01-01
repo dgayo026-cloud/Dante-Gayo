@@ -78,6 +78,7 @@ def observe(reader: FrameReader, detector: Detector, camera: CameraMotion, a: fl
         camera.reset()
         detector.reset()
     ts, shots, hs, qs, counts, dets, labs, last = [], [], [], [], [], [], [], None
+    focus = getattr(detector, "focus", None)
     for f in reader.read(t0, b):
         shot = shot_of(f.t)
         if last is not None and shot != last:
@@ -86,6 +87,8 @@ def observe(reader: FrameReader, detector: Detector, camera: CameraMotion, a: fl
         last = shot
         pair = camera.step(f.img)
         d = detector.detect(f.img)
+        if focus:
+            d = np.concatenate([d, focus.step(f.img, d, pair, f.t)])
         d["t"] = f.t
         people = d["cls"] != smp.BALL
         camera.mask(np.stack([d[k][people] for k in "xywh"], 1))
@@ -197,7 +200,8 @@ def tracking(ctx: JobContext) -> dict[str, Any]:
         raise AppError("nada_que_analizar", "Todo ese rato está marcado como descanso, repetición o excluido. Elige otro.", status=409)
     model = {k: v for k, v in detector.model.items() if k != "provider"}
     kits = teams.declared(conn, asset["match_id"])
-    digest = _hash(asset["sha256"], model, config, ranges, sorted(k.lower() for k in kits if k) if all(kits) else [])     # deciden qué grupos son los equipos
+    told = sorted(k.lower() for k in kits if k) if all(kits) else []     # deciden qué grupos son los equipos
+    digest = _hash(asset["sha256"], model, config, ranges, told)
     run = _reusable(conn, asset["id"], digest)
     if run and run["status"] in ("done", "superseded"):
         ctx.measure(reused=True)
@@ -212,13 +216,13 @@ def tracking(ctx: JobContext) -> dict[str, Any]:
     folder = _seen_folder(ctx, asset, model, config)
     try:
         seen, facts = _observe_all(ctx, asset, run, detector, ranges, folder)
-        ctx.measure(reused=facts["resumed_chunks"] > 0, bytes_out=sum(p.stat().st_size for p in folder.glob("*.npz")))
+        ctx.measure(reused=facts["resumed_chunks"] > 0)
         with ctx.stage("pistas", .9, .95, "Uniendo a cada jugador entre fotogramas"):
             people, balls = link(seen, config["tracker"], (asset["width"] or 16) / (asset["height"] or 9), ball=config["ball"], on_progress=ctx.progress)
             analysed = len(seen.t) / config["hz"]
             labels, groups = label(seen, people, analysed, (asset["width"] or 16) / (asset["height"] or 9), kits)
         with ctx.stage("guardar", .95, .99, "Guardando las pistas"):
-            stats = {**facts, "ranges": [[*r] for r in ranges], "groups": groups, "analysed_s": round(analysed, 2), "video_s": round(intervals.total(ranges), 2),
+            stats = {**facts, "ranges": [[*r] for r in ranges], "kits": told, "groups": groups, "analysed_s": round(analysed, 2), "video_s": round(intervals.total(ranges), 2),
                      **_summary(seen, people, balls, config["hz"])}
             _store_tracks(ctx, asset, run["id"], people, labels, balls)
             db.update(conn, "analysis_runs", run["id"], {"status": "done", "stats": stats})
@@ -262,47 +266,56 @@ def _seen_folder(ctx: JobContext, asset: db.Row, model: dict[str, Any], config: 
 
 
 def _reusable(conn: sqlite3.Connection, asset_id: str, digest: str) -> db.Row | None:
-    """Un análisis igual ya hecho, o a medias. Si parte de sus pistas pasó a otro posterior, vale ese mientras siga activo."""
+    """Un análisis igual ya hecho, o a medias. Si parte de sus pistas pasó a otro posterior, vale ese mientras siga activo y se hiciera
+    de la misma manera: con otro perfil o con otras camisetas en medio, ya no es lo que se pide y se rehace con lo que hay visto."""
     run = db.one(conn, """SELECT * FROM analysis_runs WHERE asset_id=? AND kind='tracking' AND config_hash=?
         ORDER BY is_active DESC, status IN ('done','superseded') DESC, created_at DESC LIMIT 1""", (asset_id, digest))
     if run is None or not run["stats"].get("absorbed_by"):
         return run
+    made = lambda r: (r["config"], {k: v for k, v in r["model"].items() if k != "provider"}, r["stats"].get("kits"))  # noqa: E731
+    how = made(run)
     while run and (heir := run["stats"].get("absorbed_by")):
         run = db.find(conn, "analysis_runs", heir)
+        if run and made(run) != how:
+            return None
     return run if run and run["is_active"] else None
 
 
 def _observe_all(ctx: JobContext, asset: db.Row, run: db.Row, detector: Detector, ranges: list[Interval], folder: Path) -> tuple[Observed, dict[str, Any]]:
     """Recorre los trozos que falten. Cada uno se guarda al terminarlo, así que cancelar o un apagón solo pierde el actual."""
     config, path = run["config"], source_path(asset, ctx.settings)
+    pieces = [piece for r in ranges for piece in _pieces(*r)]
+    total, written = intervals.total(ranges), ctx.meter.data.get("bytes_out", 0)
+    ctx.measure(bytes_out=written)
+    ctx.meter.expect("deteccion", sum(b - a for a, b in pieces if not _piece_file(folder, a, b).exists()))
     with ctx.stage("planos", 0, .03, "Buscando cambios de plano"):
         found = _known_cuts(ctx, asset, run["t_start"], run["t_end"], path)
         starts = np.array(sorted({*found, *(r[0] for r in ranges)}))
-    pieces = [piece for r in ranges for piece in _pieces(*r)]
-    total = intervals.total(ranges)
+        parts = [_load_piece(folder, a, b, starts) for a, b in pieces]
     folder.mkdir(parents=True, exist_ok=True)
-    camera, parts, spent, errors, done_s, resumed, follows = CameraMotion(), [], 0.0, 0, 0.0, 0, None
+    resumed, todo = sum(p is not None for p in parts), [(i, *pieces[i]) for i, p in enumerate(parts) if p is None]
+    camera, follows, left = CameraMotion(), None, sum(b - a for _, a, b in todo)
+
+    def tell(more: float, force: bool = False) -> None:
+        seen_s = total - left + more
+        ctx.progress(seen_s / total, f"Buscando jugadores y balón: {fmt(seen_s)} de {fmt(total)}", force)
     with ctx.stage("deteccion", .03, .9, "Buscando jugadores y balón"), \
             FrameReader(path, asset, hz=config["hz"], max_width=config["max_width"], check=ctx.check) as reader:
-        for a, b in pieces:
-            saved = _load_piece(folder, a, b, starts)
-            if saved is None:
-                began = time.monotonic()
-                tell = lambda t, a=a: ctx.progress((done_s + t - a) / total, f"Buscando jugadores y balón: {fmt(done_s + t - a)} de {fmt(total)}")  # noqa: E731, B023
-                piece = observe(reader, detector, camera, a, b, starts, warm_up=follows != a, on_frame=tell)
-                saved = piece, time.monotonic() - began
-                _save_piece(folder, a, b, starts, *saved)
-                follows = b
-            else:
-                resumed += 1
-            parts.append(saved[0])
-            spent += saved[1]
-            done_s += b - a
+        if resumed:
+            tell(0.0, force=True)       # lo ya visto cuenta como hecho antes de empezar: si contara al pasar por ello, parecería que se va muy deprisa
+        for i, a, b in todo:
+            began = time.monotonic()
+            piece = observe(reader, detector, camera, a, b, starts, warm_up=follows != a, on_frame=lambda t, a=a: tell(t - a))
+            parts[i] = piece, time.monotonic() - began
+            written += _save_piece(folder, a, b, starts, *parts[i])
+            follows, left = b, left - (b - a)
+            ctx.meter.expect("deteccion", left)
+            ctx.measure(bytes_out=written)
         errors = reader.errors
-    seen = Observed.join(parts)
+    seen = Observed.join([p for p, _ in parts])
     if not len(seen.t):
         raise AppError("video_ilegible", "No se ha podido leer ningún fotograma en ese rato del vídeo. Prueba con otro, o vuelve a importarlo.")
-    return seen, {"cuts": [float(c) for c in found], "compute_s": round(spent, 2), "decode_errors": errors, "resumed_chunks": resumed}
+    return seen, {"cuts": [float(c) for c in found], "compute_s": round(sum(s for _, s in parts), 2), "decode_errors": errors, "resumed_chunks": resumed}
 
 
 def _pieces(a: float, b: float) -> list[Interval]:
@@ -321,12 +334,14 @@ def _breaks(starts: np.ndarray, a: float, b: float) -> np.ndarray:
     return starts[(starts > a - 1e-3) & (starts < b - 1e-3)]
 
 
-def _save_piece(folder: Path, a: float, b: float, starts: np.ndarray, piece: Observed, spent: float) -> None:
+def _save_piece(folder: Path, a: float, b: float, starts: np.ndarray, piece: Observed, spent: float) -> int:
+    """Lo guarda y dice cuánto ocupa."""
     target = _piece_file(folder, a, b)
     part = target.with_suffix(".part.npz")
     np.savez_compressed(part, t=piece.t, h=piece.h, quality=piece.quality, count=piece.count, dets=piece.dets, lab=piece.lab.astype(np.float32),
                         breaks=_breaks(starts, a, b), spent=spent)
     os.replace(part, target)
+    return target.stat().st_size
 
 
 def _load_piece(folder: Path, a: float, b: float, starts: np.ndarray) -> tuple[Observed, float] | None:

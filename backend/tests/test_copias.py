@@ -365,6 +365,17 @@ def test_restaurar_una_copia_antigua_la_migra(settings, work, tmp_path, request)
         assert events.load(c, ids=[work.event])[0]["review_status"] == "corrected"
 
 
+def test_datos_de_una_version_mas_nueva_no_se_abren(conn, settings, work, monkeypatch):
+    from entrelineas import server
+
+    monkeypatch.setattr(server, "get_settings", lambda: settings)
+    conn.execute("INSERT INTO schema_migrations VALUES (999, '0999_futura.sql', '2030-01-01')")
+    before = dump(settings.db_path)
+    with pytest.raises(AppError, match="versión más nueva"):
+        server.prepare()
+    assert dump(settings.db_path) == before
+
+
 def test_migrar_conserva_correcciones_y_exportaciones(conn, settings, work, monkeypatch, request):
     """El arranque hace copia antes de migrar, y después sigue estando todo."""
     from entrelineas import server

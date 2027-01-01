@@ -210,9 +210,15 @@ def delete_asset(asset_id: str, conn: Conn, cfg: Cfg) -> None:
 
 @router.post("/assets/{asset_id}/process", status_code=202)
 def reprocess(asset_id: str, conn: Conn, cfg: Cfg) -> dict:
-    row = db.get(conn, "video_assets", asset_id)
-    service.find_original(cfg, row)
-    job = core.enqueue(conn, "ingest", {"asset_id": asset_id, "force": True}, match_id=row["match_id"], asset_id=asset_id, dedupe_key=f"ingest:{asset_id}")
+    row, payload = db.get(conn, "video_assets", asset_id), {"asset_id": asset_id, "force": True}
+    # Si la copia no llegó a acabar, se repite desde donde se trajo.
+    tried = db.one(conn, """SELECT json_extract(payload, '$.source') AS path FROM jobs WHERE kind='ingest' AND asset_id=? AND path IS NOT NULL
+        ORDER BY created_at DESC LIMIT 1""", (asset_id,)) if row["storage"] == "copied" and row["sha256"] is None else None
+    if tried and Path(tried["path"]).is_file():
+        payload["source"] = tried["path"]
+    else:
+        service.find_original(cfg, row)
+    job = core.enqueue(conn, "ingest", payload, match_id=row["match_id"], asset_id=asset_id, dedupe_key=f"ingest:{asset_id}")
     return job_view(job)
 
 

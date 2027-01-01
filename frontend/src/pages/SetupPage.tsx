@@ -30,6 +30,7 @@ import { VideoStep } from '@/features/setup/VideoStep'
 import { t, tn } from '@/i18n'
 import { fmtTime } from '@/lib/time'
 import { Button, Empty, Notice, Select, Status, toast, type Tone } from '@/ui'
+import { centre } from '@/ui/focus'
 import { useMatchContext } from './AppShell'
 
 const PARTS = ['rango.inicio', 'rango.fin']
@@ -96,7 +97,7 @@ function StepNav({ step }: { step: Step }) {
   const { match, goTo } = useSetup()
   const calibrated = useCalibrated(match)
   const nav = useRef<HTMLElement>(null)
-  useEffect(() => { void nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }) }, [step])
+  useEffect(() => { centre(nav.current, nav.current?.querySelector('[aria-current]')) }, [step])
   return (
     <nav ref={nav} className="cfg-steps" aria-label={t('biblioteca.pasos')}>
       {STEPS.map((s) => {

@@ -18,6 +18,7 @@ import numpy as np
 
 from ..config import Settings
 from . import models
+from .focus import BallFocus
 from .samples import BALL, DETECTION, PERSON, empty
 
 COCO_PERSON, COCO_BALL = 0, 32
@@ -393,9 +394,12 @@ class YoloxDetector:
         self.size, self._input = spec.input_px, self.session.get_inputs()[0].name
         self.model = {**spec.as_run_model(), "provider": self.session.get_providers()[0].removesuffix("ExecutionProvider")}
         self.grass: Grass | None = None
+        self.focus: BallFocus | None = None     # la segunda mirada al balón, si se ha pedido
 
     def reset(self) -> None:
         self.grass = None
+        if self.focus:
+            self.focus.reset()
 
     def detect(self, img: np.ndarray) -> np.ndarray:
         self.grass = find_grass(img)

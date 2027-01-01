@@ -7,9 +7,10 @@ import { useAnnounceProposals } from '@/features/jobs/Proposals'
 import { t } from '@/i18n'
 import { Empty, ErrorBox, Loading } from '@/ui'
 import { ErrorBoundary } from '@/ui/ErrorBoundary'
+import { centre, useScrollMemory } from '@/ui/focus'
 
 export function AppShell() {
-  const { pathname } = useLocation()
+  const { pathname } = useLocation(), main = useScrollMemory<HTMLElement>()
   return (
     <div className="shell">
       <nav className="rail" aria-label={t('comun.app')}>
@@ -21,7 +22,7 @@ export function AppShell() {
         <NavLink to="/clips"><Film size={20} aria-hidden />{t('comun.nav_colecciones')}</NavLink>
         <NavLink to="/ajustes" className="end"><Settings size={20} aria-hidden />{t('comun.nav_ajustes')}</NavLink>
       </nav>
-      <main className="main"><ErrorBoundary resetKey={pathname}><Outlet /></ErrorBoundary></main>
+      <main ref={main} className="main"><ErrorBoundary resetKey={pathname}><Outlet /></ErrorBoundary></main>
     </div>
   )
 }
@@ -35,10 +36,10 @@ const TABS = [
 export function MatchLayout() {
   const { matchId = '' } = useParams(), { pathname } = useLocation()
   const q = useMatch(matchId)
-  const nav = useRef<HTMLElement>(null)
+  const nav = useRef<HTMLElement>(null), content = useScrollMemory<HTMLDivElement>()
   useAnnounceProposals(q.data)
   // En una pantalla estrecha no caben todas: la actual, siempre a la vista.
-  useEffect(() => { void nav.current?.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' }) }, [pathname, q.isSuccess])
+  useEffect(() => { centre(nav.current, nav.current?.querySelector('.active')) }, [pathname, q.isSuccess])
   if (q.isPending) return <div className="page"><Loading height={240} /></div>
   if (q.isError) return <div className="page"><ErrorBox error={q.error} onRetry={() => void q.refetch()} /></div>
   const m = q.data
@@ -48,7 +49,7 @@ export function MatchLayout() {
         <strong className="truncate" title={m.title}>{m.title}</strong>
         <nav ref={nav} aria-label={m.title}>{TABS.map(([to, key]) => <NavLink key={to} to={to}>{t(key)}{to === 'revision' && m.n_open_reviews > 0 && <span className="num"> · {m.n_open_reviews}</span>}</NavLink>)}</nav>
       </header>
-      <div className="content"><ErrorBoundary resetKey={pathname}><Outlet context={m} /></ErrorBoundary></div>
+      <div ref={content} className="content"><ErrorBoundary resetKey={pathname}><Outlet context={m} /></ErrorBoundary></div>
     </div>
   )
 }

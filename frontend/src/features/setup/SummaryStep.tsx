@@ -7,6 +7,7 @@ import { Proposals } from '@/features/jobs/Proposals'
 import { isPreparing } from '@/features/player/VideoTrouble'
 import { t } from '@/i18n'
 import { Button, ErrorBox, Loading, Notice, Status, type Tone } from '@/ui'
+import { useKeepFocus } from '@/ui/focus'
 import { AnalysisLauncher } from './AnalysisLauncher'
 import { useSetup } from './context'
 import { readiness, type Capability } from './readiness'
@@ -16,7 +17,7 @@ const TONE: Record<Capability['state'], Tone> = { ready: 'good', partial: 'warn'
 const DONE: Record<Line['done'], Tone> = { yes: 'good', part: 'warn', no: 'idle' }
 
 export function SummaryStep() {
-  const { match, asset } = useSetup()
+  const { match, asset } = useSetup(), launch = useKeepFocus<HTMLElement>()
   return (
     <div className="col">
       <LooseNotice matchId={match.id} player={match.main_player_id ? { id: match.main_player_id, name: match.main_player_name ?? '' } : null} />
@@ -24,7 +25,7 @@ export function SummaryStep() {
       <Space />
       <Capabilities />
       {asset?.play_url && (
-        <section className="cfg-section">
+        <section ref={launch} className="cfg-section" aria-label={t('preparar.analizar_titulo')}>
           <h4>{t('preparar.analizar_titulo')}</h4>
           <p className="small muted">{t('preparar.analizar_texto')}</p>
           <AnalysisLauncher />

@@ -172,6 +172,8 @@ def test_estado_de_cada_partido(conn, client, make, three):
     assert states() == ["to_review", "to_review", "none", "imported"]
     job = db.insert(conn, "jobs", {"match_id": fresh.id, "asset_id": fresh.asset, "kind": "tracking", "status": "queued", "payload": {}})
     assert states()[3] == "analysing"
+    db.update(conn, "jobs", job["id"], {"kind": "ingest"})          # preparar el vídeo no es analizarlo: eso hay que pedirlo
+    assert states()[3] == "preparing"
     db.update(conn, "jobs", job["id"], {"status": "done"})
     db.insert(conn, "jobs", {"match_id": fresh.id, "asset_id": fresh.asset, "kind": "export_clip", "status": "running", "payload": {}})
     assert states()[3] == "imported"
@@ -192,6 +194,20 @@ def test_la_cobertura_es_de_todas_las_familias_principales_a_la_vez(conn, client
     m.review(at(1, 0), at(1, 20), "participation", "attack", "defence")
     c = get(client, f"/players/{m.player['id']}/season")["matches"][0]["coverage"]
     assert (c["reviewed_min"], c["scope_min"], c["recorded_min"]) == (20, 90, 90) and c["explanation"] == "Por separado: pase 90 min."
+
+
+def test_un_montaje_revisado_lo_dice_en_su_fila(conn, client, make):
+    m = match_with_player(conn, make, stints=FULL)
+    db.update(conn, "video_assets", m.asset, {"material": "speedrun"})
+    conn.execute("UPDATE segments SET period_start_s=NULL WHERE match_id=?", (m.id,))
+
+    def says() -> str:
+        return get(client, f"/players/{m.player['id']}/season")["matches"][0]["coverage"]["explanation"]
+
+    assert says() == "Sin ningún minuto con todo lo principal revisado."
+    call(client, "POST", f"/matches/{m.id}/coverage", {"asset_id": m.asset, "scope": "all", "player_id": None, "team_id": None, "families": ["*"],
+                                                       "t_start": 0, "t_end": 6600}, status=201)
+    assert says() == "Hay tramos revisados, pero el vídeo es un montaje sin minuto de partido: no se puede medir. Escribe con qué minuto empieza cada tramo."
 
 
 # ── Filtros ──────────────────────────────────────────────────────────────────────────────────
@@ -234,6 +250,54 @@ def test_la_misma_temporada_escrita_de_otra_forma(conn, client, three):
         assert get(client, f"/players/{first.player['id']}/season?season={season_}")["counts"]["matches"] == 3
     found = get(client, f"/season/options?project_id={first.s.project_id}&player_id={first.player['id']}")["seasons"]
     assert [(x["value"], x["n"]) for x in found] == [("2026-27", 3)]
+
+
+def test_el_buscador_de_partidos_entiende_la_temporada_como_la_ficha(conn, client, make, three, league):
+    """De ahí salen los partidos de «Elegir partidos»: escrita de otra forma, o tomada del encuentro si el partido no la dice."""
+    first, second, third = three
+    db.update(conn, "matches", first.id, {"season": "2026/2027"})
+    db.update(conn, "matches", second.id, {"season": ""})
+    db.insert(conn, "catalog_match_links", {"project_id": first.s.project_id, "fixture_id": league[1](2, "Tercero", "Local", "2026-09-27"), "match_id": second.id})
+    other = match_with_player(conn, make, project_id=first.s.project_id, player=first.player, title="Otra temporada", season="2025-26")
+    blank = match_with_player(conn, make, project_id=first.s.project_id, player=first.player, title="Sin temporada")
+    for text in ("2026-27", "2026/27", "2026/2027"):
+        who = f"player_id={first.player['id']}"
+        offered = [m["id"] for m in get(client, f"/matches?project_id={first.s.project_id}&{who}&kind=match&season={text}")]
+        counted = [r["match"]["id"] for r in get(client, f"/players/{first.player['id']}/season?season={text}")["matches"]]
+        assert sorted(offered) == sorted(counted) == sorted([first.id, second.id, third.id]), text
+    assert [m["id"] for m in get(client, "/matches?season=2025/2026")] == [other.id]
+    assert blank.id in [m["id"] for m in get(client, "/matches")] and get(client, "/matches?season=2030-31") == []
+
+
+def unmark(conn, match_id: str) -> None:
+    """Como queda un partido recién importado. La aplicación sube la revisión en cada cambio; sin eso se vería lo guardado."""
+    conn.execute("DELETE FROM segments WHERE match_id=?", (match_id,))
+    conn.execute("UPDATE matches SET revision=revision+1 WHERE id=?", (match_id,))
+
+
+NO_PARTS = "No están marcadas las partes en el vídeo: no se sabe qué minutos son los de la elegida."
+
+
+@pytest.mark.parametrize("part", ["H1", "H2"])
+def test_elegir_una_parte_no_tumba_la_temporada_si_un_partido_no_las_tiene_marcadas(conn, client, three, part):
+    """Importar no marca las partes: ese partido sale sin dato y con su motivo, y los demás cuentan igual."""
+    first, second, _ = three
+    unmark(conn, second.id)
+    s = get(client, f"/players/{first.player['id']}/season?part={part}")
+    row = next(r for r in s["matches"] if r["match"]["id"] == second.id)
+    assert value(s["totals"], "receptions") == (0 if part == "H1" else 3) and value(s["totals"], "passes") == (4 if part == "H1" else 0)
+    assert value(row, "passes") is None and metric(row, "passes")["reason"] == row["coverage"]["explanation"] == NO_PARTS
+    assert f"Jornada 2: {NO_PARTS[0].lower()}{NO_PARTS[1:]}" in s["totals"]["warnings"]
+    team = get(client, f"/teams/{first.home}/season?part={part}")
+    assert [r["match"]["id"] for r in team["matches"]] == [first.id]        # los demás sembrados son de otros equipos
+    unmark(conn, first.id)
+    team = get(client, f"/teams/{first.home}/season?part={part}")
+    assert metric(team["matches"][0], "passes")["reason"] == NO_PARTS and value(team["totals"], "passes") is None
+    for who in (f"player_id={first.player['id']}", f"team={first.home}"):
+        r = client.get(f"/api/season/export.csv?{who}&part={part}")
+        assert r.status_code == 200 and NO_PARTS in r.text
+    # Sin elegir parte, el vídeo entero sigue contando.
+    assert value(get(client, f"/players/{first.player['id']}/season")["totals"], "passes") == 6
 
 
 def test_lo_propuesto_se_dice_y_no_cuenta(conn, client, three):
@@ -470,6 +534,18 @@ def test_comparar_explica_lo_que_falta(conn, client, make, pair):
     assert [u["match_ids"] for u in c["used"]] == [[m.id], []]
     assert {x["title"]: x["reason"] for x in c["excluded"]} == {"Juntos": "Nico Vega: consta que no llegó a jugar.",
                                                                 "Solo Pablo": "Pablo Soler: no tiene temporada apuntada."}
+
+
+def test_comparar_una_parte_aparta_el_partido_que_no_las_tiene_marcadas(conn, client, pair):
+    m, mate, alone = pair
+    unmark(conn, m.id)
+    c = compared(client, pair, filters={"part": "H1"})
+    assert [u["match_ids"] for u in c["used"]] == [[], []] and c["rows"] == []
+    assert {x["title"]: x["reason"] for x in c["excluded"]} == {"Juntos": NO_PARTS, "Solo Pablo": "Nico Vega: no consta que jugara."}
+    c = compared(client, pair, mode="all", filters={"part": "H1"})
+    assert [u["match_ids"] for u in c["used"]] == [[alone.id], []]
+    assert c["excluded"] == [{"match_id": m.id, "title": "Juntos", "reason": NO_PARTS}]
+    assert [u["match_ids"] for u in compared(client, pair)["used"]] == [[m.id], [m.id]]
 
 
 def test_el_motivo_no_depende_del_orden(conn, client, make, pair):

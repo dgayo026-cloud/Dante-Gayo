@@ -5,7 +5,7 @@ import { t } from '@/i18n'
 import type { Tone } from '@/ui'
 
 export const FIXTURE_TONE: Record<FixtureStatus, Tone> = { scheduled: 'idle', played: 'good', postponed: 'warn', canceled: 'bad', suspended: 'warn', unknown: 'idle' }
-export const STATE_TONE: Record<LocalState, Tone> = { none: 'idle', imported: 'info', analysing: 'busy', to_review: 'warn', reviewed: 'good' }
+export const STATE_TONE: Record<LocalState, Tone> = { none: 'idle', preparing: 'busy', imported: 'info', analysing: 'busy', to_review: 'warn', reviewed: 'good' }
 export const KINDS = ['league', 'cup', 'friendly'] as const satisfies readonly CompetitionKind[]
 
 export const matchdayText = (n: number | null) => (n === null ? '' : t('calendario.jornada_corta', { n }))

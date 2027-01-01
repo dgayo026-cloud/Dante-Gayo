@@ -5,7 +5,7 @@ import type { Id, MatchEvent } from '@/api/types'
 /** A partir de cuántas jugadas se pregunta antes de guardar. */
 export const MANY = 10
 /** Margen que usa el servidor para buscar a quién le llega un pase dado dentro del tramo. */
-const RECEIVE_S = 6, EPS = 1e-6
+const RECEIVE_S = 6
 
 export type Change =
   /** Una pista pasa a ser de un jugador, o deja de serlo. Sin extremos, el trozo que rodea a `t`. */
@@ -24,12 +24,9 @@ export async function reachOf(matchId: Id, change: Change): Promise<Reach> {
     return { change, n: events.length, events, t_start, t_end }
   }
   const { trackId, playerId, t, t_start, t_end } = change
-  const p = await api.previewLink(change.assetId, { track_id: trackId, player_id: playerId, t, t_start, t_end })
+  const p = await api.previewLink(change.assetId, { track_id: trackId, player_id: playerId, t, t_start, t_end, ...(change.kind === 'is_not' && { status: 'rejected' }) })
   const reach = { change, n: p.affected_events ?? 0, events: [], t_start: p.t_start, t_end: p.t_end }
   if (reach.n < MANY) return reach
-  const near = await load(matchId, change.assetId, p.t_start, p.t_end + RECEIVE_S, ['auto'])
-  return { ...reach, events: near.filter((e) => (e.evidence.track_id === trackId ? e.t <= p.t_end + EPS : e.evidence.other_track_id === trackId)) }
+  const near = await load(matchId, change.assetId, p.t_start, p.t_end + RECEIVE_S, ['auto']), ids = new Set(p.affected_ids)
+  return { ...reach, events: near.filter((e) => ids.has(e.id)) }
 }
-
-/** Lo que la persona ya revisó no cambia de autor, salvo que no tuviera ninguno. */
-export const staysSame = (change: Change, e: Pick<MatchEvent, 'review_status' | 'player_id'>) => change.kind !== 'replay' && e.review_status !== 'proposed' && e.player_id !== null

@@ -11,6 +11,7 @@ import pytest
 from entrelineas import cli
 from entrelineas.bench import anotacion, propio, real
 from entrelineas.bench.anotacion import Person, Play, Still
+from entrelineas.config import Settings
 from entrelineas.errors import AppError
 from entrelineas.synth.scenarios import build, short
 
@@ -83,6 +84,12 @@ def test_instantes(value, expected):
     ({"fotogramas": [{"t": 65, "personas": [{"caja": [0, 0, 9, 9], "dorsal": 3}]}]}, "un dorsal necesita «equipo»"),
     ({"fotogramas": [{"t": 65, "personas": [{"caja": [0, 0, 9, 9], "persona": "a"}, {"caja": [50, 0, 9, 9], "persona": "a"}]}]}, "«a» sale dos veces"),
     ({"fotogramas": [{"t": 65, "personas": [], "balon": {"estado": "visto"}}]}, "falta «centro»"),
+    ({"fotogramas": [{"t": 65, "personas": [], "balon": [500, 200]}]}, "fotogramas, n.º 1, balon: necesita «estado» y «centro»"),
+    ({"fotogramas": [{"t": 65, "personas": None}, {"t": 66, "personas": [], "no_cuentan": 5}]}, "fotogramas, n.º 2, no_cuentan: tiene que ser una lista"),
+    ({"cambios_identidad": [{"t": 65, "perfil": ["rapido"]}]}, "cambios_identidad, n.º 1: «perfil» es ['rapido'] y tiene que ser"),
+    ({"eventos": [{"t": 1e308, "tipo": "pase"}]}, "«t» no es un instante: 1e+308"),
+    ({"eventos": [{"t": "9" * 400, "tipo": "pase"}]}, "«t» no es un instante"),
+    ({"video": {"archivo": "partido.mp4", "duracion_s": 600, "sha256": 5}}, "«sha256» tiene que ser texto"),
     ({"cambios_identidad": [{"t": 65}]}, "falta «perfil»"),
     ({"trabajo": [{"modo": "manual", "tramo": "Salida", "minutos": 5}]}, "falta «eventos», lo que quedó etiquetado"),
     ({"trabajo": [{"modo": "manual", "tramo": "Otro", "minutos": 5, "eventos": []}]}, "no coincide con el nombre de ningún tramo"),
@@ -90,6 +97,11 @@ def test_instantes(value, expected):
 def test_cada_error_se_explica(tmp_path, changes, said):
     found = problems(tmp_path, **changes)
     assert len(found) == 1 and said in found[0], found
+
+
+def test_balon_y_no_cuentan_en_null_siguen_siendo_sin_anotar(tmp_path):
+    note = anotacion.load(write(tmp_path, valid(fotogramas=[{"t": 65, "personas": [], "balon": None, "no_cuentan": None}])))
+    assert (note.stills[0].ball, note.stills[0].aside) == ("dudoso", [])
 
 
 def test_se_dicen_todos_los_errores_y_que_el_video_no_es_ese(tmp_path):
@@ -111,6 +123,9 @@ def test_jugadas_etiquetadas_en_la_aplicacion(tmp_path):
     assert [(p.type, p.t, p.side, p.number) for p in note.plays] == [("pass", 70, "local", 8), ("recovery", 75, "visitante", 8)]
     assert [n.split(": ")[1].split(",")[0] for n in note.notes] == ["1 acciones sin confirmar o rechazadas", "1 acciones de tipos que aquí no se miden", "1 acciones fuera de los tramos o en ratos no observables"]
     assert "ninguno tiene la huella" in problems(tmp_path, eventos="etiquetas.json")[0]
+    for broken in ({"match": "Rojas"}, {"videos": 5}, {"videos": [None]}, {"events": ["pase"]}, {"events": [event(70, ["pass"])]}):
+        write(tmp_path, export | broken, "etiquetas.json")
+        assert "no tiene por dentro la forma" in problems(tmp_path, {"sha256": "aa"}, eventos="etiquetas.json")[0]
     write(tmp_path, {**export, "match": {"home_team": "Rojas", "away_team": "Rojas"}}, "etiquetas.json")
     assert "se llaman igual" in problems(tmp_path, {"sha256": "aa"}, eventos="etiquetas.json")[0]
 
@@ -208,6 +223,30 @@ def test_ir_mas_rapido_dejando_jugadas_no_es_un_ahorro(tmp_path):
     assert said == ["Salida: solo hay pasadas en modo asistido. Falta la otra para comparar."]
 
 
+def test_lo_que_cae_entre_dos_tramos_seguidos_cuenta_una_vez(tmp_path, monkeypatch):
+    times, two = (70, 90, 120, 150, 180), [{"nombre": "Dos", "desde": "2:00", "hasta": "3:00"}, {"nombre": "Uno", "desde": "1:00", "hasta": "2:00"}]
+    plays = [{"t": t, "tipo": "Pase"} for t in times]
+    note = anotacion.load(write(tmp_path, valid(
+        tramos=two, eventos=plays, fotogramas=[{"t": 120, "personas": []}], cambios_identidad=[{"t": 120, "perfil": "basico"}],
+        trabajo=[{"modo": "manual", "tramo": s["nombre"], "minutos": 5, "eventos": [p for p in plays if p["t"] in near]} for s, near in zip(two, ((120, 150, 180), (70, 90)), strict=True)])))
+
+    class Analysed:
+        compute_s, run = 1.0, None
+        def __init__(self, path, info, note, s, name): self.s, self.ball, self.point_out = s, lambda *a: {}, lambda *a: None
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def seen(self, still): return still
+        def plays(self): return [Play("pass", float(t)) for t in times if self.s.a <= t <= self.s.b]
+    monkeypatch.setattr(propio, "_Bench", Analysed)
+    monkeypatch.setattr(propio, "_detection", lambda *a: [])
+    monkeypatch.setattr(propio, "score_identity", lambda stills, where: {"fotogramas": len(stills)})
+    out = propio.measure(tmp_path, note, {}, ["basico"], 1.0)
+    assert [(r["tramo"], r["reales"], r["propuestas"], r["aciertos"]) for r in out["jugadas"] if r["acción"] == "Todas"] == [("Dos", 3, 3, 3), ("Uno", 2, 2, 2), ("Todos los tramos", 5, 5, 5)]
+    assert [(r["tramo"], r["fotogramas"], r["saltos vistos a mano"]) for r in out["seguimiento"]] == [("Dos", 1, 1), ("Uno", 0, None)]
+    rows, _ = propio.compare_work(note, 1.0)
+    assert [(r["tramo"], r["acciones de referencia"], r["válidas"], r["sin etiquetar"]) for r in rows] == [("Uno", 2, 2, 0), ("Dos", 3, 3, 0)]
+
+
 # ── De punta a punta, con un vídeo sintético en un archivo ───────────────────────────────────
 
 
@@ -273,10 +312,15 @@ def test_señalar_a_las_personas_da_dorsal_a_sus_pistas(clip, private):
     assert not folder.exists()
 
 
-def test_lo_privado_no_entra_en_el_repositorio(private, tmp_path, capsys):
+def test_lo_privado_no_entra_en_el_repositorio(private, tmp_path, capsys, monkeypatch):
     with pytest.raises(AppError, match="dentro del repositorio"):
         propio.private(ROOT / "docs" / "resultados")
     assert propio.private(tmp_path) == tmp_path.resolve()
+    monkeypatch.setattr(propio, "get_settings", lambda: Settings(ROOT / "misdatos"))      # una carpeta de datos dentro del repositorio que git no ignora
+    with pytest.raises(AppError, match="dentro del repositorio"):
+        propio.private(ROOT / "misdatos" / "videos-de-prueba")
+    monkeypatch.setattr(propio, "get_settings", lambda: Settings(ROOT / "datos"))
+    assert propio.private(ROOT / "datos" / "videos-de-prueba")
     # Una anotación propia en la carpeta de los vídeos no pasa al benchmark, que escribe en docs/.
     write(private, valid(id="mio"), "mio.json")
     (private / "mio.mp4").touch()
