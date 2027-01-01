@@ -21,8 +21,13 @@ export interface Preferences {
   tutorialDone: boolean
   /** Pasa los turnos sin animarlos. */
   autoAdvanceSkip: boolean
+  /** Plano en 2D, aunque el navegador pueda con el 3D. */
+  flatMap: boolean
+  /** Sensibilidad de la cámara al girar, inclinar y acercar, de 0.4 a 2. Al arrastrar, el suelo siempre va con el cursor. */
+  cameraSense: number
 }
-export const DEFAULT_PREFERENCES: Preferences = { sound: true, reducedMotion: 'auto', reducedEffects: false, largeText: false, tutorialDone: false, autoAdvanceSkip: false }
+export const CAMERA_SENSE = { min: 0.4, max: 2 }
+export const DEFAULT_PREFERENCES: Preferences = { sound: true, reducedMotion: 'auto', reducedEffects: false, largeText: false, tutorialDone: false, autoAdvanceSkip: false, flatMap: false, cameraSense: 1 }
 
 export interface Damaged { status: 'danada'; raw: string; message: string; error: FileError }
 export type LoadedGame = { status: 'vacia' } | { status: 'ok'; file: SaveFile } | Damaged
@@ -175,10 +180,12 @@ export class Library {
 
   preferences(): Preferences {
     const v = this.readJson(KEYS.preferences).value, motion = own(v, 'reducedMotion'), d = DEFAULT_PREFERENCES
-    const flag = (key: Exclude<keyof Preferences, 'reducedMotion'>): boolean => { const x = own(v, key); return typeof x === 'boolean' ? x : d[key] }
+    const flag = (key: Exclude<keyof Preferences, 'reducedMotion' | 'cameraSense'>): boolean => { const x = own(v, key); return typeof x === 'boolean' ? x : d[key] }
+    const sense = own(v, 'cameraSense')
     return {
       sound: flag('sound'), reducedMotion: motion === 'si' || motion === 'no' ? motion : 'auto', reducedEffects: flag('reducedEffects'),
-      largeText: flag('largeText'), tutorialDone: flag('tutorialDone'), autoAdvanceSkip: flag('autoAdvanceSkip'),
+      largeText: flag('largeText'), tutorialDone: flag('tutorialDone'), autoAdvanceSkip: flag('autoAdvanceSkip'), flatMap: flag('flatMap'),
+      cameraSense: typeof sense === 'number' && Number.isFinite(sense) ? Math.max(CAMERA_SENSE.min, Math.min(CAMERA_SENSE.max, sense)) : d.cameraSense,
     }
   }
   setPreferences(change: Partial<Preferences>): StoreResult { return this.patchJson(KEYS.preferences, { ...this.preferences(), ...change }) }

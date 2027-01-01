@@ -86,7 +86,8 @@ export default [
       await page.locator('.avanzar:not(.saltando)').waitFor()
       assert.equal(await turn(page), 2)
       await page.locator('.avanzar:not([aria-disabled])').waitFor()
-      for (const k of ['a', 'a', 'a', 'a']) await page.keyboard.press(k)
+      // Cuatro pulsaciones seguidas, mandadas desde la página para que lleguen al ritmo de una mano aunque el equipo vaya cargado.
+      await page.evaluate(async () => { for (let i = 0; i < 4; i++) { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', bubbles: true })); await new Promise(r => setTimeout(r, 25)) } })
       await page.locator('.avanzar:not(.saltando)').waitFor()
       assert.equal(await turn(page), 3)
     },

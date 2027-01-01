@@ -55,7 +55,13 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
   // el botón deja pasar un instante. El ref vale desde ya; el estado solo lo cuenta en la página.
   const ready = useRef(0), [resting, setResting] = useState(false)
   const settle = useCallback(() => { ready.current = performance.now() + REST; setResting(true); session.settle() }, [session])
-  useEffect(() => { if (!resting) return; const t = setTimeout(() => setResting(false), REST); return () => clearTimeout(t) }, [resting, session.state])
+  // El descanso cuenta desde que el resultado se ve, no desde que se calcula: dos fotogramas después ya está dibujado.
+  useEffect(() => {
+    if (!resting) return
+    let timer = 0, frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { ready.current = performance.now() + REST; timer = window.setTimeout(() => setResting(false), REST) }) })
+    ready.current = Infinity
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer) }
+  }, [resting, session.state])
   const playback = usePlayback(turn, session.state, { instant: prefs.instant, speed: 1, onDone: settle })
   const s = playback.shown, planning = session.planning, f = session.forecast
   const guide = useTutorial(session, tutorial, selection, onTutorialEnd)
@@ -114,9 +120,10 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
     setSelection(sel)
   }, [selection, session, dispatch, adding])
 
-  const advance = useCallback(() => {
+  // Vale la hora de la pulsación: en un equipo lento, las que se quedaron en cola son de antes del resultado.
+  const advance = useCallback((pressed: number) => {
     if (session.resolving) { settle(); return }
-    if (!session.planning || performance.now() < ready.current) return
+    if (!session.planning || pressed < ready.current) return
     if (!session.advance()) { sound.refuse(); say('Hay una orden que no se puede aplicar. Revísala antes de avanzar.') }
   }, [session, say, settle])
 
@@ -131,7 +138,7 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
       // Sin preventDefault, el mismo Escape que abre el menú se lo cierra el navegador.
       if (e.key === 'Escape') { e.preventDefault(); if (adding) setAdding(false); else if (selection) setSelection(null); else onMenu(); return }
       if (e.repeat) return
-      if (e.key.toLowerCase() === 'a') { e.preventDefault(); advance(); return }
+      if (e.key.toLowerCase() === 'a') { e.preventDefault(); advance(e.timeStamp); return }
       const n = Number(e.key)
       if (n >= 1 && n <= b.trains.length) { sound.select(); setSelection({ kind: 'tren', id: b.trains[n - 1]!.id }); showSheet() }
     }
@@ -256,7 +263,7 @@ export function Desk({ session, prefs, tutorial, onTutorialEnd, onMenu, onFinish
           {risk && <button className={cx('riesgo-movil', risk.sev)} onClick={() => { if (risk.focus) { setSelection(risk.focus); showSheet() } }}>{risk.text}</button>}
           {canEnd && <Button kind="suave" icon="hecho" aria-pressed={ending} className={cx(ending && 'activo')} onClick={() => (ending ? session.remove('fin') : order({ type: 'fin' }))}>{ending ? 'Acaba este turno' : 'Cerrar servicio'}</Button>}
           <Button icon="deshacer" disabled={!session.canUndo} onClick={() => { if (session.undo()) sound.undo() }} title="Deshacer la última orden (Ctrl+Z)" aria-label="Deshacer la última orden"><span className="solo-ancho">Deshacer</span></Button>
-          <button type="button" className={cx('avanzar', !planning && 'saltando')} onClick={advance} onKeyDown={e => { if (e.repeat) e.preventDefault() }} aria-disabled={(planning && resting) || undefined} disabled={s.phase === 'terminada' && !session.resolving} title={planning ? 'Avanzar turno (A)' : 'Saltar la animación (A)'}>
+          <button type="button" className={cx('avanzar', !planning && 'saltando')} onClick={e => advance(e.nativeEvent.timeStamp)} onKeyDown={e => { if (e.repeat) e.preventDefault() }} aria-disabled={(planning && resting) || undefined} disabled={s.phase === 'terminada' && !session.resolving} title={planning ? 'Avanzar turno (A)' : 'Saltar la animación (A)'}>
             <Icon name={planning ? 'avanzar' : 'saltar'} size={20} /><span>{planning ? 'Avanzar turno' : 'Saltar'}<small>{planning ? `${s.turn + 1} de ${sc.turns}` : 'animación'}</small></span>
           </button>
         </div>

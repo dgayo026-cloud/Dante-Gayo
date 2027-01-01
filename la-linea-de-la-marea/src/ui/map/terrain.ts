@@ -96,8 +96,38 @@ export function buildTerrain(b: Board): Terrain {
     height[i] = (cota / Math.max(weight, 1e-9) - 0.3) * (q > 0 ? 1 - (1 - q) ** 2 : q)
   }
   const terrain: Terrain = { height, sea, zoneA, zoneB, mix, blocks: [], zoneIds }
+  settle(b, terrain)
   terrain.blocks = buildBlocks(b, terrain)
   return terrain
+}
+
+/** En el límite entre dos barrios el agua se mezcla, pero al pie de una estación o una vía manda el nivel de la suya: así se ve mojada justo cuando la regla la corta. */
+function settle(b: Board, t: Terrain): void {
+  const claim = (i: number, zone: number, w: number) => {
+    let a = t.zoneA[i]!, z = t.zoneB[i]!, m = t.mix[i]!
+    if (zone === a) m += (1 - m) * w
+    else if (zone === z) m *= 1 - w
+    else { z = zone; m = 1 - w }
+    if (m < 0.5) { [a, z] = [z, a]; m = 1 - m }
+    t.zoneA[i] = a
+    t.zoneB[i] = z
+    t.mix[i] = m
+  }
+  const each = (x0: number, y0: number, x1: number, y1: number, visit: (i: number, x: number, y: number) => void) => {
+    for (let r = Math.max(0, Math.ceil((y0 + MARGIN) / CELL)); r <= Math.min(ROWS - 1, Math.floor((y1 + MARGIN) / CELL)); r++)
+      for (let c = Math.max(0, Math.ceil((x0 + MARGIN) / CELL)); c <= Math.min(COLS - 1, Math.floor((x1 + MARGIN) / CELL)); c++) visit(r * COLS + c, c * CELL - MARGIN, r * CELL - MARGIN)
+  }
+  const fade = (d: number, full: number, none: number) => { const k = Math.max(0, Math.min(1, (none - d) / (none - full))); return k * k * (3 - 2 * k) }
+  const size = COLS * ROWS, near = new Float32Array(size).fill(1e6), own = new Uint8Array(size)
+  for (const k of b.tracks) {
+    const ends = k.kind === 'tunel' ? null : trackEnds(b.station, k), line = ends ? trackPolyline(ends, k.bend) : []
+    for (let j = 1; j < line.length; j++) {
+      const p = line[j - 1]!, q = line[j]!, zone = t.zoneIds.indexOf(k.zone)
+      each(Math.min(p.x, q.x) - 28, Math.min(p.y, q.y) - 28, Math.max(p.x, q.x) + 28, Math.max(p.y, q.y) + 28, (i, x, y) => { const d = distanceToSegment({ x, y }, p, q); if (d < near[i]!) { near[i] = d; own[i] = zone } })
+    }
+  }
+  for (let i = 0; i < size; i++) if (near[i]! < 28) claim(i, own[i]!, fade(near[i]!, 10, 28))
+  for (const st of b.stations) each(st.x - 56, st.y - 56, st.x + 56, st.y + 56, (i, x, y) => { const w = fade(Math.hypot(x - st.x, y - st.y), 30, 56); if (w > 0) claim(i, t.zoneIds.indexOf(st.zone), w) })
 }
 
 /** Lectura bilineal de un campo en coordenadas del plano. */

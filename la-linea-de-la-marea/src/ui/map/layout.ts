@@ -20,6 +20,35 @@ export const pointOn = (b: Board, t: TrackDef, p: number): Point => trackPoint(t
 /** Math.hypot es varias veces más lento y aquí se llama cientos de miles de veces. */
 const gap = (dx: number, dy: number): number => Math.sqrt(dx * dx + dy * dy)
 
+const turned = new WeakMap<MapLayout, Map<number, Map<Id, Side>>>()
+/** Lado del rótulo de cada estación con la cámara girada `step` octavos de vuelta. Evita las vías y los trenes apartados tal como se ven. */
+export function labelSides(b: Board, layout: MapLayout, step: number): Map<Id, Side> {
+  if (!step) return layout.side
+  let known = turned.get(layout)
+  if (!known) turned.set(layout, (known = new Map()))
+  const old = known.get(step)
+  if (old) return old
+  const s = Math.sin((step * Math.PI) / 4), c = Math.cos((step * Math.PI) / 4), seen = (p: Point): Point => ({ x: p.x * c - p.y * s, y: (p.x * s + p.y * c) * 0.82 })
+  const lines = b.tracks.map(t => lineOf(b, t).map(seen)), places = b.stations.map(st => ({ st, ...seen(st), train: seen({ x: st.x, y: st.y + layout.park.get(st.id)! * 24 }) }))
+  const out = new Map<Id, Side>()
+  for (const q of places) {
+    const half = q.st.name.length * 4.6 + 6, boxes: [Side, number, number][] = [['s', 0, 40], ['n', 0, -40], ['e', 32 + half, 0], ['o', -32 - half, 0]]
+    let best: Side = 's', cost = Infinity
+    boxes.forEach(([k, dx, dy], order) => {
+      let n = order * 0.6
+      for (let i = -4; i <= 4; i++) {
+        const p = { x: q.x + dx + (half * i) / 4, y: q.y + dy }
+        for (const line of lines) for (let j = 1; j < line.length; j++) { const d = distanceToSegment(p, line[j - 1]!, line[j]!); if (d < 15) n += (15 - d) * 0.5 }
+        for (const o of places) { if (o !== q) n += Math.max(0, 46 - gap(o.x - p.x, o.y - p.y)) * 0.8; n += Math.max(0, 24 - gap(o.train.x - p.x, o.train.y - p.y)) * 0.8 }
+      }
+      if (n < cost) { cost = n; best = k }
+    })
+    out.set(q.st.id, best)
+  }
+  known.set(step, out)
+  return out
+}
+
 export function buildLayout(b: Board): MapLayout {
   const lines = b.tracks.map(t => ({ t, line: lineOf(b, t) }))
   const nearLine = (p: Point) => { let d = Infinity; for (const { line } of lines) for (let i = 1; i < line.length; i++) d = Math.min(d, distanceToSegment(p, line[i - 1]!, line[i]!)); return d }

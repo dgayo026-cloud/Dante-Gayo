@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { compile, initialState, replay, resolveTurn, type Order, type Scenario } from '../../engine/index.ts'
 import { CityMap } from '../map/CityMap.tsx'
+import { isSoft } from '../map/view3d/support.ts'
+import { useApp } from './context.ts'
 import { usePlayback, type Turn } from '../playback.ts'
 
 /** Plano de fondo que juega solo, en bucle, una partida ya grabada. Sin movimiento enseña un momento fijo. */
-export function LiveMap({ scenario, orders, still, rain, frozenAt = 5 }: { scenario: Scenario; orders: Order[][]; still: boolean; rain: boolean; frozenAt?: number }) {
+export function LiveMap({ scenario, orders, still: quiet, rain, frozenAt = 5 }: { scenario: Scenario; orders: Order[][]; still: boolean; rain: boolean; frozenAt?: number }) {
+  // Sin tarjeta gráfica, un adorno en marcha todo el rato pesa demasiado.
+  const { prefs } = useApp(), still = quiet || (!prefs.flatMap && isSoft())
   const board = useMemo(() => compile(scenario), [scenario])
   const states = useMemo(() => replay(board, initialState(board), orders).states, [board, orders])
   const [n, setN] = useState(0)

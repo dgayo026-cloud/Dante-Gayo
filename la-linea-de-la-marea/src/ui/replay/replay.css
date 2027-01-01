@@ -60,7 +60,7 @@
 /* ── Momentos ──────────────────────────────────────────── */
 .momentos { display: grid; gap: 8px; } .momentos .segmento label { padding: 5px 10px; font-size: .92em; }
 .momento-plano { display: grid; grid-template-rows: auto 260px; border: 1px solid var(--linea); border-radius: 4px; overflow: hidden; }
-.momento-plano > p { padding: 4px 10px; background: var(--noche); border-bottom: 1px solid var(--linea-suave); color: var(--calido); font-size: .92em; } .momento-plano > div { position: relative; } .momento-plano .mapa { --libre-abajo: 9; }
+.momento-plano > p { padding: 4px 10px; background: var(--noche); border-bottom: 1px solid var(--linea-suave); color: var(--calido); font-size: .92em; } .momento-plano > div { position: relative; } .momento-plano .mapa { --libre-arriba: 6; --libre-abajo: 9; }
 
 @media (max-width: 1180px) { .repeticion { grid-template-columns: minmax(0, 1fr) 300px; } .rep-mandos { flex-wrap: wrap; } .rep-barra { flex-basis: 100%; order: -1; } .rep-rama { margin-left: auto; } }
 @media (max-width: 900px) {

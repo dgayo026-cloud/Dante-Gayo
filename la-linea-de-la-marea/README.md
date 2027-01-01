@@ -26,6 +26,8 @@ Se abre en http://localhost:5190. Si ese puerto está ocupado, usa el que indiqu
 3. Si hace falta, da órdenes de campo: cerrar una compuerta, arrancar una bomba o ceder corriente a otro sector. Las intervenciones por turno son limitadas.
 4. Pulsa **Avanzar turno** (o `A`). El agua sube, los trenes se mueven y la partida se guarda sola.
 
+El plano es una ciudad en 3D que se maneja como un mapa: arrastra para moverla, rueda o pellizco para acercar, botón derecho (o dos dedos) para girar e inclinar, `0` para encuadrarla entera. En **Ajustes** se cambian la sensibilidad de la cámara y, si el equipo va justo, el paso al plano en 2D. Sin WebGL 2 se usa el de 2D.
+
 Ganas si salvas a las personas que pide la misión antes del último turno. En **Cómo se juega** están las reglas y los atajos de teclado.
 
 ## Qué hay
@@ -52,5 +54,6 @@ Ganas si salvas a las personas que pide la misión antes del último turno. En *
 - `src/scenarios/`: misiones, partidas de referencia, validación y generador.
 - `src/persistence/`: formato de los ficheros y guardado en el navegador.
 - `src/ui/`: pantallas. `src/text/es.ts` reúne los textos que salen del motor.
+- `src/ui/map/`: el plano. `stage.ts` une la cámara (`view3d/rig.ts`), los gestos (`view3d/gestures.ts`) y el dibujo, en 3D (`view3d/scene.ts`, WebGL 2 sin librerías) o en 2D (`flat.ts`). Estaciones, trenes y compuertas son botones HTML colocados encima.
 - `docs/`: qué enseñan las simulaciones de Turno libre.
 - `PROGRESO.md`: por dónde seguir.

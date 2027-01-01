@@ -41,6 +41,8 @@
 /* ── Plano ─────────────────────────────────────────────── */
 .mapa.colocando { cursor: crosshair; } .banco .estacion { cursor: grab; touch-action: none; } .mapa.colocando .estacion { cursor: pointer; } .banco .estacion.en-mano { cursor: grabbing; z-index: 9; }
 .mapa.colocando .zona, .mapa.colocando .puerta, .mapa.colocando .ficha { pointer-events: none; }
+.banco .marcas { --s: 1; --tx: 0; --ty: 0; }
+.banco .marca { transform: translate(calc((var(--x) * var(--s) + var(--tx) + var(--dx, 0)) * 1px), calc((var(--y) * var(--s) + var(--ty) + var(--dy, 0)) * 1px)) translate(-50%, -50%); }
 .banco .marca.ficha { transform: translate(calc((var(--x) * var(--s) + var(--tx)) * 1px), calc((var(--y) * var(--s) + var(--ty) + var(--baja)) * 1px)) translate(-30px, -50%); } .banco .marca.ficha > span { border-radius: 2px; margin-right: 0; }
 .curva { width: 44px; height: 44px; display: grid; place-items: center; z-index: 6; cursor: grab; touch-action: none; } .curva i { width: 16px; height: 16px; border-radius: 50%; border: 3px solid var(--verde); background: var(--mar); box-shadow: 0 0 0 3px #041017; }
 .fantasma { pointer-events: none; z-index: 6; } .fantasma i { display: block; width: 30px; height: 30px; border-radius: 50%; border: 3px dashed var(--verde); background: #041017aa; }
