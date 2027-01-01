@@ -6,7 +6,8 @@ seguir o parar está en [`COSTES_Y_PILOTO.md`](COSTES_Y_PILOTO.md#propuesta-de-p
 ## Antes de empezar, una vez
 
 1. **Permiso.** El club autoriza por escrito a usar sus grabaciones y dice cómo informa a las familias: salen menores.
-2. **Actualizar la aplicación** y abrirla:
+2. **Actualizar la aplicación** y abrirla. La primera vez, en una ventana nueva del Terminal (`Comando + N`); después basta con hacer doble clic en
+   **Abrir Entre Lineas**, en la carpeta `Dante-Gayo`:
 
    ```sh
    cd ~/Dante-Gayo && git pull && make abrir

@@ -52,6 +52,11 @@ Instala [FFmpeg](https://ffmpeg.org) 6 o posterior, [uv](https://docs.astral.sh/
 
 ## Abrir
 
+**En un Mac, con doble clic.** En el Finder, abre la carpeta `Dante-Gayo` y haz doble clic en **Abrir Entre Lineas**: busca una versión nueva y abre la aplicación.
+Sin conexión, abre la que ya tienes. Para tenerlo a mano, arrástralo al Dock, a la derecha de la línea. Para ver la carpeta, pega `open ~/Dante-Gayo` en el Terminal.
+
+**Desde el Terminal:**
+
 ```sh
 cd ~/Dante-Gayo && make abrir
 ```
@@ -59,7 +64,8 @@ cd ~/Dante-Gayo && make abrir
 Se abre sola en el navegador, en <http://127.0.0.1:8765>. La primera vez, y cuando se actualiza, prepara antes la interfaz y tarda un poco más. Deja el terminal abierto mientras la uses. Para cerrar, `Ctrl C` en el terminal; al volver a abrir está todo como
 lo dejaste.
 
-Para actualizarla, pega esto. Si estaba abierta, la cierra y abre la nueva:
+Para actualizarla desde el Terminal, pega esto **en una ventana nueva** (`Comando + N`): en la que tiene abierta la aplicación no se ejecuta nada. Si estaba
+abierta, la cierra y abre la nueva:
 
 ```sh
 cd ~/Dante-Gayo && git pull && make abrir

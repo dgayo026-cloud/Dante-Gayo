@@ -86,7 +86,7 @@ convierte también sin el filtro `zscale`, que el FFmpeg de Homebrew no trae, y 
 | Orden | Qué comprueba | Resultado |
 |---|---|---|
 | `cd backend && uv run ruff check .` | Estilo y errores estáticos | Sin avisos |
-| `cd backend && uv run pytest -q` | Backend | 1.348 pasan, 2 se omiten (las que piden los pesos descargados). En tres tandas a la vez, unos 6 minutos |
+| `cd backend && uv run pytest -q` | Backend | 1.349 pasan, 2 se omiten (las que piden los pesos descargados). En tres tandas a la vez, unos 6 minutos |
 | `cd frontend && npx tsc --noEmit -p . && npx oxlint` | Tipos y estilo | Sin avisos |
 | `cd frontend && npx vitest run` | Interfaz | 500 pasan |
 | `make e2e` | Dos recorridos en Chromium con la aplicación real: uno de un partido y otro de un fin de semana con el equipo | Pasan los 18 pasos del primero y los 16 del segundo |
@@ -193,6 +193,14 @@ vuelve a abrir. Los que más daño hacían:
 - **Plantilla corta para rellenar.** La que se ofrecía era el calendario inventado: 34 columnas y `sintetico = sí`, así que un calendario real hecho sobre ella se habría guardado como
   dato de prueba. Ahora son dos descargas distintas, y las jornadas sin rellenar no estorban.
 - Los nombres al estilo de la federación («CABRILS, C.E. A», «SPORTING GAVA 2021, FUTBOL CLUB A») se leen bien en un `.ics` inventado. Con uno real sigue sin probarse.
+
+## Actualizar con la aplicación abierta (2 de enero de 2027)
+
+- **Qué pasó.** El usuario pegó la orden de actualizar en la ventana que tenía abierta la aplicación. Ahí no se ejecuta nada y nadie lo decía: seguía con la beta 1. Se confirmó
+  compilando las versiones anteriores y comparando los nombres de los archivos con los de su captura.
+- **Ensayado en Linux:** beta 1 abierta en una terminal y `git pull && make abrir` en otra. En 12 s se actualiza, cierra la anterior, guarda la copia, migra y abre la nueva.
+- **`Abrir Entre Lineas.command`** hace lo mismo con doble clic. Probado en Linux con zsh: ya abierta, sin conexión y con una versión nueva. Sin probar: el doble clic en un Mac.
+- La ventana dice ahora que lo que se pegue en ella no se ejecuta.
 
 ## Material de prueba y su origen
 

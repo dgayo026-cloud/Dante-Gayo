@@ -225,8 +225,10 @@ def serve(host: str | None = None, port: int | None = None, with_worker: bool = 
     if workers:
         workers.start()
 
+    keys = " (Comando + N)" if sys.platform == "darwin" else ""
+
     def ready() -> None:
-        print(f"\n  Entre Líneas está abierta. Entra con el navegador en  {url}\n\n  Deja esta ventana abierta mientras la uses. Para cerrar: Ctrl C.\n  Datos en {settings.data_dir}\n", flush=True)
+        print(f"\n  Entre Líneas está abierta. Entra con el navegador en  {url}\n\n  Deja esta ventana abierta mientras la uses. Para cerrar: Ctrl C.\n  Lo que pegues aquí no se ejecuta. Para otra orden, abre otra ventana{keys}.\n  Datos en {settings.data_dir}\n", flush=True)
         if browser:
             show(url)
 

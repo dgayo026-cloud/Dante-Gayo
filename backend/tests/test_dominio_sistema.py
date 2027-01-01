@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from entrelineas import db
+from entrelineas.errors import PROGRAM
 from entrelineas.jobs import core
 
 OLD = "2020-01-01T00:00:00.000Z"
@@ -54,3 +55,10 @@ def test_trabajos(client, conn, make):
     assert client.post(f"/api/jobs/{a}/cancel").json()["status"] == "canceled"
     assert client.post(f"/api/jobs/{b}/retry").json()["status"] == "queued"
     assert client.get(f"/api/jobs/{b}").json()["status"] == "queued" and client.get("/api/jobs/job_no").status_code == 404
+
+
+def test_el_archivo_de_doble_clic_se_puede_ejecutar():
+    """Sin el permiso, el Mac lo abre como texto o dice que no se puede. El nombre va sin tildes: el Mac y Git las escriben distinto."""
+    [path] = PROGRAM.glob("*.command")
+    assert path.name.isascii() and path.stat().st_mode & 0o111 == 0o111
+    assert path.read_bytes().startswith(b"#!/bin/zsh -l\n") and b"\r" not in path.read_bytes()
